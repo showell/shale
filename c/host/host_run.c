@@ -63,6 +63,10 @@ typedef struct {
     Value stage;
     // The program's niceness, 0 to 19; HOST_UNSET leaves `shale`'s.
     uint64_t nice;
+    // `cpus = {1}`: the CPUs the program runs on, each online, none twice;
+    // `has_cpus` false leaves `shale`'s own (cpus.c's work CPU).
+    bool has_cpus;
+    CpuMask cpus;
     // `unconfined = "tag: why"`: a `git push` run outside the Landlock
     // confinement (host_run_unconfined); nil for none.
     Value unconfined;
@@ -108,6 +112,29 @@ static STATUS_MUST_USE Status host_keep_decide(Run *r, Pos pos, RunOpts *o) {
     if (o->head == HOST_UNSET) o->head = 0;
     if (o->tail == HOST_UNSET) o->tail = 0;
     if (o->width == HOST_UNSET) o->width = KEEP_WIDTH_DEFAULT;
+    return OK;
+}
+
+// `run`'s `cpus`, a list of CPUs by number, into `*out`: one at least, each
+// one the kernel has online, none twice. A CPU that is not there is refused
+// here, naming the CPUs that are, rather than in the child, where the kernel
+// would say only EINVAL.
+static STATUS_MUST_USE Status host_cpus_opt(Run *r, Pos pos, const Value *x, CpuMask *out) {
+    Str example = S("`cpus = {1}`");
+    if (x->tag != VALUE_TABLE || x->as.table->kind == TABLE_MAP) return host_fail(r, pos, CLASS_TYPE, S("`run`'s `cpus` is a list of CPUs by number, {s}, not {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(example), MESSAGE_FROM_HOST(x->tag == VALUE_TABLE ? S("a map") : value_type_name(x))));
+    Table *t = x->as.table;
+    if (t->kind == TABLE_EMPTY || t->list.len == 0) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `cpus` is empty: name a CPU at least, {s} (unset, a program runs on `shale`'s, CPU 0)"), MESSAGE_ARGS(MESSAGE_FROM_HOST(example)));
+    CpusOnline online;
+    if (!cpus_online(&online)) return host_fail_plain(r, pos, CLASS_HOST, S("`run`'s `cpus`: /sys/devices/system/cpu/online does not read as a list of CPUs, so no CPU can be checked"));
+    cpus_clear(out);
+    for (size_t i = 0; i < t->list.len; i++) {
+        const Value *v = &at(t->list, i);
+        if (v->tag != VALUE_INT) return host_fail(r, pos, CLASS_TYPE, S("`run`'s `cpus`[{d}] is {s}, not a CPU's number"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_unum(r, i + 1)), MESSAGE_FROM_HOST(value_type_name(v))));
+        int64_t cpu = v->as.integer;
+        if (cpu < 0 || !cpus_has(&online.mask, (size_t)cpu)) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `cpus` names CPU {d}, which this machine does not have online (its CPUs: {s})"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_num(r, cpu)), MESSAGE_FROM_HOST(online.text)));
+        if (cpus_has(out, (size_t)cpu)) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `cpus` names CPU {d} twice"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_num(r, cpu))));
+        cpus_add(out, (size_t)cpu);
+    }
     return OK;
 }
 
@@ -182,11 +209,14 @@ static STATUS_MUST_USE Status host_read_opts(Run *r, Pos pos, const Value *v, Ru
             TRY(host_str_value_opt(r, pos, who, k, &x, &o->stage));
         } else if (str_eq(k, S("unconfined"))) {
             TRY(host_str_value_opt(r, pos, who, k, &x, &o->unconfined));
+        } else if (str_eq(k, S("cpus"))) {
+            TRY(host_cpus_opt(r, pos, &x, &o->cpus));
+            o->has_cpus = true;
         } else if (str_eq(k, S("nice"))) {
             TRY(host_int_opt(r, pos, who, k, &x, &o->nice));
             if (o->nice > 19) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `nice` is 0 to 19 (19 the lowest priority), not {d}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_num(r, x.as.integer))));
         } else {
-            return host_fail(r, pos, CLASS_ARGUMENT, S("`run` takes timeout_ms, re, not_re, nocase, before, after, head, tail, width, whole, log, cwd, stdin, env, secrets, secret_args, want, stdout_secret, secret_replace, cpu_budget_ms, stage, nice and unconfined, not `{s}`"), MESSAGE_ARGS(MESSAGE_FROM_SCRIPT(k)));
+            return host_fail(r, pos, CLASS_ARGUMENT, S("`run` takes timeout_ms, re, not_re, nocase, before, after, head, tail, width, whole, log, cwd, stdin, env, secrets, secret_args, want, stdout_secret, secret_replace, cpu_budget_ms, stage, nice, cpus and unconfined, not `{s}`"), MESSAGE_ARGS(MESSAGE_FROM_SCRIPT(k)));
         }
     }
     if (o->timeout_ms == HOST_UNSET) return host_fail_plain(r, pos, CLASS_ARGUMENT, S("`run` needs `timeout_ms`: how long the program may take is the script's to say"));
@@ -510,6 +540,7 @@ static STATUS_MUST_USE Status host_run_spawn(Run *r, Pos pos, const SpawnSpec *s
     case SPAWN_NO_CWD: return host_fail(r, pos, CLASS_ARGUMENT, S("`run`: its cwd is not a folder that can be entered: {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(outcome->err)))));
     case SPAWN_REFUSED: return host_fail(r, pos, CLASS_HOST, S("`run`: the program could not be started (a pipe, a fork or a pidfd refused): {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(outcome->err)))));
     case SPAWN_NOT_CONFINED: return host_fail(r, pos, CLASS_HOST, S("`run`: the kernel refused the program its Landlock confinement, so it was not run: {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(outcome->err)))));
+    case SPAWN_NO_CPUS: return host_fail(r, pos, CLASS_HOST, S("`run`: the kernel would not put the program on its `cpus` (a cgroup's cpuset without them?), so it was not run: {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(outcome->err)))));
     }
     if (host_scrub_finish(&s->scrub) != OK) return host_stream_refused(r, pos, sa, most);
     return OK;
@@ -619,6 +650,7 @@ static STATUS_MUST_USE Status host_run_spawned(Host *h, Run *r, Pos pos, SpawnSt
     spec.stdin_bytes = has_stdin ? &stdin_bytes : NULL;
     if (secret) host_secret_as_stdout(&held->secret, &spec);
     if (o->nice != HOST_UNSET) spec.nice = (int)o->nice;
+    if (o->has_cpus) spec.cpus = &o->cpus;
     // The confinement is the mounts' alone: a `want` lets a refused program
     // run, and never widens what it may touch. Only `unconfined`, for a git
     // push and a deploy's ssh, scp and rsync to a host of the hosts file,

@@ -4,7 +4,7 @@
 // is made by `spawn_exec_child` from a `SpawnChild` its parent built before
 // the fork, so the rules of that stretch are kept in one place.
 //
-// Include spawn_argv.c and landlock.c first. The including file defines
+// Include spawn_argv.c, landlock.c and cpus.c first. The including file defines
 // _GNU_SOURCE before its first include, for syscall.
 
 #include <errno.h>
@@ -28,6 +28,10 @@ enum { SPAWN_CHILD_NO_CWD = 1000 };
 // A failure's word for a Landlock confinement the kernel refused: this plus
 // its errno.
 enum { SPAWN_CHILD_NOT_CONFINED = 2000 };
+
+// A failure's word for CPUs the kernel would not put the child on (`run`'s
+// `cpus`): this plus its errno.
+enum { SPAWN_CHILD_NO_CPUS = 3000 };
 
 // The process group the child is in once it runs.
 typedef enum {
@@ -64,6 +68,9 @@ typedef struct {
     // The niceness it runs at, 0 to 19 (`run`'s `nice`), or SPAWN_NICE_UNSET
     // for its parent's: a job and zig-ast leave it unset.
     int nice;
+    // The CPUs it runs on (`run`'s `cpus`), or NULL for its parent's, which
+    // is `shale`'s work CPU (cpus.c): a job and zig-ast leave it NULL.
+    const CpuMask *cpus;
     // The OS folder it starts in, or NULL for its parent's.
     const char *cwd; // cstr: NUL-ended for the kernel
     // The paths an exec tries, in order, the first that runs taken.
@@ -91,6 +98,7 @@ static void spawn_child_default(SpawnChild *c) {
     c->stderr_fd = -1;
     c->file_max = SPAWN_UNLIMITED;
     c->nice = SPAWN_NICE_UNSET;
+    c->cpus = NULL;
     c->cwd = NULL;
     c->confine_fd = -1;
     c->report_w = -1;
@@ -191,6 +199,11 @@ static void spawn_exec_child(const SpawnChild *c) {
     // runs nicer than asked (EACCES, EPERM) the program runs at the parent's,
     // never less nice; any other refusal exits 127 before exec.
     if (c->nice != SPAWN_NICE_UNSET && setpriority(PRIO_PROCESS, 0, c->nice) != 0 && errno != EACCES && errno != EPERM) spawn_child_fail(c, (uint32_t)errno, 127);
+    // The CPUs, one raw sched_setaffinity (async-signal safe): the host
+    // checked each is online, so a refusal here is the kernel's (a cgroup's
+    // cpuset without them), and exits 127 with its word, never running the
+    // program on the work CPU it did not ask for.
+    if (c->cpus != NULL && cpus_set_own(c->cpus) != 0) spawn_child_fail(c, SPAWN_CHILD_NO_CPUS + (uint32_t)errno, 127);
     if (c->cwd != NULL && chdir(c->cwd) != 0) spawn_child_fail(c, SPAWN_CHILD_NO_CWD + (uint32_t)errno, 126);
     int last = ENOENT;
     for (size_t i = 0; i < c->paths.len; i++) {

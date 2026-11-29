@@ -12,8 +12,8 @@
 // holds (c/shale.c's run, the tests' Ran) and hands the host (`Host.zig`),
 // never a static.
 //
-// Include spawn_argv.c, pgroup.c, landlock.c, spawn_child.c, zig_wire.c,
-// paths.c and builtins_change.c first.
+// Include spawn_argv.c, pgroup.c, landlock.c, cpus.c, spawn_child.c,
+// zig_wire.c, paths.c and builtins_change.c first.
 
 #include <errno.h>
 #include <fcntl.h>
