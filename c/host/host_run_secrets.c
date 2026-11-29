@@ -610,11 +610,10 @@ static STATUS_MUST_USE Status host_secret_args_fill(Host *h, Run *r, Pos pos, Sp
 // `gh` planted first on PATH.
 // REMEDY: a run that names it is held to HOST_SECRET_FENCE_USES' shapes and
 // host_fence_api's (host_secret_fence), each option by name and each value by
-// its shape, a
-// head's owner one of the remotes file's, a comment's or an edit's pull
-// request one whose head is theirs (host_fence_head_ours), an issue's
-// repository one of theirs or HOST_FENCE_ISSUE_UPSTREAMS'; it is the only
-// secret, with no `env`, `want`, `unconfined`, `secret_args` or
+// its shape, a head's owner one of the remotes file's, a comment's or an
+// edit's pull request one whose head is theirs (host_fence_head_ours), an
+// issue's repository one of theirs or HOST_FENCE_ISSUE_UPSTREAMS'; it is the
+// only secret, with no `env`, `want`, `unconfined`, `secret_args` or
 // `stdout_secret`, and it runs as the system's own gh
 // (host_unconfined_program) with HOST_UNCONFINED_PATH; in `secret_args` it is
 // refused. Its shapes are checked before any secret is read; a comment's or
@@ -943,10 +942,10 @@ static bool host_fence_login(Str s) {
 }
 
 // Holds a fenced `gh pr comment` or an edit's `gh api -X PATCH` to a pull
-// request whose head
-// is ours, once `main` (the command's own spec: the system's gh, its
-// environment with the token, its folder) is made: it runs that gh first,
-// confined, as `gh pr view <number> --repo <repo> --json headRepositoryOwner
+// request whose head is ours, once `main` (the command's own spec: the
+// system's gh, its environment with the token, its folder) is made: it runs
+// that gh first, confined, as
+// `gh pr view <number> --repo <repo> --json headRepositoryOwner
 // --jq '"owner:" + (.headRepositoryOwner.login // "")'`, and refuses unless
 // it exits 0 printing `owner:<login>` for a github.com owner of the remotes
 // file.
