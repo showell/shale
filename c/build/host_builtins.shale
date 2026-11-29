@@ -211,7 +211,7 @@ const HOST_BUILTINS_PLANTS = {
    old = "                if (!host_remote_owner_listed(remotes,", new = "                if (0 && !host_remote_owner_listed(remotes,"},
   {name = "a fenced repository names its host", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone",
-   old = "        if (str_eq(w, S(\"--repo\"))) ok = host_fence_repo(v);", new = ""},
+   old = "            ok = host_fence_repo(v);\n", new = ""},
   {name = "a fenced create needs no head", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone",
    old = "HOST_FENCE_CREATE_NEEDS[] = {\"--repo\", \"--head\", \"--title\", \"--body-file\"};", new = "HOST_FENCE_CREATE_NEEDS[] = {\"--repo\", \"--title\", \"--body-file\"};"},
