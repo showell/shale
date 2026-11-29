@@ -14,7 +14,9 @@
 //
 // The calls are raw system calls on a mask of our own, so the child's is
 // async-signal safe (spawn_child.c's DRAGON). The including file defines
-// _GNU_SOURCE before its first include, for syscall.
+// _GNU_SOURCE before its first include, for syscall. Its functions are
+// `static inline`, as landlock.c's are: a unit that includes it for
+// spawn_child.c (the tests) calls only some of them.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -41,39 +43,39 @@ SLICE_TYPE(CpuWords, uint64_t);
 
 // The mask's words, to read or change by `at`. A read through a const mask
 // casts the const away and writes nothing.
-static CpuWords cpus_words(const CpuMask *m) {
+static inline CpuWords cpus_words(const CpuMask *m) {
     CpuWords w = {(uint64_t *)m->bits, CPUS_MOST / 64};
     return w;
 }
 
-static void cpus_clear(CpuMask *m) {
+static inline void cpus_clear(CpuMask *m) {
     memset(m, 0, sizeof *m);
 }
 
-static void cpus_add(CpuMask *m, size_t cpu) {
+static inline void cpus_add(CpuMask *m, size_t cpu) {
     CpuWords w = cpus_words(m);
     at(w, cpu / 64) |= (uint64_t)1 << (cpu % 64);
 }
 
-static bool cpus_has(const CpuMask *m, size_t cpu) {
+static inline bool cpus_has(const CpuMask *m, size_t cpu) {
     if (cpu >= CPUS_MOST) return false;
     CpuWords w = cpus_words(m);
     return (at(w, cpu / 64) >> (cpu % 64) & 1) != 0;
 }
 
-static size_t cpus_count(const CpuMask *m) {
+static inline size_t cpus_count(const CpuMask *m) {
     size_t n = 0;
     for (size_t cpu = 0; cpu < CPUS_MOST; cpu++) n += cpus_has(m, cpu) ? 1 : 0;
     return n;
 }
 
-static bool cpus_same(const CpuMask *a, const CpuMask *b) {
+static inline bool cpus_same(const CpuMask *a, const CpuMask *b) {
     return mem_compare(a->bits, b->bits, sizeof a->bits) == 0;
 }
 
 // A CPU's number at `text`'s byte `*i`, into `*out`, `*i` moved past it.
 // False for no digit, or a number past CPUS_MOST.
-static bool cpus_number(Str text, size_t *i, size_t *out) {
+static inline bool cpus_number(Str text, size_t *i, size_t *out) {
     size_t n = 0;
     size_t start = *i;
     while (*i < text.len && str_byte(text, *i) >= '0' && str_byte(text, *i) <= '9') {
@@ -95,7 +97,7 @@ typedef struct {
 } CpusOnline;
 
 // The list in `text` into `out`. False when it does not parse.
-static bool cpus_parse(Str text, CpuMask *out) {
+static inline bool cpus_parse(Str text, CpuMask *out) {
     cpus_clear(out);
     size_t i = 0;
     while (i < text.len) {
@@ -115,7 +117,7 @@ static bool cpus_parse(Str text, CpuMask *out) {
 
 // The CPUs online into `out`. False when the file does not read or does not
 // parse.
-static bool cpus_online(CpusOnline *out) {
+static inline bool cpus_online(CpusOnline *out) {
     memset(out, 0, sizeof *out);
     out->text = S("");
     int fd = open("/sys/devices/system/cpu/online", O_RDONLY | O_CLOEXEC);
@@ -130,7 +132,7 @@ static bool cpus_online(CpusOnline *out) {
 }
 
 // This process's own CPUs (sched_getaffinity, raw) into `out`; an errno, or 0.
-static int cpus_own(CpuMask *out) {
+static inline int cpus_own(CpuMask *out) {
     cpus_clear(out);
     if (syscall(SYS_sched_getaffinity, 0, sizeof out->bits, out->bits) < 0) return errno;
     return 0;
@@ -138,7 +140,7 @@ static int cpus_own(CpuMask *out) {
 
 // This process put on `m` alone (sched_setaffinity, raw, async-signal safe);
 // an errno, or 0.
-static int cpus_set_own(const CpuMask *m) {
+static inline int cpus_set_own(const CpuMask *m) {
     if (syscall(SYS_sched_setaffinity, 0, sizeof m->bits, m->bits) != 0) return errno;
     return 0;
 }
@@ -149,7 +151,7 @@ static int cpus_set_own(const CpuMask *m) {
 // purpose (a `run`'s `cpus`, a `taskset`, a cgroup), so it keeps them: a
 // `shale` that a timing harness starts on CPU 1 stays there. An errno when a
 // call failed, else 0; the caller refuses to run on one.
-static int cpus_hold_to_work(void) {
+static inline int cpus_hold_to_work(void) {
     CpusOnline online;
     if (!cpus_online(&online)) return ENOENT;
     if (cpus_count(&online.mask) <= 1 || !cpus_has(&online.mask, CPUS_WORK)) return 0;
