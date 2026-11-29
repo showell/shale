@@ -575,7 +575,8 @@ static STATUS_MUST_USE Status host_run_spawned(Host *h, Run *r, Pos pos, SpawnSt
     // The fenced secret's shapes, before any secret is read: the DRAGON at
     // HOST_SECRET_FENCED.
     bool fenced = false;
-    TRY(host_secret_fence(h, r, pos, argv, &o->env, &o->secrets, &o->secret_args, host_given(&o->want), host_given(&o->unconfined), host_given(&o->stdout_secret), &fenced));
+    HostFenceHead head;
+    TRY(host_secret_fence(h, r, pos, argv, &o->env, &o->secrets, &o->secret_args, host_given(&o->want), host_given(&o->unconfined), host_given(&o->stdout_secret), &fenced, &head));
 
     Buf shown_env = buf_make(a);
     SpawnStrs env = {NULL, 0};
@@ -628,6 +629,10 @@ static STATUS_MUST_USE Status host_run_spawned(Host *h, Run *r, Pos pos, SpawnSt
         TRY(host_run_unconfined(h, r, pos, argv, filled, &o->env, o->unconfined.as.string, cwd, &spec.argv, &spec.env));
     } else {
         if (fenced) TRY(host_secret_fence_pin(h, r, pos, argv, &spec.argv, &spec.env));
+        // A fenced comment's or edit's pull request has its head on one of
+        // our forks, asked of GitHub by the same gh with the same token: the
+        // DRAGON at host_fence_head_ours.
+        if (head.check) TRY(host_fence_head_ours(h, r, pos, &spec, &head));
         TRY(host_confine_open(h, r, pos, S("run"), &held->confine_fd));
     }
     spec.confine_fd = held->confine_fd;
