@@ -63,10 +63,13 @@ typedef struct {
     Value stage;
     // The program's niceness, 0 to 19; HOST_UNSET leaves `shale`'s.
     uint64_t nice;
-    // `cpus = {1}`: the CPUs the program runs on, each online, none twice;
-    // `has_cpus` false leaves `shale`'s own (cpus.c's work CPU).
+    // `cpus = {0}`: the CPUs the program runs on, each online, none twice,
+    // never the timing CPU; `has_cpus` false leaves `shale`'s own.
     bool has_cpus;
     CpuMask cpus;
+    // `timing = true`: the program run on CPUS_TIMING under the timing lock
+    // (cpus.c), once CPU 1 is quiet.
+    bool timing;
     // `unconfined = "tag: why"`: a `git push` run outside the Landlock
     // confinement (host_run_unconfined); nil for none.
     Value unconfined;
@@ -120,10 +123,10 @@ static STATUS_MUST_USE Status host_keep_decide(Run *r, Pos pos, RunOpts *o) {
 // here, naming the CPUs that are, rather than in the child, where the kernel
 // would say only EINVAL.
 static STATUS_MUST_USE Status host_cpus_opt(Run *r, Pos pos, const Value *x, CpuMask *out) {
-    Str example = S("`cpus = {1}`");
+    Str example = S("`cpus = {0}`");
     if (x->tag != VALUE_TABLE || x->as.table->kind == TABLE_MAP) return host_fail(r, pos, CLASS_TYPE, S("`run`'s `cpus` is a list of CPUs by number, {s}, not {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(example), MESSAGE_FROM_HOST(x->tag == VALUE_TABLE ? S("a map") : value_type_name(x))));
     Table *t = x->as.table;
-    if (t->kind == TABLE_EMPTY || t->list.len == 0) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `cpus` is empty: name a CPU at least, {s} (unset, a program runs on `shale`'s, CPU 0)"), MESSAGE_ARGS(MESSAGE_FROM_HOST(example)));
+    if (t->kind == TABLE_EMPTY || t->list.len == 0) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `cpus` is empty: name a CPU at least, {s} (unset, a program runs on `shale`'s own)"), MESSAGE_ARGS(MESSAGE_FROM_HOST(example)));
     CpusOnline online;
     if (!cpus_online(&online)) return host_fail_plain(r, pos, CLASS_HOST, S("`run`'s `cpus`: /sys/devices/system/cpu/online does not read as a list of CPUs, so no CPU can be checked"));
     cpus_clear(out);
@@ -136,6 +139,49 @@ static STATUS_MUST_USE Status host_cpus_opt(Run *r, Pos pos, const Value *x, Cpu
         cpus_add(out, (size_t)cpu);
     }
     return OK;
+}
+
+// `timing` and `cpus` held to the timing lock's rules (cpus.c): `cpus` never
+// names the timing CPU on a machine of more than one, which `timing = true`
+// alone takes, and `timing` takes no `cpus`, needs a CPU 1 online and a
+// `shale` that follows the lock.
+static STATUS_MUST_USE Status host_timing_opts(Run *r, Pos pos, const RunOpts *o) {
+    CpusOnline online;
+    if (!(o->timing || o->has_cpus)) return OK;
+    if (!cpus_online(&online)) return host_fail_plain(r, pos, CLASS_HOST, S("`run`'s `cpus` or `timing`: /sys/devices/system/cpu/online does not read as a list of CPUs, so no CPU can be checked"));
+    bool several = cpus_count(&online.mask) > 1;
+    if (o->timing && o->has_cpus) return host_fail_plain(r, pos, CLASS_ARGUMENT, S("`run`'s `timing = true` puts the program on CPU 1 itself, and takes no `cpus`: drop the `cpus`"));
+    if (!o->timing && several && cpus_has(&o->cpus, CPUS_TIMING)) return host_fail_plain(r, pos, CLASS_ARGUMENT, S("`run`'s `cpus` names CPU 1, the timing CPU, which every run shares unless a timing holds the timing lock: a timing says `timing = true` (in place of `cpus`), which takes the lock and CPU 1 (host/cpus.c)"));
+    if (!o->timing) return OK;
+    if (!several) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `timing`: this machine has one CPU online ({s}), so there is no quiet CPU to time on"), MESSAGE_ARGS(MESSAGE_FROM_HOST(online.text)));
+    if (!cpus_has(&online.mask, CPUS_TIMING)) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `timing`: this machine does not have CPU 1 online (its CPUs: {s}), the CPU a timing runs on"), MESSAGE_ARGS(MESSAGE_FROM_HOST(online.text)));
+    if (!cpus_state.follows) return host_fail_plain(r, pos, CLASS_ARGUMENT, S("`run`'s `timing`: this `shale` was started on fewer CPUs than the machine's (inside a timing, a `taskset` or a cgroup), so it does not follow the timing lock and cannot take it: start the timing from a `shale` on every CPU"));
+    return OK;
+}
+
+// The timing lock taken for `run`'s `timing = true`, CPU 1 waited quiet
+// (cpus.c's `cpus_timing_take`), into `*fd`, and the wait charged to the
+// run's sleeps; a take that failed stops the run, saying why, the program
+// not run.
+static STATUS_MUST_USE Status host_timing_take(Host *h, Run *r, Pos pos, int *fd, uint64_t *waited) {
+    CpusTaken t;
+    cpus_timing_take(CPUS_QUIET_WAIT_MS, &t);
+    h->time.sleep_ms += t.waited_ms;
+    *waited = t.waited_ms;
+    switch (t.took) {
+    case CPUS_TAKEN:
+        *fd = t.fd;
+        return OK;
+    case CPUS_NO_LOCK_FILE:
+        return host_fail(r, pos, CLASS_HOST, S("`run`'s `timing`: the timing lock's file ({s}) does not open: {s}; it is made at a `shale`'s start, under HOME's .local/state/shale, or is SHALE_TIMING_LOCK's; the program was not run"), MESSAGE_ARGS(MESSAGE_FROM_HOST(cpus_str(cpus_state.lock)), MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(t.err)))));
+    case CPUS_LOCK_BUSY:
+        return host_fail(r, pos, CLASS_HOST, S("`run`'s `timing`: another timing held the timing lock for all of {d} ms, so the program was not run; time it when the other is done"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_unum(r, t.waited_ms))));
+    case CPUS_NOT_QUIET:
+        return host_fail(r, pos, CLASS_HOST, S("`run`'s `timing`: CPU 1 was not quiet in {d} ms (busy {d}% of its last {d} ms, over the {d}% a timing takes): programs started before the lock took it still run there, and are waited out, never moved; the program was not run, so time it when the box's long jobs are done"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_unum(r, t.waited_ms)), MESSAGE_FROM_HOST(run_unum(r, t.busy_pct)), MESSAGE_FROM_HOST(run_unum(r, CPUS_QUIET_WINDOW_MS)), MESSAGE_FROM_HOST(run_unum(r, cpus_state.quiet_most_pct))));
+    case CPUS_NO_TICKS:
+        return host_fail_plain(r, pos, CLASS_HOST, S("`run`'s `timing`: /proc/stat does not read as CPU 1's ticks, so its quiet cannot be judged; the program was not run"));
+    }
+    return host_fail_plain(r, pos, CLASS_HOST, S("`run`'s `timing`: the take ended as no case says"));
 }
 
 // The options read, each held to its rules.
@@ -212,13 +258,16 @@ static STATUS_MUST_USE Status host_read_opts(Run *r, Pos pos, const Value *v, Ru
         } else if (str_eq(k, S("cpus"))) {
             TRY(host_cpus_opt(r, pos, &x, &o->cpus));
             o->has_cpus = true;
+        } else if (str_eq(k, S("timing"))) {
+            TRY(host_bool_opt(r, pos, who, k, &x, &o->timing));
         } else if (str_eq(k, S("nice"))) {
             TRY(host_int_opt(r, pos, who, k, &x, &o->nice));
             if (o->nice > 19) return host_fail(r, pos, CLASS_ARGUMENT, S("`run`'s `nice` is 0 to 19 (19 the lowest priority), not {d}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_num(r, x.as.integer))));
         } else {
-            return host_fail(r, pos, CLASS_ARGUMENT, S("`run` takes timeout_ms, re, not_re, nocase, before, after, head, tail, width, whole, log, cwd, stdin, env, secrets, secret_args, want, stdout_secret, secret_replace, cpu_budget_ms, stage, nice, cpus and unconfined, not `{s}`"), MESSAGE_ARGS(MESSAGE_FROM_SCRIPT(k)));
+            return host_fail(r, pos, CLASS_ARGUMENT, S("`run` takes timeout_ms, re, not_re, nocase, before, after, head, tail, width, whole, log, cwd, stdin, env, secrets, secret_args, want, stdout_secret, secret_replace, cpu_budget_ms, stage, nice, cpus, timing and unconfined, not `{s}`"), MESSAGE_ARGS(MESSAGE_FROM_SCRIPT(k)));
         }
     }
+    TRY(host_timing_opts(r, pos, o));
     if (o->timeout_ms == HOST_UNSET) return host_fail_plain(r, pos, CLASS_ARGUMENT, S("`run` needs `timeout_ms`: how long the program may take is the script's to say"));
     if (host_given(&o->stage) && o->cpu_budget_ms == HOST_UNSET) return host_fail_plain(r, pos, CLASS_ARGUMENT, S("`run`'s `stage` names the program in a `cpu_budget_ms` stop, and needs one"));
     return host_keep_decide(r, pos, o);
@@ -302,11 +351,15 @@ typedef struct {
     HostSecretFile secret;
     bool has_secret;
     int confine_fd;
+    // The timing lock's file, held while a `timing = true` program runs; -1
+    // for none.
+    int timing_fd;
 } HostRunHeld;
 
 static void host_run_release(HostRunHeld *held) {
     if (held->has_secret) host_secret_discard(&held->secret);
     host_confine_close(&held->confine_fd);
+    cpus_timing_release(&held->timing_fd);
     if (held->log_fd >= 0) close(held->log_fd);
     held->log_fd = -1;
     if (held->has_stream) arena_deinit(&held->stream);
@@ -531,6 +584,9 @@ static STATUS_MUST_USE Status host_run_spawn(Run *r, Pos pos, const SpawnSpec *s
     Str argv0 = at(spec->argv, 0).s;
     memset(outcome, 0, sizeof *outcome);
     r->host_runs++;
+    // Where the timing lock says, so the program starts there (cpus.c).
+    int followed = cpus_follow_lock();
+    if (followed != 0) return host_fail(r, pos, CLASS_HOST, S("`run`: shale could not put itself where the timing lock says (host/cpus.c), so the program was not run: {s}"), MESSAGE_ARGS(MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(followed)))));
     switch (spawn_run(r->ctx.values, spec, sink, outcome)) {
     case SPAWN_OK: break;
     case SPAWN_OUT_OF_MEMORY: return run_values_oom(r, pos);
@@ -669,6 +725,15 @@ static STATUS_MUST_USE Status host_run_spawned(Host *h, Run *r, Pos pos, SpawnSt
     }
     spec.confine_fd = held->confine_fd;
     spec.timeout_ms = o->timeout_ms;
+    // The timing lock last, just before the start, so it is held for the
+    // program's run alone; host_run_release lets it go.
+    CpuMask timing_cpu;
+    uint64_t timing_wait_ms = 0;
+    if (o->timing) {
+        TRY(host_timing_take(h, r, pos, &held->timing_fd, &timing_wait_ms));
+        cpus_only(&timing_cpu, CPUS_TIMING);
+        spec.cpus = &timing_cpu;
+    }
     SpawnOutcome outcome;
     TRY(host_run_spawn(r, pos, &spec, &sinks, &held->stream, most, &outcome));
 
@@ -690,6 +755,7 @@ static STATUS_MUST_USE Status host_run_spawned(Host *h, Run *r, Pos pos, SpawnSt
     TRY(host_run_answer(r, pos, argv, &outcome, &t));
     Str kept_out = S("");
     TRY(host_run_out(r, pos, o, &sinks, &held->stream, most, t, &kept_out));
+    if (o->timing) TRY(run_map_put_int(r, pos, t, S("timing_wait_ms"), (int64_t)timing_wait_ms));
     if (secret) {
         TRY(run_map_put_bool(r, pos, t, S("secret_written"), secret_stored));
         TRY(run_map_put_int(r, pos, t, S("secret_bytes"), (int64_t)secret_bytes));
@@ -718,6 +784,7 @@ static STATUS_MUST_USE Status host_run_program(Host *h, Run *r, Pos pos, ConstVa
     held.log_fd = -1;
     held.secret.file.fd = -1;
     held.confine_fd = -1;
+    held.timing_fd = -1;
     Status s = host_run_spawned(h, r, pos, argv, &o, &held, out);
     host_run_release(&held);
     return s;

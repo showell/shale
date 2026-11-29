@@ -283,14 +283,11 @@ TEST(job_calls_refuse_each_bad_call_with_its_message) {
 }
 
 TEST(run_s_cpus_puts_the_program_on_those_cpus_and_refuses_a_set_that_is_not_there) {
-    // The program reads its own Cpus_allowed_list: the last CPU online when
-    // `cpus` names it (CPU 1 on the box; the work CPU on a machine of one).
+    // The program reads its own Cpus_allowed_list: CPU 0 when `cpus` names
+    // it. CPU 1 is the timing's (the test below).
     CpusOnline online;
     EXPECT(cpus_online(&online));
     size_t last = 0;
-    for (size_t cpu = 0; cpu < CPUS_MOST; cpu++) {
-        if (cpus_has(&online.mask, cpu)) last = cpu;
-    }
     bool refused = false;
     Arena sa;
     arena_init(&sa, (size_t)1 << 20, &refused);
@@ -316,20 +313,69 @@ TEST(run_s_cpus_puts_the_program_on_those_cpus_and_refuses_a_set_that_is_not_the
     EXPECT_OK_IN(&x.r.ctx, x.ran);
     Buf want = buf_make(&x.host);
     EXPECT(buf_u64(&want, last) == OK);
-    EXPECT(buf_lit(&want, "\n`run`'s `cpus` is empty: name a CPU at least, `cpus = {1}` (unset, a program runs on `shale`'s, CPU 0)\n"
+    EXPECT(buf_lit(&want, "\n`run`'s `cpus` is empty: name a CPU at least, `cpus = {0}` (unset, a program runs on `shale`'s own)\n"
                           "`run`'s `cpus` names CPU 9999, which this machine does not have online (its CPUs: ") == OK);
     EXPECT(buf_str(&want, online.text) == OK);
     EXPECT(buf_lit(&want, ")\n`run`'s `cpus` names CPU -1, which this machine does not have online (its CPUs: ") == OK);
     EXPECT(buf_str(&want, online.text) == OK);
     EXPECT(buf_lit(&want, ")\n`run`'s `cpus` names CPU 0 twice\n"
-                          "`run`'s `cpus` is a list of CPUs by number, `cpus = {1}`, not an integer\n"
-                          "`run`'s `cpus` is a list of CPUs by number, `cpus = {1}`, not a map\n"
+                          "`run`'s `cpus` is a list of CPUs by number, `cpus = {0}`, not an integer\n"
+                          "`run`'s `cpus` is a list of CPUs by number, `cpus = {0}`, not a map\n"
                           "`run`'s `cpus`[1] is a string, not a CPU's number\n") == OK);
     EXPECT_STR(host_text_of(&x), buf_view(&want));
     // Only the one asked to run did: the refusals came before a fork.
     EXPECT_EQ(x.r.host_runs, 1);
     ran_free(&x);
     arena_deinit(&sa);
+}
+
+TEST(run_s_timing_runs_the_program_on_cpu_1_under_the_lock_and_lets_it_go) {
+    // The lock is a file of the test's own, so the box's timings never see
+    // it, and any CPU 1 is quiet enough: the wait is cpus.c's tests'.
+    mkdir("c/out/ran-tmp", 0777);
+    char tmpl[] = "c/out/ran-tmp/timing.XXXXXX";
+    char dir[PATH_MAX];
+    EXPECT(mkdtemp(tmpl) != NULL && realpath(tmpl, dir) != NULL);
+    char lock[PATH_MAX + 16];
+    snprintf(lock, sizeof lock, "%s/timing.lock", dir);
+    setenv("SHALE_TIMING_LOCK", lock, 1);
+    // On every CPU, as Claude Code's shell starts a `shale` (the `shale`
+    // that runs the tests may have put this process on fewer).
+    CpusOnline online;
+    EXPECT(cpus_online(&online));
+    EXPECT_EQ(cpus_set_own(&online.mask), 0);
+    EXPECT_EQ(cpus_start(), 0);
+    cpus_state.quiet_most_pct = 100;
+    bool several = cpus_count(&online.mask) > 1;
+    static Ran x;
+    ran_source(&x, S("function cpus_of(o)\n"
+                     "  local r = host(\"run\", {\"cat\", \"/proc/self/status\"}, o)\n"
+                     "  return re_find(r.out, \"Cpus_allowed_list:[\\t ]+([0-9,-]+)\").group .. \" \" .. (r.timing_wait_ms >= 0 and \"waited\" or \"\")\n"
+                     "end\n"
+                     "function f(o) return host(\"run\", {\"true\"}, o) end\n"
+                     "local w = \"test: the program's own status\"\n"
+                     "local got = attempt(cpus_of, {timeout_ms = 5000, whole = 8192, want = w, timing = true})\n"
+                     "print(got.ok and got.value or got.error)\n"
+                     "print(attempt(f, {timeout_ms = 1000, tail = 1, timing = true, cpus = {0}}).error)\n"
+                     "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {1}}).error)\n"),
+               ran_budgets());
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    if (several) {
+        EXPECT_STR(host_text_of(&x), S("1 waited\n"
+                                       "`run`'s `timing = true` puts the program on CPU 1 itself, and takes no `cpus`: drop the `cpus`\n"
+                                       "`run`'s `cpus` names CPU 1, the timing CPU, which every run shares unless a timing holds the timing lock: a timing says `timing = true` (in place of `cpus`), which takes the lock and CPU 1 (host/cpus.c)\n"));
+        EXPECT_EQ(x.r.host_runs, 1);
+    } else {
+        EXPECT(str_starts_with(host_text_of(&x), S("`run`'s `timing`: this machine has one CPU online")));
+        EXPECT_EQ(x.r.host_runs, 0);
+    }
+    // The run over, the lock is free and this process is on every CPU.
+    EXPECT(!cpus_lock_held());
+    CpuMask own;
+    EXPECT_EQ(cpus_own(&own), 0);
+    EXPECT(cpus_same(&own, &online.mask));
+    cpus_state.quiet_most_pct = CPUS_QUIET_MOST_PCT;
+    ran_free(&x);
 }
 
 TEST(run_keeps_a_line_of_4096_bytes_whole_unset_and_cuts_one_past_it) {
@@ -387,6 +433,7 @@ TEST(run_s_nice_sets_the_programs_niceness_and_refuses_one_past_19) {
 
 TEST_PART(host_run, TEST_CASE(run_s_nice_sets_the_programs_niceness_and_refuses_one_past_19),
           TEST_CASE(run_s_cpus_puts_the_program_on_those_cpus_and_refuses_a_set_that_is_not_there),
+          TEST_CASE(run_s_timing_runs_the_program_on_cpu_1_under_the_lock_and_lets_it_go),
           TEST_CASE(run_keeps_a_line_of_4096_bytes_whole_unset_and_cuts_one_past_it),
           TEST_CASE(run_keeps_the_head_and_tail_and_answers_every_field), TEST_CASE(run_charges_its_output_a_step_per_16_bytes),
           TEST_CASE(run_refuses_each_bad_call_with_its_message), TEST_CASE(run_s_whole_is_a_byte_limit_and_an_output_past_it_says_so),

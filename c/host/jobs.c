@@ -307,6 +307,13 @@ static JobsLaunched jobs_launch(Arena *a, OsStr reaper, OsStr record, OsStr log,
     child.paths = (SpawnCStrs){exe_room, 1};
     child.argv = zargv;
     child.envp = zenv;
+    // Where the timing lock says, so the reaper and its job start there
+    // (cpus.c).
+    if (cpus_follow_lock() != 0) {
+        close(at(pipe_ends, 0));
+        close(at(pipe_ends, 1));
+        return JOBS_SPAWN;
+    }
     pid_t first = fork();
     if (first < 0) {
         close(at(pipe_ends, 0));
@@ -447,6 +454,7 @@ static inline int jobs_reap_main(Arena *a, char **args, size_t n, SpawnStrs env)
     job.paths = (SpawnCStrs){program_room, 1};
     job.argv = zargv;
     job.envp = zenv;
+    if (cpus_follow_lock() != 0) return 2;
     pid_t pid = fork();
     if (pid < 0) return 2;
     if (pid == 0) spawn_exec_child(&job);

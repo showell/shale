@@ -19,8 +19,9 @@ usage: shale [--root DIR] [--verbose] [--undo-on-stop] [--check] [--budget NAME=
 The docs (start with the first):
   docs/SHALE-AGENTS.md and docs/SHALE.md at github.com/showell/shale
 
-The CPUs: a run and every program it starts run on CPU 0 alone, keeping CPU 1
-for timings; `run`'s `cpus = {1}` puts one program on the CPUs it names.
+The CPUs: a run and its programs use every CPU, but while a timing holds the
+timing lock, a run's new programs start on CPU 0. `run`'s `timing = true` takes
+the lock, waits up to 60 s for CPU 1 to go quiet, and runs its program there.
 
 The mounts, `name:path` in a script ({base}/mounts):
   cookbook:  {base}/pinned/cookbook  ro

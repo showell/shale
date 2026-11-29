@@ -859,7 +859,7 @@ static int run_script(Out *o, Command *c, MountsItems mounts, Str mounts_from, W
 #define HELP_DOCS "  docs/SHALE-AGENTS.md and docs/SHALE.md at github.com/showell/shale\n"
 
 // Where `--help` says a run's CPUs are (host/cpus.c).
-#define HELP_CPUS "\nThe CPUs: a run and every program it starts run on CPU 0 alone, keeping CPU 1\nfor timings; `run`'s `cpus = {1}` puts one program on the CPUs it names.\n"
+#define HELP_CPUS "\nThe CPUs: a run and its programs use every CPU, but while a timing holds the\ntiming lock, a run's new programs start on CPU 0. `run`'s `timing = true` takes\nthe lock, waits up to 60 s for CPU 1 to go quiet, and runs its program there.\n"
 
 // `shale --help`: the usage, where the docs are and the mounts
 // in force, on stdout, each mount with its folder but a `secrets` mount's. A
@@ -1141,14 +1141,18 @@ int main(int argc, char **argv) {
     Arena a;
     arena_init(&a, (size_t)1 << 30, &refused);
     Out o = {&a, buf_make(&a), &refused};
-    // Every `shale`, and every program it starts, on the work CPU, so the
-    // CPU the benchmarks time on stays quiet (host/cpus.c). A failure is
-    // said and refused, never a run that quietly takes every CPU.
-    int held = cpus_hold_to_work();
+    // Every CPU, unless a timing holds the timing lock, and then the work
+    // CPU (host/cpus.c). A failure is said and refused, never a run that
+    // quietly ignores the lock.
+    int held = cpus_start();
     if (held != 0) {
-        say(&o, S("shale: cannot hold the run to the work CPU (CPU 0, host/cpus.c): "));
-        say(&o, file_system_err_name(file_system_err_of(held)));
-        say(&o, S("\n"));
+        if (held == EINVAL) {
+            say(&o, S("shale: SHALE_TIMING_LOCK names the timing lock's file, an absolute path; unset it for ~/.local/state/shale/timing.lock (host/cpus.c)\n"));
+        } else {
+            say(&o, S("shale: cannot put the run where the timing lock says (host/cpus.c): "));
+            say(&o, file_system_err_name(file_system_err_of(held)));
+            say(&o, S("\n"));
+        }
         int refused_code = flush_and_exit(&o, EXIT_REFUSED);
         arena_deinit(&a);
         return refused_code;

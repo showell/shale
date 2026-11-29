@@ -175,6 +175,9 @@ static STATUS_MUST_USE Status host_confine_home(Host *h, Run *r, Pos pos, Str wh
     PathRun *pr = &builtin_files_of(r)->path;
     uint64_t file_read = LANDLOCK_READ_FILE;
     if (h->paths.mounts_from.len > 0) TRY(host_confine_allow(r, pos, who, fd, h->paths.mounts_from, file_read, handled, S("the mounts file")));
+    // The timing lock's file, read alone: a child `shale` probes it, and a
+    // timing in one flocks it (an flock needs no more than a read's open).
+    if (cpus_lock_named()) TRY(host_confine_allow(r, pos, who, fd, cpus_str(cpus_state.lock), file_read, handled, S("the timing lock's file")));
     Str home = S("");
     bool has_home = host_confine_env(h->env, S("HOME"), &home) && home.len > 0 && str_byte(home, 0) == '/';
     Str prelude = S("");

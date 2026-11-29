@@ -185,6 +185,7 @@ const STATICS_KEPT = {
   {at = "c/tests/canaries/tcc_struct_return.c:seen_first", why = "the compiler canary, a program of its own and no run"},
   {at = "c/tests/canaries/tcc_struct_return.c:seen_second", why = "the compiler canary, a program of its own and no run"},
   {at = "c/tests/canaries/tcc_struct_return.c:seen_count", why = "the compiler canary, a program of its own and no run"},
+  {at = "c/host/cpus.c:cpus_state", why = "the process's own CPUs: whether it follows the timing lock and the lock's path, set at main's start and read before each fork, the process's affinity and no run's"},
   {at = "c/host/secrets_mode.c:tty", why = "the terminal settings a signal's handler puts back: the process's terminal, no run's"},
   {at = "c/foundation/arena.h:arena_faults", why = "the fault hook's count of the process's allocations, in the arena_faults.shale build alone"},
 }

@@ -21,7 +21,7 @@ use("build:lib.shale")
 -- faults below planted in a copy of c/ (`run_plants`), each caught by its
 -- `aim` tests.
 
-const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 16, ["c/tests/host_builtins/test_run_guards.c"] = 30, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
+const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 17, ["c/tests/host_builtins/test_run_guards.c"] = 30, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
 const HOST_BUILTINS_PLANTS = {
   -- `run`'s `cpus`: the set given, and each refusal.
   {name = "a program is not put on its cpus", file = "spawn_child.c", dir = "host", caught_by = "host_builtins/test_host_run",
@@ -36,6 +36,16 @@ const HOST_BUILTINS_PLANTS = {
   {name = "a CPU named twice is taken", file = "host_run.c", dir = "host", caught_by = "host_builtins/test_host_run",
    aim = "run_s_cpus_puts_the_program_on_those_cpus_and_refuses_a_set_that_is_not_there",
    old = "        if (cpus_has(out, (size_t)cpu)) return", new = "        if (0) return"},
+  -- `run`'s `timing`: the program on CPU 1, `cpus` kept off it.
+  {name = "a timing's program is not put on CPU 1", file = "host_run.c", dir = "host", caught_by = "host_builtins/test_host_run",
+   aim = "run_s_timing_runs_the_program_on_cpu_1_under_the_lock_and_lets_it_go",
+   old = "        spec.cpus = &timing_cpu;", new = "        (void)timing_cpu;"},
+  {name = "a cpus that names the timing CPU is taken", file = "host_run.c", dir = "host", caught_by = "host_builtins/test_host_run",
+   aim = "run_s_timing_runs_the_program_on_cpu_1_under_the_lock_and_lets_it_go",
+   old = "    if (!o->timing && several && cpus_has(&o->cpus, CPUS_TIMING)) return", new = "    if (0) return"},
+  {name = "a timing's lock is not let go when its run ends", file = "host_run.c", dir = "host", caught_by = "host_builtins/test_host_run",
+   aim = "run_s_timing_runs_the_program_on_cpu_1_under_the_lock_and_lets_it_go",
+   old = "    cpus_timing_release(&held->timing_fd);\n", new = ""},
   {name = "an unconfined run is any program", file = "host_unconfined.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "an_unconfined_run_is_a_git_push_or_a_deploy_to_the_prod_host_alone",
    old = "    bool git = str_eq(base, S(\"git\"));", new = "    bool git = true;"},
