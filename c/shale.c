@@ -35,6 +35,7 @@
 #include "host/spawn_argv.c"
 #include "host/pgroup.c"
 #include "host/landlock.c"
+#include "host/cpus.c"
 #include "host/spawn_child.c"
 #include "host/spawn.c"
 #include "host/keep.c"
@@ -857,13 +858,16 @@ static int run_script(Out *o, Command *c, MountsItems mounts, Str mounts_from, W
 // Where `--help` says the docs are.
 #define HELP_DOCS "  docs/SHALE-AGENTS.md and docs/SHALE.md at github.com/showell/shale\n"
 
+// Where `--help` says a run's CPUs are (host/cpus.c).
+#define HELP_CPUS "\nThe CPUs: a run and every program it starts run on CPU 0 alone, keeping CPU 1\nfor timings; `run`'s `cpus = {1}` puts one program on the CPUs it names.\n"
+
 // `shale --help`: the usage, where the docs are and the mounts
 // in force, on stdout, each mount with its folder but a `secrets` mount's. A
 // mounts file that does not read is said on stderr after the rest, exit 2.
 static int help_main(Out *o) {
     Arena *a = o->arena;
     Buf w = buf_make(a);
-    bool built = buf_str(&w, cli_usage()) == OK && buf_lit(&w, HELP_SECRETS "\nThe docs (start with the first):\n" HELP_DOCS) == OK;
+    bool built = buf_str(&w, cli_usage()) == OK && buf_lit(&w, HELP_SECRETS "\nThe docs (start with the first):\n" HELP_DOCS HELP_CPUS) == OK;
     if (!built) return out_of_memory(o, S("a help"));
     const char *home_c = getenv("HOME"); // cstr: the environment's
     const char *pinned = getenv("SHALE_MOUNTS"); // cstr: the environment's
@@ -1137,6 +1141,18 @@ int main(int argc, char **argv) {
     Arena a;
     arena_init(&a, (size_t)1 << 30, &refused);
     Out o = {&a, buf_make(&a), &refused};
+    // Every `shale`, and every program it starts, on the work CPU, so the
+    // CPU the benchmarks time on stays quiet (host/cpus.c). A failure is
+    // said and refused, never a run that quietly takes every CPU.
+    int held = cpus_hold_to_work();
+    if (held != 0) {
+        say(&o, S("shale: cannot hold the run to the work CPU (CPU 0, host/cpus.c): "));
+        say(&o, file_system_err_name(file_system_err_of(held)));
+        say(&o, S("\n"));
+        int refused_code = flush_and_exit(&o, EXIT_REFUSED);
+        arena_deinit(&a);
+        return refused_code;
+    }
     int code = run_main(&o, argc, argv);
     arena_deinit(&a);
 #ifdef SHALE_ARENA_FAULTS

@@ -25,6 +25,7 @@
 #include "../host/spawn_argv.c"
 #include "../host/pgroup.c"
 #include "../host/landlock.c"
+#include "../host/cpus.c"
 #include "../host/spawn_child.c"
 #include "../host/spawn.c"
 #include "../host/keep.c"

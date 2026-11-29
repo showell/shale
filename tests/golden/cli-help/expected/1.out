@@ -19,6 +19,9 @@ usage: shale [--root DIR] [--verbose] [--undo-on-stop] [--check] [--budget NAME=
 The docs (start with the first):
   docs/SHALE-AGENTS.md and docs/SHALE.md at github.com/showell/shale
 
+The CPUs: a run and every program it starts run on CPU 0 alone, keeping CPU 1
+for timings; `run`'s `cpus = {1}` puts one program on the CPUs it names.
+
 The mounts, `name:path` in a script ({base}/mounts):
   cookbook:  {base}/pinned/cookbook  ro
   tools:  {tools}  ro  tools

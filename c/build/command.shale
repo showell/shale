@@ -110,17 +110,19 @@ function check_stdout_failed(t, build)
   return #cases
 end
 
--- The usage `--help` prints and its docs line, as the golden case cli-help
--- froze them (tests/golden/cli-help/expected/1.out): {usage, head, docs}. The rest of that case's output is its masked mounts,
--- which the cases here make their own.
+-- The usage `--help` prints, its docs line and its CPUs' lines, as the
+-- golden case cli-help froze them (tests/golden/cli-help/expected/1.out):
+-- {usage, head, docs}, `docs` the docs line and the CPUs'. The rest of that
+-- case's output is its masked mounts, which the cases here make their own.
 function help_golden()
   local frozen = read("tests/golden/cli-help/expected/1.out")
   local head = "\nThe docs (start with the first):\n"
   local at = find(frozen, head)
   if at == nil then fail("tests/golden/cli-help/expected/1.out holds no `The docs (start with the first):` line") end
   local rest = sub(frozen, at + #head)
-  local docs_end = find(rest, "\n")
-  return {usage = sub(frozen, 1, at - 1), head = head, docs = sub(rest, 1, docs_end)}
+  local docs_end = find(rest, "\nThe mounts, ")
+  if docs_end == nil then fail("tests/golden/cli-help/expected/1.out holds no `The mounts, ` line after its docs") end
+  return {usage = sub(frozen, 1, at - 1), head = head, docs = sub(rest, 1, docs_end - 1)}
 end
 
 -- What `--help` says for a case: the golden's usage and docs line, and the

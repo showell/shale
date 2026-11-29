@@ -282,6 +282,56 @@ TEST(job_calls_refuse_each_bad_call_with_its_message) {
     ran_free(&x);
 }
 
+TEST(run_s_cpus_puts_the_program_on_those_cpus_and_refuses_a_set_that_is_not_there) {
+    // The program reads its own Cpus_allowed_list: the last CPU online when
+    // `cpus` names it (CPU 1 on the box; the work CPU on a machine of one).
+    CpusOnline online;
+    EXPECT(cpus_online(&online));
+    size_t last = 0;
+    for (size_t cpu = 0; cpu < CPUS_MOST; cpu++) {
+        if (cpus_has(&online.mask, cpu)) last = cpu;
+    }
+    bool refused = false;
+    Arena sa;
+    arena_init(&sa, (size_t)1 << 20, &refused);
+    Buf src = buf_make(&sa);
+    EXPECT(buf_lit(&src, "function cpus_of(o)\n"
+                         "  local s = host(\"run\", {\"cat\", \"/proc/self/status\"}, o).out\n"
+                         "  return re_find(s, \"Cpus_allowed_list:[\\t ]+([0-9,-]+)\").group\n"
+                         "end\n"
+                         "function f(o) return host(\"run\", {\"true\"}, o) end\n"
+                         "local w = \"test: the program's own status\"\n"
+                         "print(cpus_of({timeout_ms = 5000, whole = 8192, want = w, cpus = {") == OK);
+    EXPECT(buf_u64(&src, last) == OK);
+    EXPECT(buf_lit(&src, "}}))\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {}}).error)\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {9999}}).error)\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {-1}}).error)\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {0, 0}}).error)\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = 1}).error)\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {a = 1}}).error)\n"
+                         "print(attempt(f, {timeout_ms = 1000, tail = 1, cpus = {\"1\"}}).error)\n") == OK);
+    static Ran x;
+    ran_source(&x, buf_view(&src), ran_budgets());
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    Buf want = buf_make(&x.host);
+    EXPECT(buf_u64(&want, last) == OK);
+    EXPECT(buf_lit(&want, "\n`run`'s `cpus` is empty: name a CPU at least, `cpus = {1}` (unset, a program runs on `shale`'s, CPU 0)\n"
+                          "`run`'s `cpus` names CPU 9999, which this machine does not have online (its CPUs: ") == OK);
+    EXPECT(buf_str(&want, online.text) == OK);
+    EXPECT(buf_lit(&want, ")\n`run`'s `cpus` names CPU -1, which this machine does not have online (its CPUs: ") == OK);
+    EXPECT(buf_str(&want, online.text) == OK);
+    EXPECT(buf_lit(&want, ")\n`run`'s `cpus` names CPU 0 twice\n"
+                          "`run`'s `cpus` is a list of CPUs by number, `cpus = {1}`, not an integer\n"
+                          "`run`'s `cpus` is a list of CPUs by number, `cpus = {1}`, not a map\n"
+                          "`run`'s `cpus`[1] is a string, not a CPU's number\n") == OK);
+    EXPECT_STR(host_text_of(&x), buf_view(&want));
+    // Only the one asked to run did: the refusals came before a fork.
+    EXPECT_EQ(x.r.host_runs, 1);
+    ran_free(&x);
+    arena_deinit(&sa);
+}
+
 TEST(run_keeps_a_line_of_4096_bytes_whole_unset_and_cuts_one_past_it) {
     // The default width, 4 KiB: a line exactly that long comes back whole,
     // one byte longer keeps both ends and says the byte left out, and a
@@ -336,6 +386,7 @@ TEST(run_s_nice_sets_the_programs_niceness_and_refuses_one_past_19) {
 }
 
 TEST_PART(host_run, TEST_CASE(run_s_nice_sets_the_programs_niceness_and_refuses_one_past_19),
+          TEST_CASE(run_s_cpus_puts_the_program_on_those_cpus_and_refuses_a_set_that_is_not_there),
           TEST_CASE(run_keeps_a_line_of_4096_bytes_whole_unset_and_cuts_one_past_it),
           TEST_CASE(run_keeps_the_head_and_tail_and_answers_every_field), TEST_CASE(run_charges_its_output_a_step_per_16_bytes),
           TEST_CASE(run_refuses_each_bad_call_with_its_message), TEST_CASE(run_s_whole_is_a_byte_limit_and_an_output_past_it_says_so),
