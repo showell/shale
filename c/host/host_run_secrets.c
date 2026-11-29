@@ -599,7 +599,9 @@ static STATUS_MUST_USE Status host_secret_args_fill(Host *h, Run *r, Pos pos, Sp
 
 // The fenced secret's file name, in a secrets mount (or a folder of one):
 // the box's classic GitHub token with `public_repo`, which opens a pull
-// request from a fork (cookbook/open_pull_request.shale) and files an issue
+// request from a fork (cookbook/open_pull_request.shale), comments on one and
+// edits its description (cookbook/comment_on_pull_request.shale,
+// cookbook/edit_pull_request.shale), and files an issue
 // (cookbook/open_issue.shale).
 // DRAGON: the secrets rule. `secrets` hands any secret to any program, and
 // this token writes every public repository its owner may reach: a script
@@ -608,19 +610,23 @@ static STATUS_MUST_USE Status host_secret_args_fill(Host *h, Run *r, Pos pos, Sp
 // `gh` planted first on PATH.
 // REMEDY: a run that names it is held to HOST_SECRET_FENCE_USES' shapes
 // (host_secret_fence), each option by name and each value by its shape, a
-// head's owner one of the remotes file's, an issue's repository one of
-// theirs or HOST_FENCE_ISSUE_UPSTREAMS'; it is the only secret, with no
-// `env`, `want`, `unconfined`, `secret_args` or `stdout_secret`, and it runs
-// as the system's own gh (host_unconfined_program) with HOST_UNCONFINED_PATH;
-// in `secret_args` it is refused. It is checked before any secret is read.
-// test_run_guards' a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone
-// and a_fenced_secret_files_an_issue_on_a_listed_repository_alone plant each
+// head's owner one of the remotes file's, a comment's or an edit's pull
+// request one whose head is theirs (host_fence_head_ours), an issue's
+// repository one of theirs or HOST_FENCE_ISSUE_UPSTREAMS'; it is the only
+// secret, with no `env`, `want`, `unconfined`, `secret_args` or
+// `stdout_secret`, and it runs as the system's own gh
+// (host_unconfined_program) with HOST_UNCONFINED_PATH; in `secret_args` it is
+// refused. Its shapes are checked before any secret is read; a comment's or
+// an edit's head, which only GitHub knows, after, before the command runs.
+// test_run_guards' a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone,
+// a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours and
+// a_fenced_secret_files_an_issue_on_a_listed_repository_alone plant each
 // refusal. What is left: a file of the same bytes under another name, which
 // only the secrets folder's owner can make.
 #define HOST_SECRET_FENCED "github-pr-token"
 
 // The fenced commands, as every refusal names them.
-#define HOST_FENCE_SAID "`gh pr create`, `gh pr view`, `gh pr close`, `gh issue create` and `gh issue view`"
+#define HOST_FENCE_SAID "`gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view`"
 
 #define HOST_FENCE_LEN(a) (sizeof(a) / sizeof *(a))
 
@@ -637,7 +643,10 @@ static const char *const HOST_FENCE_ISSUE_UPSTREAMS[] = {"roc-lang/roc"};
 // a pull request's or an issue's number. Every command needs `--repo`; a
 // create needs its `--title` and `--body-file` too (and a pull request's its
 // `--head`), so gh never asks, forks or pushes. An issue's `--repo` is held
-// to the listed repositories (`listed`).
+// to the listed repositories (`listed`); a pull request's comment or edit is
+// held to one whose head is ours (`head_ours`, the DRAGON at
+// host_fence_head_ours). An edit names at least one of `any` (its
+// `--title`, its `--body-file`), so it always changes what we chose.
 typedef struct {
     const char *group;   // cstr: a literal, `pr` or `issue`
     const char *command; // cstr: a literal
@@ -647,7 +656,18 @@ typedef struct {
     const char *needs_said; // cstr: a literal, the refusal when one of `needs` is missing
     bool number;
     bool listed;
+    bool head_ours;
+    HostConfineArgs any;
 } HostFenceUse;
+
+// The pull request a fenced comment or edit names (`check`), its `--repo`
+// and its number, whose head the host looks up before the command runs
+// (host_fence_head_ours).
+typedef struct {
+    bool check;
+    Str repo;
+    Str number;
+} HostFenceHead;
 
 SLICE_TYPE(HostFenceUses, const HostFenceUse);
 
@@ -659,15 +679,24 @@ static const char *const HOST_FENCE_CLOSE_VALUES[] = {"--repo"};
 static const char *const HOST_FENCE_REPO_NEEDS[] = {"--repo"};
 static const char *const HOST_FENCE_ISSUE_CREATE_VALUES[] = {"--repo", "--title", "--body-file"};
 static const char *const HOST_FENCE_ISSUE_CREATE_NEEDS[] = {"--repo", "--title", "--body-file"};
+// A comment takes its body from a file and nothing else: no `--body` (a
+// script's text on the command line), `--edit-last`, `--web` or `--editor`.
+// An edit takes a new title, a new description from a file, or both: no
+// `--body`, `--base`, label, reviewer, assignee, project or milestone.
+static const char *const HOST_FENCE_BODY_VALUES[] = {"--repo", "--body-file"};
+static const char *const HOST_FENCE_EDIT_VALUES[] = {"--repo", "--title", "--body-file"};
+static const char *const HOST_FENCE_EDIT_ANY[] = {"--title", "--body-file"};
 
 #define HOST_FENCE_ARGS(a) {a, HOST_FENCE_LEN(a)}
 
 static const HostFenceUse HOST_SECRET_FENCE_USES[] = {
-    {"pr", "create", HOST_FENCE_ARGS(HOST_FENCE_CREATE_VALUES), HOST_FENCE_ARGS(HOST_FENCE_CREATE_FLAGS), HOST_FENCE_ARGS(HOST_FENCE_CREATE_NEEDS), "`gh pr create` names its `--head`, `--title` and `--body-file`, so gh never asks, forks or pushes", false, false},
-    {"pr", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false},
-    {"pr", "close", HOST_FENCE_ARGS(HOST_FENCE_CLOSE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false},
-    {"issue", "create", HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_NEEDS), "`gh issue create` names its `--repo`, `--title` and `--body-file`, so gh never asks", false, true},
-    {"issue", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, true},
+    {"pr", "create", HOST_FENCE_ARGS(HOST_FENCE_CREATE_VALUES), HOST_FENCE_ARGS(HOST_FENCE_CREATE_FLAGS), HOST_FENCE_ARGS(HOST_FENCE_CREATE_NEEDS), "`gh pr create` names its `--head`, `--title` and `--body-file`, so gh never asks, forks or pushes", false, false, false, {NULL, 0}},
+    {"pr", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false, false, {NULL, 0}},
+    {"pr", "close", HOST_FENCE_ARGS(HOST_FENCE_CLOSE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false, false, {NULL, 0}},
+    {"pr", "comment", HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), "`gh pr comment` names its `--repo` and `--body-file`, so gh never asks", true, false, true, {NULL, 0}},
+    {"pr", "edit", HOST_FENCE_ARGS(HOST_FENCE_EDIT_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "`gh pr edit` names its `--repo`, and its `--title`, its `--body-file` or both, so gh never asks", true, false, true, HOST_FENCE_ARGS(HOST_FENCE_EDIT_ANY)},
+    {"issue", "create", HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_NEEDS), "`gh issue create` names its `--repo`, `--title` and `--body-file`, so gh never asks", false, true, false, {NULL, 0}},
+    {"issue", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, true, false, {NULL, 0}},
 };
 
 static bool host_fence_word_byte(uint8_t c) {
@@ -760,12 +789,15 @@ static STATUS_MUST_USE Status host_issue_upstreams(Run *r, Pos pos, ConstValues 
     return OK;
 }
 
-// Holds a fenced command's words after `gh <group> <command>` to `use`.
-static STATUS_MUST_USE Status host_fence_command(Run *r, Pos pos, SpawnStrs argv, const HostFenceUse *use) {
+// Holds a fenced command's words after `gh <group> <command>` to `use`; a
+// comment's or an edit's pull request into `*head`, to be looked up.
+static STATUS_MUST_USE Status host_fence_command(Run *r, Pos pos, SpawnStrs argv, const HostFenceUse *use, HostFenceHead *head) {
     bool seen[8] = {false};
     SLICE_TYPE(Seen, bool);
     Seen s = {seen, 8};
     size_t positional = 0;
+    Str repo = S("");
+    Str number = S("");
     bool pr = str_eq(host_fence_cstr(use->group), S("pr"));
     for (size_t i = 3; i < argv.len; i++) {
         Str w = at(argv, i).s;
@@ -775,6 +807,7 @@ static STATUS_MUST_USE Status host_fence_command(Run *r, Pos pos, SpawnStrs argv
             for (size_t k = 0; k < w.len && digits; k++) digits = str_byte(w, k) >= '0' && str_byte(w, k) <= '9';
             if (!digits || positional > 0) return host_fence_refused_word(r, pos, pr ? "it names one pull request by its number, not " : "it names one issue by its number, not ", w);
             positional++;
+            number = w;
             continue;
         }
         bool flag = false;
@@ -790,7 +823,10 @@ static STATUS_MUST_USE Status host_fence_command(Run *r, Pos pos, SpawnStrs argv
         if (i + 1 >= argv.len) return host_fence_refused_word(r, pos, "an option with no value: ", w);
         Str v = at(argv, ++i).s;
         bool ok = v.len > 0;
-        if (str_eq(w, S("--repo"))) ok = host_fence_repo(v);
+        if (str_eq(w, S("--repo"))) {
+            ok = host_fence_repo(v);
+            repo = v;
+        }
         if (ok && use->listed && str_eq(w, S("--repo"))) {
             bool listed = false;
             TRY(host_fence_issue_repo(r, pos, v, &listed));
@@ -823,16 +859,113 @@ static STATUS_MUST_USE Status host_fence_command(Run *r, Pos pos, SpawnStrs argv
         }
         if (!named) return host_fence_refused(r, pos, host_fence_cstr(use->needs_said));
     }
+    bool some = use->any.len == 0;
+    for (size_t n = 0; n < use->any.len; n++) {
+        for (size_t k = 0; k < use->values.len; k++) {
+            if (at(s, k) && str_eq(host_fence_cstr(at(use->values, k)), host_fence_cstr(at(use->any, n)))) some = true;
+        }
+    }
+    if (!some) return host_fence_refused(r, pos, host_fence_cstr(use->needs_said));
     if (use->number && positional == 0) return host_fence_refused(r, pos, pr ? S("it names one pull request by its number") : S("it names one issue by its number"));
+    if (use->head_ours) *head = (HostFenceHead){true, repo, number};
+    return OK;
+}
+
+// What a fenced comment's or edit's head lookup printed, at most this much.
+enum { HOST_FENCE_HEAD_MAX = 4096 };
+
+// The prefix of every refusal of host_fence_head_ours.
+#define HOST_FENCE_HEAD_SAID "a pull request it comments on or edits has its head on a github.com owner of the remotes file (~/.config/shale/remotes, or SHALE_REMOTES's), as `gh pr view <number> --repo <repo> --json headRepositoryOwner` says first: pull request "
+
+// One refusal of host_fence_head_ours: HOST_FENCE_HEAD_SAID, the pull
+// request, then `why` and `word`.
+static STATUS_MUST_USE Status host_fence_head_refused(Run *r, Pos pos, const HostFenceHead *head, const char *why, Str word) { // cstr: a literal
+    Buf b = buf_make(r->ctx.values);
+    if (buf_lit(&b, HOST_FENCE_HEAD_SAID) != OK || buf_str(&b, head->number) != OK || buf_lit(&b, " of ") != OK || buf_str(&b, head->repo) != OK || buf_str(&b, host_fence_cstr(why)) != OK || buf_str(&b, word) != OK) return run_values_oom(r, pos);
+    return host_fence_refused(r, pos, buf_view(&b));
+}
+
+// Whether `s` is a login GitHub gives a user or an organization: 1 to 39
+// letters, digits and `-`. A token (`ghp_` and 36 more) is never one.
+static bool host_fence_login(Str s) {
+    if (s.len == 0 || s.len > 39) return false;
+    for (size_t i = 0; i < s.len; i++) {
+        uint8_t c = str_byte(s, i);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    }
+    return true;
+}
+
+// Holds a fenced `gh pr comment` or `gh pr edit` to a pull request whose head
+// is ours, once `main` (the command's own spec: the system's gh, its
+// environment with the token, its folder) is made: it runs that gh first,
+// confined, as `gh pr view <number> --repo <repo> --json headRepositoryOwner
+// --jq '"owner:" + (.headRepositoryOwner.login // "")'`, and refuses unless
+// it exits 0 printing `owner:<login>` for a github.com owner of the remotes
+// file.
+// DRAGON: the fenced secret's reach. The token writes every public
+// repository: a comment goes on any public pull request, and an edit on any
+// its owner wrote or may write, and the number alone says nothing of whose it
+// is.
+// REMEDY: a comment and an edit go only to a pull request whose head
+// repository's owner is one of ours, the rule `gh pr create`'s `--head`
+// holds, asked of GitHub itself, here, in the host, before the command; a
+// script's `gh pr view` is no part of it, so no script can answer for it.
+// What can go wrong fails closed: no network, a gh that fails or times out,
+// an answer past HOST_FENCE_HEAD_MAX or not of the shape, a pull request
+// whose fork is gone (no owner), and each is refused, naming the pull
+// request, with gh's output left out (the token's environment printed it).
+// The time between the lookup and the command changes nothing: a pull
+// request's number is never reused and its head repository never changes,
+// so only that repository's own owner (moving it) or the base repository's
+// owner (renaming theirs and making another of its name, to be commented
+// on) could make the two disagree. What it does not hold: a pull request
+// someone else opened from one of our branches is ours by this rule
+// (GitHub refuses our edit of one we neither wrote nor may write, and a
+// comment there is on our own branch). Not a local ledger of the pull
+// requests we opened instead: a file a script may write is no trust root,
+// one only a secrets mount holds is a second secret to keep, and those
+// opened before it (Rocco's #95) would be seeded by hand.
+// test_run_guards'
+// a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours plants
+// each refusal.
+static STATUS_MUST_USE Status host_fence_head_ours(Host *h, Run *r, Pos pos, const SpawnSpec *main, const HostFenceHead *head) {
+    OsStr words[10] = {at(main->argv, 0), os_str_own(S("pr")), os_str_own(S("view")), os_str_own(head->number), os_str_own(S("--repo")), os_str_own(head->repo), os_str_own(S("--json")), os_str_own(S("headRepositoryOwner")), os_str_own(S("--jq")), os_str_own(S("\"owner:\" + (.headRepositoryOwner.login // \"\")"))};
+    SpawnSpec spec;
+    spawn_spec_default(&spec);
+    spec.argv.ptr = words;
+    spec.argv.len = 10;
+    spec.cwd = main->cwd;
+    spec.env = main->env;
+    spec.timeout_ms = 30000;
+    TRY(host_confine_open(h, r, pos, S("run"), &spec.confine_fd));
+    HostUnconfinedKept kept = {buf_make(r->ctx.values), false};
+    SpawnSink sink = {&kept, host_unconfined_keep};
+    SpawnOutcome o;
+    SpawnResult got = spawn_run(r->ctx.values, &spec, sink, &o);
+    host_confine_close(&spec.confine_fd);
+    if (got == SPAWN_OUT_OF_MEMORY || got == SPAWN_SINK_STOPPED) return run_values_oom(r, pos);
+    if (got != SPAWN_OK || o.ended != SPAWN_EXIT || o.code != 0) return host_fence_head_refused(r, pos, head, ": its lookup failed, so nothing is sent (a dry run of cookbook/comment_on_pull_request.shale or edit_pull_request.shale shows GitHub's answer)", S(""));
+    Str said = buf_view(&kept.got);
+    if (said.len > 0 && str_byte(said, said.len - 1) == '\n') said = str_sub(said, 0, said.len - 1);
+    if (kept.over || !str_starts_with(said, S("owner:"))) return host_fence_head_refused(r, pos, head, ": gh's answer is not `owner:<login>`, so nothing is sent", S(""));
+    Str login = str_sub(said, 6, said.len);
+    if (login.len == 0) return host_fence_head_refused(r, pos, head, " has no head repository (its fork is gone), so nothing is sent", S(""));
+    if (!host_fence_login(login)) return host_fence_head_refused(r, pos, head, ": gh's answer is not `owner:<login>`, so nothing is sent", S(""));
+    Str remotes = S("");
+    TRY(host_unconfined_remotes(r, pos, &remotes));
+    if (!host_remote_owner_listed(remotes, login)) return host_fence_head_refused(r, pos, head, " has its head on a repository of ", login);
     return OK;
 }
 
 // Whether this run hands the fenced secret over, into `*fenced`, and if so
 // holds it to the DRAGON at HOST_SECRET_FENCED. `env`, `secrets` and
 // `secret_args` are the run's; `want`, `unconfined` and `stdout_secret` say
-// whether each was given.
-static STATUS_MUST_USE Status host_secret_fence(Host *h, Run *r, Pos pos, SpawnStrs argv, const HostEnvOpt *env, const HostEnvOpt *secrets, const HostEnvOpt *secret_args, bool want, bool unconfined, bool stdout_secret, bool *fenced) {
+// whether each was given. A comment's or an edit's pull request goes into
+// `*head`, for host_fence_head_ours once the command's spec is made.
+static STATUS_MUST_USE Status host_secret_fence(Host *h, Run *r, Pos pos, SpawnStrs argv, const HostEnvOpt *env, const HostEnvOpt *secrets, const HostEnvOpt *secret_args, bool want, bool unconfined, bool stdout_secret, bool *fenced, HostFenceHead *head) {
     *fenced = false;
+    *head = (HostFenceHead){false, S(""), S("")};
     for (size_t j = 0; j < secret_args->names.len; j++) {
         bool is = false;
         TRY(host_secret_is_fenced(h, r, pos, at(secret_args->values, j), &is));
@@ -848,15 +981,15 @@ static STATUS_MUST_USE Status host_secret_fence(Host *h, Run *r, Pos pos, SpawnS
     if (!str_eq(at(secrets->names, 0), S("GH_TOKEN"))) return host_fence_refused(r, pos, S("it goes to gh as GH_TOKEN"));
     if (env->names.len > 0 || want || unconfined || stdout_secret) return host_fence_refused(r, pos, S("its run takes no `env`, `want`, `unconfined` or `stdout_secret`"));
     if (!str_eq(at(argv, 0).s, S("gh"))) return host_fence_refused_word(r, pos, "its program is `gh`, named bare (the system's own), not ", at(argv, 0).s);
-    if (argv.len < 3 || !(str_eq(at(argv, 1).s, S("pr")) || str_eq(at(argv, 1).s, S("issue")))) return host_fence_refused(r, pos, S("its command is one of those five"));
+    if (argv.len < 3 || !(str_eq(at(argv, 1).s, S("pr")) || str_eq(at(argv, 1).s, S("issue")))) return host_fence_refused(r, pos, S("its command is one of those seven"));
     HostFenceUses uses = {HOST_SECRET_FENCE_USES, HOST_FENCE_LEN(HOST_SECRET_FENCE_USES)};
     for (size_t k = 0; k < uses.len; k++) {
         const HostFenceUse *use = &at(uses, k);
-        if (str_eq(at(argv, 1).s, host_fence_cstr(use->group)) && str_eq(at(argv, 2).s, host_fence_cstr(use->command))) return host_fence_command(r, pos, argv, use);
+        if (str_eq(at(argv, 1).s, host_fence_cstr(use->group)) && str_eq(at(argv, 2).s, host_fence_cstr(use->command))) return host_fence_command(r, pos, argv, use, head);
     }
     Buf b = buf_make(r->ctx.values);
     if (buf_lit(&b, "gh ") != OK || buf_str(&b, at(argv, 1).s) != OK || buf_byte(&b, ' ') != OK || buf_str(&b, at(argv, 2).s) != OK) return run_values_oom(r, pos);
-    return host_fence_refused_word(r, pos, "its command is one of those five, not ", buf_view(&b));
+    return host_fence_refused_word(r, pos, "its command is one of those seven, not ", buf_view(&b));
 }
 
 // A fenced run's argv and environment: the system's own gh by its path, and

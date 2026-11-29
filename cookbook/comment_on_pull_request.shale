@@ -1,0 +1,53 @@
+-- This recipe posts a comment on a pull request whose head is on one of our
+-- forks (a github.com owner of the remotes file, ~/.config/shale/remotes),
+-- on any GitHub repository. It runs exactly
+--
+--   gh pr comment <number> --repo <repo> --body-file <body>
+--
+-- with the fenced token, `secrets = {GH_TOKEN = "keys:github-pr-token"}`,
+-- and prints the comment's URL.
+--
+-- **Dry run first, always**: `dry=1` checks everything below, looks the
+-- pull request up and prints the exact command, sending nothing. Then run it
+-- again without `dry`.
+--
+--   shale cookbook:comment_on_pull_request.shale repo=Pixelsprout/rocco-engine number=95 body=build:lanes/rocco-pr95-reply.md dry=1
+--
+-- `repo` is the base repository, `OWNER/NAME`; `number` the pull request's
+-- number; `body` a Shale path to the comment's file (Markdown), under the
+-- root or a mount.
+--
+-- It refuses before running anything: a `repo` or `number` not of its
+-- shape, and a body that is missing, blank, or outside the root and the
+-- mounts. Then it asks GitHub's public API, with no token, for the pull
+-- request's title, state and head, prints them, and refuses a head that
+-- isn't ours or a fork that is gone: a dry run reads no secret.
+-- `self_test=1` holds the first refusals, running no program.
+--
+-- **The token is fenced in Shale itself, not only here.** keys:github-pr-token
+-- is a classic token with `public_repo`, so it can write to every public
+-- repository Steve can reach. `run` hands it to `gh pr comment` only as
+-- `<number> --repo <repo> --body-file <body>` (no `--body`, `--edit-last` or
+-- `--web`), and only once the host has itself asked GitHub that the pull
+-- request's head is on one of ours (c/host/host_run_secrets.c's
+-- host_fence_head_ours, docs/SHALE-AGENTS.md).
+--
+-- **Launch it at the top level.** It reads the token through `run`'s
+-- `secrets`, and a nested shale (one a script runs) reaches no secrets
+-- mount, so it can't read the token there.
+
+use("./pull_request_body.shale")
+
+const REPO = arg("repo", "")
+const NUMBER = arg("number", "")
+const BODY = arg("body", "")
+const DRY = arg("dry", 0)
+const SELF_TEST = arg("self_test", 0)
+
+const WHO = "comment_on_pull_request"
+
+if SELF_TEST == 1 then
+  pr_body_self_test(WHO)
+else
+  pr_body_send(WHO, "comment", REPO, NUMBER, BODY, "", DRY)
+end

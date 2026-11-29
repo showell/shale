@@ -339,12 +339,13 @@ has none of it):
   `gh alias` are refused, want or not. **One secret is fenced to one
   program:** `github-pr-token`, a classic token with `public_repo` that
   writes every public repository its owner may reach, goes to `gh pr
-  create`, `gh pr view`, `gh pr close`, `gh issue create` and `gh issue
-  view` alone (`c/host/host_run_secrets.c`'s HOST_SECRET_FENCED). `run`
-  refuses any other use of it before it reads the secret: another program
-  (`curl`, and so `http`'s `bearer`), another gh command (`gh pr merge`,
-  `gh issue edit`, `close` or `comment`, `gh api -X POST`), and any option
-  those five commands' lists don't name (`--web`, `--editor`). Each value
+  create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh
+  issue create` and `gh issue view` alone (`c/host/host_run_secrets.c`'s
+  HOST_SECRET_FENCED). `run` refuses any other use of it before it reads
+  the secret: another program (`curl`, and so `http`'s `bearer`), another
+  gh command (`gh pr merge`, `gh issue edit`, `close` or `comment`, `gh api
+  -X POST`), and any option those seven commands' lists don't name
+  (`--web`, `--editor`, `--body`). Each value
   is held to its shape: `--repo OWNER/NAME` with no host, `--head
   OWNER:BRANCH` whose owner is a github.com owner of the remotes file
   (below), and a pull request or an issue by its number. A pull request's
@@ -353,12 +354,36 @@ has none of it):
   `--body-file`. **An issue's `--repo` is one we file on**: a repository of
   a github.com owner of the remotes file, or one of
   HOST_FENCE_ISSUE_UPSTREAMS, the one list of the upstreams (`roc-lang/roc`
-  first), which `issue_upstreams()` gives a script. The token goes in
+  first), which `issue_upstreams()` gives a script. **A comment and an edit
+  go only to a pull request whose head is ours.** A comment is `gh pr
+  comment <number> --repo OWNER/NAME --body-file FILE` and nothing else; an
+  edit is `gh pr edit <number> --repo OWNER/NAME` with `--title TEXT` (not
+  empty), `--body-file FILE` or both, and nothing else (no `--body`,
+  `--base`, label or reviewer). The number says nothing of whose pull request it is, and a
+  comment lands on any public one, so before either runs the host itself
+  runs the system's gh with the same token, confined, as `gh pr view
+  <number> --repo R --json headRepositoryOwner` (with a `--jq` of its own),
+  and refuses unless it prints the login of a github.com owner of the
+  remotes file: `create`'s `--head` rule, asked of GitHub. It fails closed:
+  no network, a gh that fails or times out (30 s), an answer out of shape
+  and a pull request whose fork is gone are each refused, naming the pull
+  request and never what gh printed. That lookup is the host's own (it is
+  not in the run's record), and no script's `gh pr view` can stand in for
+  it. Between the lookup and the command nothing can change but by another
+  owner's doing: a pull request's number is never reused and its head
+  repository never changes. It does not hold a pull request someone else
+  opened from one of our branches, which this rule counts as ours (GitHub
+  refuses an edit of a pull request we neither wrote nor may write; a
+  comment there is about our branch). `host_fence_head_ours`' DRAGON has the
+  reasoning, and why not a local ledger of the pull requests we opened: a
+  file a script can write is no trust root, and the ones opened before it
+  would need seeding by hand. The token goes in
   `secrets = {GH_TOKEN = "keys:github-pr-token"}` alone, the run's only
   secret, with no `env`, `want`, `unconfined` or `stdout_secret`, and never
   in `secret_args`. It runs as the system's own gh, `/usr/bin/gh`, with
   `PATH=/usr/bin:/bin`, never one planted on PATH, and stays confined.
-  `cookbook/open_pull_request.shale` and `cookbook/open_issue.shale` are its
+  `cookbook/open_pull_request.shale`, `cookbook/comment_on_pull_request.shale`,
+  `cookbook/edit_pull_request.shale` and `cookbook/open_issue.shale` are its
   users. `remote_owners()` gives the remotes file's lines as `{host,
   owner}`, so a script can check a head before it runs gh. A `want` never
   widens it. A program it

@@ -21,7 +21,7 @@ use("build:lib.shale")
 -- faults below planted in a copy of c/ (`run_plants`), each caught by its
 -- `aim` tests.
 
-const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 15, ["c/tests/host_builtins/test_run_guards.c"] = 28, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
+const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 15, ["c/tests/host_builtins/test_run_guards.c"] = 29, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
 const HOST_BUILTINS_PLANTS = {
   {name = "an unconfined run is any program", file = "host_unconfined.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "an_unconfined_run_is_a_git_push_or_a_deploy_to_the_prod_host_alone",
@@ -211,10 +211,31 @@ const HOST_BUILTINS_PLANTS = {
    old = "                if (!host_remote_owner_listed(remotes,", new = "                if (0 && !host_remote_owner_listed(remotes,"},
   {name = "a fenced repository names its host", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone",
-   old = "        if (str_eq(w, S(\"--repo\"))) ok = host_fence_repo(v);", new = ""},
+   old = "            ok = host_fence_repo(v);\n", new = ""},
   {name = "a fenced create needs no head", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone",
    old = "HOST_FENCE_CREATE_NEEDS[] = {\"--repo\", \"--head\", \"--title\", \"--body-file\"};", new = "HOST_FENCE_CREATE_NEEDS[] = {\"--repo\", \"--title\", \"--body-file\"};"},
+  {name = "a fenced comment's head is never looked up", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "    if (use->head_ours) *head = ", new = "    if (0) *head = "},
+  {name = "a fenced comment's head is any owner's", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "    if (!host_remote_owner_listed(remotes, login)) return", new = "    if (0) return"},
+  {name = "a fenced comment's failed lookup passes", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "    if (got != SPAWN_OK || o.ended != SPAWN_EXIT || o.code != 0) return", new = "    if (got != SPAWN_OK) return"},
+  {name = "a fenced comment's answer names a token", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "    if (!host_fence_login(login)) return", new = "    if (0) return"},
+  {name = "a fenced comment takes a title", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "HOST_FENCE_BODY_VALUES[] = {\"--repo\", \"--body-file\"};", new = "HOST_FENCE_BODY_VALUES[] = {\"--repo\", \"--body-file\", \"--title\"};"},
+  {name = "a fenced edit takes a base", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "HOST_FENCE_EDIT_VALUES[] = {\"--repo\", \"--title\", \"--body-file\"};", new = "HOST_FENCE_EDIT_VALUES[] = {\"--repo\", \"--title\", \"--body-file\", \"--base\"};"},
+  {name = "a fenced edit changes nothing", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
+   aim = "a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours",
+   old = "    if (!some) return host_fence_refused(", new = "    if (0) return host_fence_refused("},
   {name = "a fenced issue goes to any repository", file = "host_run_secrets.c", dir = "host", caught_by = "host_builtins/test_run_guards",
    aim = "a_fenced_secret_files_an_issue_on_a_listed_repository_alone",
    old = "            if (!listed) return host_fence_refused_word(r, pos, \"an issue's repository", new = "            if (0) return host_fence_refused_word(r, pos, \"an issue's repository"},
