@@ -1,5 +1,5 @@
-# Quiet for boundaries' `single`: a rule's one home, its reason written
-# down in its doc.
+# Quiet for boundaries' `single`: a rule's one home, which its `##` doc
+# says in those words (a doc that says anything else keeps nothing).
 
 ## **AN EXCERPT IS 350 BYTES**: the rule's one home, which a caller asks.
 excerpt : List(U8) -> List(U8)

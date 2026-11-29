@@ -6,3 +6,6 @@ QuietBoolParamSole := [].{
 	word : Bool -> Str
 	word = |b| if b "yes" else "no"
 }
+
+## An expect keeps the member from `single`.
+expect QuietBoolParamSole.word(Bool.True) == "yes"

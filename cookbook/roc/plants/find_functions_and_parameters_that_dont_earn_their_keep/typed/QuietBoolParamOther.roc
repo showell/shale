@@ -14,3 +14,6 @@ QuietBoolParamOther := [].{
 	one : item -> List(item)
 	one = |x| [x]
 }
+
+## An expect keeps the small members from `single`.
+expect QuietBoolParamOther.one(1) == [1] and QuietBoolParamOther.label("a", Quiet) == "a"

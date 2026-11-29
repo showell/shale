@@ -4,3 +4,6 @@ QuietDeadClientCalled := [].{
 	## Its one caller is a client.
 	by_client = |x| x
 }
+
+## An expect keeps its one-line member from `single`.
+expect QuietDeadClientCalled.by_client(1) == 1

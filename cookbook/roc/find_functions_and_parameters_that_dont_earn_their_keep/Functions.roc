@@ -21,8 +21,9 @@ Functions := [].{
 	## A function: its key is `owner|name`, the owner its module type's name
 	## or `@path` for a file's own; `line` and `end_line` its definition's;
 	## whether its body is small enough for `single` to call it a wrapper, and
-	## its size in words; the `##` lines above it; whether it takes `{}`
-	## alone; and its parameter patterns' places.
+	## its size in words; how many `##` lines stand above it, and whether
+	## they call it a rule's one home; whether it takes `{}` alone; and its
+	## parameter patterns' places.
 	Function : {
 		key : Str,
 		path : Str,
@@ -33,6 +34,7 @@ Functions := [].{
 		is_wrapper : Bool,
 		size : Str,
 		doc_lines : U64,
+		is_one_home : Bool,
 		takes_empty_record_alone : Bool,
 		params : List(U64),
 	}
@@ -46,8 +48,9 @@ Functions := [].{
 		member_keys : Dict(Str, List(Str)),
 	}
 
-	## The most ways and nodes in a body `single` still calls a wrapper.
-	Limits : { ways : I64, nodes : I64 }
+	## The most statements, ways and nodes in a body `single` still calls a
+	## wrapper.
+	Limits : { statements : I64, ways : I64, nodes : I64 }
 
 	## Each node's ancestry, worked out from its parent's, which comes
 	## before it in the forest.
@@ -112,6 +115,7 @@ Functions := [].{
 				name = Forest.raw(forest, name_at)
 				key = "${owner}|${name}"
 				body = body_measure(forest, lambda, given.limits)
+				doc = doc_comment(given.lines_of.get(path) ?? [], name, node.line)
 				function = {
 					key,
 					path,
@@ -121,7 +125,8 @@ Functions := [].{
 					end_line: node.end_line,
 					is_wrapper: body.is_wrapper,
 					size: body.size,
-					doc_lines: doc_comment_lines(given.lines_of.get(path) ?? [], name, node.line),
+					doc_lines: doc.len(),
+					is_one_home: says_one_home(doc),
 					takes_empty_record_alone: takes_empty_record_alone(forest, $at, name),
 					params: lambda_params(forest, lambda),
 				}
@@ -186,10 +191,11 @@ enclosing_name = |forest, above, was| {
 	}
 }
 
-## How many `##` lines stand just above the function defined at `line`, or
-## above its annotation (`name : ...`, on one line or several) if it has one.
-doc_comment_lines : List(Str), Str, U64 -> U64
-doc_comment_lines = |source_lines, name, line| {
+## The `##` lines just above the function defined at `line`, or above its
+## annotation (`name : ...`, on one line or several) if it has one, trimmed,
+## the nearest last.
+doc_comment : List(Str), Str, U64 -> List(Str)
+doc_comment = |source_lines, name, line| {
 	trimmed_at = |number| Text.trim(source_lines.get(number - 1) ?? "")
 	$top : U64
 	var $top = line - 1
@@ -201,25 +207,35 @@ doc_comment_lines = |source_lines, name, line| {
 		}
 		$up = $up - 1
 	}
-	$count : U64
-	var $count = 0
+	var $doc = []
 	while $top >= 1 and trimmed_at($top).starts_with("##") {
-		$count = $count + 1
+		$doc = $doc.prepend(trimmed_at($top))
 		$top = $top - 1
 	}
-	$count
+	$doc
+}
+
+## Whether a doc's lines call a function a rule's one home, the phrase
+## wrapped across two lines included.
+says_one_home : List(Str) -> Bool
+says_one_home = |doc| {
+	joined = Str.join_with(doc, " ").with_ascii_lowercased()
+	joined.contains("one home") or joined.contains("one ## home")
 }
 
 ## Whether the body of the lambda at `lambda` is small enough for `single` to
 ## call it a wrapper, and its size in words for the finding. A wrapper's body
-## is one statement: a block of one, or an expression. Its size counts
-## syntax-tree nodes, so the layout of its lines changes nothing. It has one
-## way through, and one more for each `if` and each `match` arm past the
-## first, so only a two-way choice reads as a wrapper.
+## is an expression or a block of at most `limits.statements` statements (4
+## unset: "a helper used once and under 3–4 lines", Luke Boswell's
+## roc-style.md). Its size counts syntax-tree nodes, so the layout of its
+## lines changes nothing. It has one way through, and one more for each `if`
+## and each `match` arm past the first, so only a two-way choice reads as a
+## wrapper.
 body_measure : Forest, U64, Functions.Limits -> { is_wrapper : Bool, size : Str }
 body_measure = |forest, lambda, limits| {
 	outer = Forest.kids(forest, lambda).last() ?? crash "find_functions_and_parameters_that_dont_earn_their_keep: a lambda with no body"
 	var $body = outer
+	var $shape = "one expression"
 	if Forest.kind(forest, outer) == "e-block" {
 		var $statements = []
 		for kid in Forest.kids(forest, outer) {
@@ -227,12 +243,15 @@ body_measure = |forest, lambda, limits| {
 				$statements = Forest.kids(forest, kid)
 			}
 		}
-		if $statements.len() != 1 {
+		if $statements.is_empty() or $statements.len().to_i64_wrap() > limits.statements {
 			return { is_wrapper: Bool.False, size: "${$statements.len().to_str()} statements" }
 		}
 		$body = $statements.first() ?? outer
+		if $statements.len() > 1 {
+			$shape = "${$statements.len().to_str()} statements"
+		}
 	}
-	last = Forest.last_descendant(forest, $body)
+	last = Forest.last_descendant(forest, outer)
 	$ways : I64
 	var $ways = 1
 	$place : U64
@@ -250,9 +269,9 @@ body_measure = |forest, lambda, limits| {
 	count = (last - $body + 1).to_i64_wrap()
 	is_small = count <= limits.nodes
 	if $ways > 1 {
-		{ is_wrapper: is_small and $ways <= limits.ways, size: "a decision of ${$ways.to_str()} ways, ${count.to_str()} nodes" }
+		{ is_wrapper: is_small and $ways <= limits.ways, size: "${$shape}, a decision of ${$ways.to_str()} ways, ${count.to_str()} nodes" }
 	} else {
-		{ is_wrapper: is_small, size: "one expression of ${count.to_str()} nodes" }
+		{ is_wrapper: is_small, size: "${$shape} of ${count.to_str()} nodes" }
 	}
 }
 

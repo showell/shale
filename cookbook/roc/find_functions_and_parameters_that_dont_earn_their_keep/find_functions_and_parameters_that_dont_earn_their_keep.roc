@@ -56,7 +56,7 @@ main! = |{}| {
 	read = read_files!(checked_files.concat(client_files))
 	forest = Forest.join(read.parsed)
 	ancestry = Functions.ancestry(forest)
-	limits = { ways: asked.ways, nodes: asked.nodes }
+	limits = { statements: asked.statements, ways: asked.ways, nodes: asked.nodes }
 	defined = Functions.read(forest, ancestry, { checked, lines_of: read.lines_of, limits })
 	tallies = References.tally(forest, ancestry, defined, test_paths)
 	clients_read = if client_files.is_empty() {
@@ -110,6 +110,7 @@ checks = ["single", "fixed", "entry", "constant", "bool_param", "dead", "unused_
 read_asked! : {} => {
 	self_test : Bool,
 	glob : Str,
+	statements : I64,
 	ways : I64,
 	nodes : I64,
 	use_types : Bool,
@@ -122,8 +123,9 @@ read_asked! = |{}| {
 	self_test = Shale.arg!("self_test", "") == "1"
 	plants = SelfTest.plants
 	glob_asked = Shale.arg!("glob", "**/*.roc")
+	statements = integer_of!("statements", Shale.arg!("statements", "4"))
 	ways = integer_of!("ways", Shale.arg!("ways", "2"))
-	nodes = integer_of!("nodes", Shale.arg!("nodes", "24"))
+	nodes = integer_of!("nodes", Shale.arg!("nodes", "96"))
 	types_asked = Shale.arg!("types", "0")
 	if types_asked != "0" and types_asked != "1" {
 		Shale.fail!("find_functions_and_parameters_that_dont_earn_their_keep: types must be 0 (the default) or 1, not ${types_asked}")
@@ -139,6 +141,7 @@ read_asked! = |{}| {
 		{
 			self_test,
 			glob: "${plants}**/*.roc",
+			statements,
 			ways,
 			nodes,
 			use_types: Bool.True,
@@ -151,6 +154,7 @@ read_asked! = |{}| {
 		{
 			self_test,
 			glob: glob_asked,
+			statements,
 			ways,
 			nodes,
 			use_types: types_asked == "1",

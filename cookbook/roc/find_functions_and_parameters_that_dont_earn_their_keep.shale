@@ -12,9 +12,10 @@
 --   glob   the files to read, `**/*.roc` by default. Read the whole tree,
 --          tests too, because a test that reaches a function keeps it
 --          quiet, and calls are counted only in the files read;
---   ways   the most ways through a body that `single` still calls a
---          wrapper, 2 by default;
---   nodes  the most syntax-tree nodes in such a body, 24 by default;
+--   statements  the most statements in a body that `single` still calls a
+--          wrapper, 4 by default;
+--   ways   the most ways through such a body, 2 by default;
+--   nodes  the most syntax-tree nodes in such a body, 96 by default;
 --   house  with `house=0`, leave out what is only our house style
 --          (cookbook/roc/house.shale), for another project's code;
 --   types  with `types=1`, Roc's checker gives the types
@@ -40,12 +41,15 @@
 -- The checks, most from the Roc style guide (roc-apps docs/roc-style.md):
 --
 --   single      A small function with exactly one production call, and no
---               `expect`, test file or `##` doc comment that reaches or
---               explains it, would read better inline at that call ("A
---               function earns its boundary"; the guide calls it a rule of
---               thumb). Its body must be one statement of at most `nodes`
---               nodes and `ways` ways through: an `if` adds a way, and a
---               `match` adds one for each arm past its first. A function
+--               `expect` or test file that reaches it, would read better
+--               inline at that call ("A function earns its boundary"; Luke
+--               Boswell's roc-style.md: "Inline a helper that is used once
+--               and is under 3–4 lines"). Its body must be at most
+--               `statements` statements, `nodes` nodes and `ways` ways
+--               through: an `if` adds a way, and a `match` adds one for each
+--               arm past its first. A `##` doc doesn't keep it, unless the
+--               doc calls it a rule's one home (those words); a twin's test
+--               file reaching it keeps it as any test does. A function
 --               passed as a value (`map_ok(Uid.to_str)`), a question named
 --               `is_*` or `has_*`, a recursive function and an entry into
 --               one (see `entry`) are quiet.
@@ -81,7 +85,7 @@
 --               type variable (`{} -> Viewer(id)`) is quiet. An unannotated
 --               function's type is unknown, so it is checked. A `##` doc
 --               above it (or its annotation) answers it, giving the reason
---               it stays a function, as a `##` doc answers `single`.
+--               it stays a function.
 --   dead        A top-level or member function that nothing reaches in the
 --               files read: no production call, no `expect`, no test file, and
 --               no reference to it as a value, a record's shorthand

@@ -78,7 +78,7 @@ judge_function = |judging, function, counted| {
 		)
 	}
 	if is_judged and reads_better_inline(judged) {
-		said = "`${name}` (${function.size}) has one caller${read}, ${counted.first_prod_caller}, and no expect, test or doc"
+		said = "`${name}` (${function.size}) has one caller${read}, ${counted.first_prod_caller}, and no expect or test"
 		$findings = $findings.append(at("single", "${said}: read it inline there, or say why it stands alone"))
 	}
 	if is_judged and counted.prod_calls.len() >= 2 and counted.value_refs == 0 {
@@ -209,15 +209,15 @@ display_name = |function|
 	}
 
 ## A function that would read better inline at its one production call: a
-## small wrapper with no other reference, no doc, no recursion and not a
-## question.
+## small wrapper with no other reference, no recursion, not a question, and
+## no doc that calls it a rule's one home. Another doc keeps nothing.
 reads_better_inline : Judged -> Bool
 reads_better_inline = |judged| {
 	counted = judged.counted
 	function = judged.function
 	is_question = function.name.starts_with("is_") or function.name.starts_with("has_")
 	is_alone = counted.prod_refs == 1 and counted.value_refs == 0 and counted.expect_refs == 0 and counted.test_refs == 0
-	is_alone and function.doc_lines == 0 and function.is_wrapper and !(counted.is_recursive) and !(counted.is_entry) and !(is_question)
+	is_alone and !(function.is_one_home) and function.is_wrapper and !(counted.is_recursive) and !(counted.is_entry) and !(is_question)
 }
 
 ## Whether a function is part of a library's API: a name its own `module`
