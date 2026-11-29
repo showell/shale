@@ -2,11 +2,14 @@
 -- whose head is on one of our forks (a github.com owner of the remotes
 -- file, ~/.config/shale/remotes), on any GitHub repository. It runs exactly
 --
---   gh pr edit <number> --repo <repo> [--title <title>] [--body-file <body>]
+--   gh api -X PATCH repos/<repo>/pulls/<number> [-f title=<title>] [-F body=@<body>]
 --
 -- with the fenced token, `secrets = {GH_TOKEN = "keys:github-pr-token"}`,
--- and prints the pull request's URL. Only those two change: the base,
--- labels and reviewers stay as they are.
+-- and prints the pull request's title and URL from GitHub's answer. Only
+-- those two change: the base, labels and reviewers stay as they are. It is
+-- GitHub's REST call, not `gh pr edit`: that one's GraphQL query asks for
+-- fields that need the `read:org` scope, and the token has `public_repo`
+-- alone.
 --
 -- **Dry run first, always**: `dry=1` checks everything below, looks the
 -- pull request up and prints the exact command, changing nothing. Then run
@@ -39,11 +42,12 @@
 --
 -- **The token is fenced in Shale itself, not only here.** keys:github-pr-token
 -- is a classic token with `public_repo`, so it can write to every public
--- repository Steve can reach. `run` hands it to `gh pr edit` only as
--- `<number> --repo <repo>` with `--title <title>`, `--body-file <body>` or
--- both (no `--body`, `--base`, `--add-label` or any other option), and only
--- once the host has itself asked GitHub that the pull request's head is on
--- one of ours (c/host/host_run_secrets.c's host_fence_head_ours,
+-- repository Steve can reach. `run` hands it to `gh api` only as `-X PATCH
+-- repos/OWNER/NAME/pulls/NUMBER` with `-f title=<title>`, `-F
+-- body=@<file>` or both (no other method, endpoint, field or option, and no
+-- description as text or from stdin), and only once the host has itself
+-- asked GitHub that the pull request's head is on one of ours
+-- (c/host/host_run_secrets.c's host_fence_api and host_fence_head_ours,
 -- docs/SHALE-AGENTS.md).
 --
 -- **Launch it at the top level.** It reads the token through `run`'s

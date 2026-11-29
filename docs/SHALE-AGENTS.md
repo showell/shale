@@ -357,12 +357,13 @@ has none of it):
   `gh alias` are refused, want or not. **One secret is fenced to one
   program:** `github-pr-token`, a classic token with `public_repo` that
   writes every public repository its owner may reach, goes to `gh pr
-  create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh
-  issue create` and `gh issue view` alone (`c/host/host_run_secrets.c`'s
-  HOST_SECRET_FENCED). `run` refuses any other use of it before it reads
-  the secret: another program (`curl`, and so `http`'s `bearer`), another
-  gh command (`gh pr merge`, `gh issue edit`, `close` or `comment`, `gh api
-  -X POST`), and any option those seven commands' lists don't name
+  create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH
+  repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view`
+  alone (`c/host/host_run_secrets.c`'s HOST_SECRET_FENCED). `run` refuses
+  any other use of it before it reads the secret: another program (`curl`,
+  and so `http`'s `bearer`), another gh command (`gh pr merge`, `gh pr
+  edit`, `gh issue edit`, `close` or `comment`, `gh api -X POST` or `GET`,
+  another endpoint), and any option those seven commands' lists don't name
   (`--web`, `--editor`, `--body`). Each value
   is held to its shape: `--repo OWNER/NAME` with no host, `--head
   OWNER:BRANCH` whose owner is a github.com owner of the remotes file
@@ -375,9 +376,13 @@ has none of it):
   first), which `issue_upstreams()` gives a script. **A comment and an edit
   go only to a pull request whose head is ours.** A comment is `gh pr
   comment <number> --repo OWNER/NAME --body-file FILE` and nothing else; an
-  edit is `gh pr edit <number> --repo OWNER/NAME` with `--title TEXT` (not
-  empty), `--body-file FILE` or both, and nothing else (no `--body`,
-  `--base`, label or reviewer). The number says nothing of whose pull request it is, and a
+  edit is GitHub's REST call, `gh api -X PATCH
+  repos/OWNER/NAME/pulls/NUMBER` with `-f title=TEXT` (not empty, a raw
+  string), `-F body=@FILE` (a file, not `-`) or both, each once, and
+  nothing else (no other method or endpoint, no `-f body=` text, no
+  `--input`, `-H` or `--hostname`; host_fence_api). It is not `gh pr
+  edit`, whose GraphQL query asks for fields that need `read:org`, a scope
+  the token, `public_repo` alone, lacks. The number says nothing of whose pull request it is, and a
   comment lands on any public one, so before either runs the host itself
   runs the system's gh with the same token, confined, as `gh pr view
   <number> --repo R --json headRepositoryOwner` (with a `--jq` of its own),

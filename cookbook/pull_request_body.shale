@@ -6,10 +6,12 @@
 -- Each runs exactly
 --
 --   gh pr comment <number> --repo <repo> --body-file <body>
---   gh pr edit <number> --repo <repo> [--title <title>] [--body-file <body>]
+--   gh api -X PATCH repos/<repo>/pulls/<number> [-f title=<title>] [-F body=@<body>]
 --
 -- with the fenced token, `secrets = {GH_TOKEN = "keys:github-pr-token"}`.
--- The fence (c/host/host_run_secrets.c's host_fence_head_ours) lets either
+-- An edit is GitHub's REST call, not `gh pr edit`, whose GraphQL query
+-- needs the `read:org` scope the token lacks. The fence
+-- (c/host/host_run_secrets.c's host_fence_api and host_fence_head_ours) lets either
 -- through only for a pull request whose head is on a github.com owner of
 -- the remotes file, and asks GitHub so itself, with the token, before the
 -- command runs; the lookup here is the same question asked first, of
@@ -97,35 +99,58 @@ function pr_body_shown(argv)
   return join(words, " ")
 end
 
+-- The command, as the fence takes it: `command` is `comment` or `edit`,
+-- `title` an edit's new title (`""` for none), `file` the body's OS path
+-- (`""` for none, an edit's alone).
+function pr_body_argv(command, repo, number, file, title)
+  if command == "comment" then return {"gh", "pr", "comment", number, "--repo", repo, "--body-file", file} end
+  local argv = {"gh", "api", "-X", "PATCH", "repos/" .. repo .. "/pulls/" .. number}
+  if title ~= "" then
+    push(argv, "-f")
+    push(argv, "title=" .. title)
+  end
+  if file ~= "" then
+    push(argv, "-F")
+    push(argv, "body=@" .. file)
+  end
+  return argv
+end
+
 -- The whole recipe: `command` is `comment` or `edit`, `title` an edit's
 -- new title (`""` for none). Checks, looks the pull request up, and prints
--- the command (`dry` 1) or runs it, printing the URL gh prints.
+-- the command (`dry` 1) or runs it, printing the URL: gh's for a comment,
+-- the pull request's from GitHub's answer for an edit.
 function pr_body_send(who, command, repo, number, body, title, dry)
   pr_body_checked(who, repo, number, body, title)
   local pr = pr_body_head(who, repo, number)
   print("checked: " .. repo .. "#" .. number .. " \"" .. pr.title .. "\" (" .. pr.state .. "), head " .. pr.owner .. ":" .. pr.branch .. ", " .. pr.url)
-  local argv = {"gh", "pr", command, number, "--repo", repo}
-  if title ~= "" then
-    print("new title \"" .. title .. "\"")
-    push(argv, "--title")
-    push(argv, title)
-  end
+  if title ~= "" then print("new title \"" .. title .. "\"") end
+  local file = ""
   if body ~= "" then
     print("body " .. body .. " (" .. count_lines(body) .. " lines)")
-    push(argv, "--body-file")
-    push(argv, real(body))
+    file = real(body)
   end
+  local argv = pr_body_argv(command, repo, number, file, title)
   if dry == 1 then
     print("dry run, nothing sent; it would run, with secrets = {GH_TOKEN = \"" .. PR_BODY_TOKEN .. "\"}:")
     print(pr_body_shown(argv))
     return nil
   end
-  local r = run(argv, {timeout_ms = 60000, tail = 20, secrets = {GH_TOKEN = PR_BODY_TOKEN}})
+  -- An edit's answer is the whole pull request as JSON, one line: kept
+  -- whole, to read its URL back.
+  local r = run(argv, {timeout_ms = 60000, whole = 4000000, width = 4000000, secrets = {GH_TOKEN = PR_BODY_TOKEN}})
   if r.code ~= 0 then
     print(trim(r.out))
-    fail(who .. ": `gh pr " .. command .. "` exited " .. r.code .. "; nothing above is secret, the token is scrubbed")
+    local said = "gh pr comment"
+    if command == "edit" then said = "gh api -X PATCH" end
+    fail(who .. ": `" .. said .. "` exited " .. r.code .. "; nothing above is secret, the token is scrubbed")
   end
-  print(trim(r.out))
+  if command == "comment" then
+    print(trim(r.out))
+    return nil
+  end
+  local got = json_read(r.out, {null = ""})
+  print("edited: \"" .. get(got, "title", "") .. "\", " .. get(got, "html_url", ""))
 end
 
 function pr_body_expect_stop(wrong, name, r, want)
@@ -134,6 +159,11 @@ function pr_body_expect_stop(wrong, name, r, want)
   elseif not contains(r.error, want) then
     push(wrong, name .. ": stopped with " .. r.class .. ": " .. r.error)
   end
+end
+
+function pr_body_expect_argv(wrong, name, argv, want)
+  local got = pr_body_shown(argv)
+  if got ~= want then push(wrong, name .. ": the command is " .. got .. ", not " .. want) end
 end
 
 -- The refusals before any program, with a body under a fresh scratch
@@ -162,6 +192,10 @@ function pr_body_self_test(who)
   pr_body_expect_stop(wrong, "a blank title", attempt(pr_body_checked, who, R, "95", "", "   "), "`title` is blank")
   pr_body_expect_stop(wrong, "a title and a missing body", attempt(pr_body_checked, who, R, "95", path_under(dir, "none.md"), "t"), "is not there")
   remove_tree(dir)
+  pr_body_expect_argv(wrong, "a comment", pr_body_argv("comment", R, "95", "/b.md", ""), "gh pr comment 95 --repo Pixelsprout/rocco-engine --body-file /b.md")
+  pr_body_expect_argv(wrong, "an edit's body", pr_body_argv("edit", R, "95", "/b.md", ""), "gh api -X PATCH repos/Pixelsprout/rocco-engine/pulls/95 -F body=@/b.md")
+  pr_body_expect_argv(wrong, "an edit's title", pr_body_argv("edit", R, "95", "", "A new title"), "gh api -X PATCH repos/Pixelsprout/rocco-engine/pulls/95 -f 'title=A new title'")
+  pr_body_expect_argv(wrong, "an edit of both", pr_body_argv("edit", R, "95", "/b.md", "It's"), "gh api -X PATCH repos/Pixelsprout/rocco-engine/pulls/95 -f 'title=It'\\''s' -F body=@/b.md")
   for w in wrong do print("wrong: " .. w) end
   if #wrong > 0 then fail(who .. " self-test: " .. #wrong .. " wrong") end
   print(who .. " self-test: all cases right")

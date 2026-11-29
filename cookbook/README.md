@@ -63,8 +63,10 @@ checkouts, and `<lanes>` the one that holds your lanes.
   a pull request whose head is on one of our forks, a comment, or a new
   title, description or both (`title=`; nothing else: no labels, base or
   reviewers), with the same
-  fenced token, which `run` hands to `gh pr comment` and `gh pr edit` only
-  after the host has asked GitHub that the head is ours. `dry=1` checks the
+  fenced token, which `run` hands to `gh pr comment` and, for an edit,
+  GitHub's REST call (`gh api -X PATCH repos/<repo>/pulls/<n>`; `gh pr edit`
+  needs a scope the token lacks) only after the host has asked GitHub that
+  the head is ours. `dry=1` checks the
   shapes and the body, asks GitHub's public API (no token) for the pull
   request's title, state and head, and prints the command. Run `dry=1`
   first, at the top level.
