@@ -11,6 +11,7 @@ check
 clean
 collect
 color
+comment
 compare
 count
 cut

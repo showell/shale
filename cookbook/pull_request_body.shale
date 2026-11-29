@@ -1,0 +1,150 @@
+-- A library for the two recipes that send a body to a pull request of ours,
+-- comment_on_pull_request.shale and edit_pull_request.shale, loaded with
+-- `use("./pull_request_body.shale")`: their checks, the head's lookup, the
+-- command and its run, and their self-test, in one place.
+--
+-- Each runs exactly
+--
+--   gh pr <comment|edit> <number> --repo <repo> --body-file <body>
+--
+-- with the fenced token, `secrets = {GH_TOKEN = "keys:github-pr-token"}`.
+-- The fence (c/host/host_run_secrets.c's host_fence_head_ours) lets either
+-- through only for a pull request whose head is on a github.com owner of
+-- the remotes file, and asks GitHub so itself, with the token, before the
+-- command runs; the lookup here is the same question asked first, of
+-- GitHub's public API with no token, so a dry run shows which pull request
+-- it is and whose its head is, and reads no secret.
+
+const PR_BODY_TOKEN = "keys:github-pr-token"
+
+-- A GitHub owner's or repository's name: letters, digits, `.`, `_` and
+-- `-`, not first `.` or `-`.
+function pr_body_is_name(s)
+  return re_match(s, "^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+end
+
+-- The github.com owners of the remotes file (~/.config/shale/remotes).
+function pr_body_owners()
+  local listed = {}
+  for o in remote_owners() do
+    if o.host == "github.com" then push(listed, o.owner) end
+  end
+  return listed
+end
+
+-- Every refusal before any program runs: `repo` OWNER/NAME, `number` a pull
+-- request's number, `body` a Shale path to a file that is there and not
+-- blank, under the root or a mount.
+function pr_body_checked(who, repo, number, body)
+  not_option(who, "repo", repo)
+  local r = re_find(repo, "^([^/]+)/([^/]+)$")
+  if r == nil or not pr_body_is_name(r.groups[1]) or not pr_body_is_name(r.groups[2]) then fail(who .. ": `repo` is OWNER/NAME, not \"" .. repo .. "\"") end
+  if not re_match(number, "^[1-9][0-9]{0,11}$") then fail(who .. ": `number` is the pull request's number, not \"" .. number .. "\"") end
+  if body == "" then fail(who .. ": `body` names the body's file, a Shale path") end
+  -- `read` holds the path to the root and the mounts, refusing an absolute
+  -- one, `..` and a secrets mount's.
+  if not exists(body) then fail(who .. ": the body " .. body .. " is not there") end
+  if trim(read(body)) == "" then fail(who .. ": the body " .. body .. " is empty") end
+  return true
+end
+
+-- The pull request as GitHub has it, `{title, url, state, owner, branch}`,
+-- from GitHub's public API with no token (a public repository's pull
+-- request needs none, so a dry run touches no secret): a stop unless its
+-- head's owner is ours, as the fence will hold the command to.
+function pr_body_head(who, repo, number)
+  local url = "https://api.github.com/repos/" .. repo .. "/pulls/" .. number
+  local r = http_get(url, {headers = {"Accept: application/vnd.github+json"}})
+  if r.status ~= 200 then
+    print(trim(r.body))
+    fail(who .. ": " .. url .. " answered " .. r.status .. ": is " .. repo .. " public, and " .. number .. " one of its pull requests?")
+  end
+  local v = json_read(r.body)
+  local owner = ""
+  local branch = ""
+  if has_key(v, "head") then
+    branch = get(v.head, "ref", "")
+    if has_key(v.head, "repo") then owner = get(v.head.repo.owner, "login", "") end
+  end
+  local state = get(v, "state", "")
+  if get(v, "merged", false) then state = "merged" end
+  local pr = {title = get(v, "title", ""), url = get(v, "html_url", ""), state = state, owner = owner, branch = branch}
+  if owner == "" then fail(who .. ": pull request " .. number .. " of " .. repo .. " has no head repository (its fork is gone)") end
+  local listed = pr_body_owners()
+  if not has_item(listed, owner) then
+    local said = join(listed, ", ")
+    if said == "" then said = "none" end
+    fail(who .. ": pull request " .. number .. " of " .. repo .. " has its head on " .. owner .. ":" .. pr.branch .. ", and " .. owner .. " is not a github.com owner of the remotes file (" .. said .. "); the fence refuses it too")
+  end
+  return pr
+end
+
+function pr_body_replace_all(s, old, new)
+  return join(split(s, old), new)
+end
+
+-- How the command reads, each word as a shell would need it quoted.
+function pr_body_shown(argv)
+  local words = {}
+  for w in argv do
+    if re_match(w, "^[A-Za-z0-9_./:=@,+-]+$") then push(words, w) else push(words, "'" .. pr_body_replace_all(w, "'", "'\\''") .. "'") end
+  end
+  return join(words, " ")
+end
+
+-- The whole recipe: `command` is `comment` or `edit`. Checks, looks the
+-- pull request up, and prints the command (`dry` 1) or runs it, printing
+-- the URL gh prints.
+function pr_body_send(who, command, repo, number, body, dry)
+  pr_body_checked(who, repo, number, body)
+  local pr = pr_body_head(who, repo, number)
+  print("checked: " .. repo .. "#" .. number .. " \"" .. pr.title .. "\" (" .. pr.state .. "), head " .. pr.owner .. ":" .. pr.branch .. ", " .. pr.url)
+  print("body " .. body .. " (" .. count_lines(body) .. " lines)")
+  local argv = {"gh", "pr", command, number, "--repo", repo, "--body-file", real(body)}
+  if dry == 1 then
+    print("dry run, nothing sent; it would run, with secrets = {GH_TOKEN = \"" .. PR_BODY_TOKEN .. "\"}:")
+    print(pr_body_shown(argv))
+    return nil
+  end
+  local r = run(argv, {timeout_ms = 60000, tail = 20, secrets = {GH_TOKEN = PR_BODY_TOKEN}})
+  if r.code ~= 0 then
+    print(trim(r.out))
+    fail(who .. ": `gh pr " .. command .. "` exited " .. r.code .. "; nothing above is secret, the token is scrubbed")
+  end
+  print(trim(r.out))
+end
+
+function pr_body_expect_stop(wrong, name, r, want)
+  if r.ok then
+    push(wrong, name .. ": did not stop")
+  elseif not contains(r.error, want) then
+    push(wrong, name .. ": stopped with " .. r.class .. ": " .. r.error)
+  end
+end
+
+-- The refusals before any program, with a body under a fresh scratch
+-- folder: no remotes file, token or network is needed.
+function pr_body_self_test(who)
+  local wrong = {}
+  local dir = fresh_dir("scratch:", who)
+  local body = path_under(dir, "body.md")
+  create(body, "What changed, and why.\n")
+  local blank = path_under(dir, "blank.md")
+  create(blank, "  \n\n")
+  local R = "Pixelsprout/rocco-engine"
+  if not attempt(pr_body_checked, who, R, "95", body).ok then push(wrong, "a repo, a number and a body: stopped") end
+  pr_body_expect_stop(wrong, "a repo with a host", attempt(pr_body_checked, who, "evil.example/" .. R, "95", body), "`repo` is OWNER/NAME")
+  pr_body_expect_stop(wrong, "a repo that is an option", attempt(pr_body_checked, who, "--web", "95", body), "one of the program's options")
+  pr_body_expect_stop(wrong, "no number", attempt(pr_body_checked, who, R, "", body), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "a URL for the number", attempt(pr_body_checked, who, R, "https://github.com/" .. R .. "/pull/95", body), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "a number that is an option", attempt(pr_body_checked, who, R, "--edit-last", body), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "a number from 0", attempt(pr_body_checked, who, R, "095", body), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "no body", attempt(pr_body_checked, who, R, "95", ""), "`body` names the body's file")
+  pr_body_expect_stop(wrong, "a missing body", attempt(pr_body_checked, who, R, "95", path_under(dir, "none.md")), "is not there")
+  pr_body_expect_stop(wrong, "a blank body", attempt(pr_body_checked, who, R, "95", blank), "is empty")
+  pr_body_expect_stop(wrong, "a body outside the root", attempt(pr_body_checked, who, R, "95", "/etc/hostname"), "")
+  remove_tree(dir)
+  for w in wrong do print("wrong: " .. w) end
+  if #wrong > 0 then fail(who .. " self-test: " .. #wrong .. " wrong") end
+  print(who .. " self-test: all cases right")
+end

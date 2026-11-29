@@ -909,7 +909,12 @@ static bool host_fence_login(Str s) {
 // so only that repository's own owner (moving it) or the base repository's
 // owner (renaming theirs and making another of its name, to be commented
 // on) could make the two disagree. What it does not hold: a pull request
-// someone else opened from one of our branches is ours by this rule.
+// someone else opened from one of our branches is ours by this rule
+// (GitHub refuses our edit of one we neither wrote nor may write, and a
+// comment there is on our own branch). Not a local ledger of the pull
+// requests we opened instead: a file a script may write is no trust root,
+// one only a secrets mount holds is a second secret to keep, and those
+// opened before it (Rocco's #95) would be seeded by hand.
 // test_run_guards'
 // a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours plants
 // each refusal.
@@ -929,7 +934,7 @@ static STATUS_MUST_USE Status host_fence_head_ours(Host *h, Run *r, Pos pos, con
     SpawnResult got = spawn_run(r->ctx.values, &spec, sink, &o);
     host_confine_close(&spec.confine_fd);
     if (got == SPAWN_OUT_OF_MEMORY || got == SPAWN_SINK_STOPPED) return run_values_oom(r, pos);
-    if (got != SPAWN_OK || o.ended != SPAWN_EXIT || o.code != 0) return host_fence_head_refused(r, pos, head, ": its lookup failed, so nothing is sent (`cookbook/comment_on_pull_request.shale dry=1` shows gh's own words)", S(""));
+    if (got != SPAWN_OK || o.ended != SPAWN_EXIT || o.code != 0) return host_fence_head_refused(r, pos, head, ": its lookup failed, so nothing is sent (a dry run of cookbook/comment_on_pull_request.shale or edit_pull_request.shale shows GitHub's answer)", S(""));
     Str said = buf_view(&kept.got);
     if (said.len > 0 && str_byte(said, said.len - 1) == '\n') said = str_sub(said, 0, said.len - 1);
     if (kept.over || !str_starts_with(said, S("owner:"))) return host_fence_head_refused(r, pos, head, ": gh's answer is not `owner:<login>`, so nothing is sent", S(""));

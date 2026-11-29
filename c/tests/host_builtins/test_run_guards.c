@@ -860,7 +860,7 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                                      "\n"
                                      GUARDS_HEAD "66 of Pixelsprout/rocco-engine has its head on a repository of someone\n"
                                      GUARDS_HEAD "44 of Pixelsprout/rocco-engine has no head repository (its fork is gone), so nothing is sent\n"
-                                     GUARDS_HEAD "33 of Pixelsprout/rocco-engine: its lookup failed, so nothing is sent (`cookbook/comment_on_pull_request.shale dry=1` shows gh's own words)\n"
+                                     GUARDS_HEAD "33 of Pixelsprout/rocco-engine: its lookup failed, so nothing is sent (a dry run of cookbook/comment_on_pull_request.shale or edit_pull_request.shale shows GitHub's answer)\n"
                                      GUARDS_HEAD "22 of Pixelsprout/rocco-engine: gh's answer is not `owner:<login>`, so nothing is sent\n"
                                      GUARDS_FENCE "an option it does not name: --body\n"
                                      GUARDS_FENCE "an option it does not name: -b\n"

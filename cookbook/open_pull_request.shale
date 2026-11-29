@@ -35,11 +35,11 @@
 --
 -- **The token is fenced in Shale itself, not only here.** keys:github-pr-token
 -- is a classic token with `public_repo`, so it can write to every public
--- repository Steve can reach. `run` hands it only to `gh pr create`, `gh pr
--- view` and `gh pr close`, each held to its options, a head's owner to the
--- remotes file's, and always as the system's own /usr/bin/gh
--- (c/host/host_run_secrets.c's HOST_SECRET_FENCED, docs/SHALE-AGENTS.md).
--- This recipe is that fence's one user.
+-- repository Steve can reach. `run` hands it only to `gh pr create`, `view`,
+-- `close`, `comment` and `edit` and two `gh issue` commands, each held to
+-- its options, a head's owner to the remotes file's, and always as the
+-- system's own /usr/bin/gh (c/host/host_run_secrets.c's HOST_SECRET_FENCED,
+-- docs/SHALE-AGENTS.md).
 --
 -- **Launch it at the top level.** It reads the token through `run`'s
 -- `secrets`, and a nested shale (one a script runs) reaches no secrets

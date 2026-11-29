@@ -28,8 +28,8 @@
 --
 -- **The token is fenced in Shale itself, not only here.** keys:github-pr-token
 -- is a classic token with `public_repo`, so it can write to every public
--- repository Steve can reach. `run` hands it only to `gh pr create`, `gh pr
--- view`, `gh pr close`, `gh issue create` and `gh issue view`, each held to
+-- repository Steve can reach. `run` hands it only to `gh pr create`, `view`,
+-- `close`, `comment` and `edit`, `gh issue create` and `view`, each held to
 -- its options, an issue's repository to the same two lists as here, and
 -- always as the system's own /usr/bin/gh (c/host/host_run_secrets.c's
 -- HOST_SECRET_FENCED, docs/SHALE-AGENTS.md). **The upstreams' one home is
