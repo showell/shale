@@ -645,7 +645,8 @@ static const char *const HOST_FENCE_ISSUE_UPSTREAMS[] = {"roc-lang/roc"};
 // `--head`), so gh never asks, forks or pushes. An issue's `--repo` is held
 // to the listed repositories (`listed`); a pull request's comment or edit is
 // held to one whose head is ours (`head_ours`, the DRAGON at
-// host_fence_head_ours).
+// host_fence_head_ours). An edit names at least one of `any` (its
+// `--title`, its `--body-file`), so it always changes what we chose.
 typedef struct {
     const char *group;   // cstr: a literal, `pr` or `issue`
     const char *command; // cstr: a literal
@@ -656,6 +657,7 @@ typedef struct {
     bool number;
     bool listed;
     bool head_ours;
+    HostConfineArgs any;
 } HostFenceUse;
 
 // The pull request a fenced comment or edit names (`check`), its `--repo`
@@ -677,22 +679,24 @@ static const char *const HOST_FENCE_CLOSE_VALUES[] = {"--repo"};
 static const char *const HOST_FENCE_REPO_NEEDS[] = {"--repo"};
 static const char *const HOST_FENCE_ISSUE_CREATE_VALUES[] = {"--repo", "--title", "--body-file"};
 static const char *const HOST_FENCE_ISSUE_CREATE_NEEDS[] = {"--repo", "--title", "--body-file"};
-// A comment and an edit take the body from a file and nothing else: no
-// `--body` (a script's text on the command line), `--edit-last`, `--web` or
-// `--editor`, and an edit no `--title`, `--base`, label, reviewer, assignee,
-// project or milestone.
+// A comment takes its body from a file and nothing else: no `--body` (a
+// script's text on the command line), `--edit-last`, `--web` or `--editor`.
+// An edit takes a new title, a new description from a file, or both: no
+// `--body`, `--base`, label, reviewer, assignee, project or milestone.
 static const char *const HOST_FENCE_BODY_VALUES[] = {"--repo", "--body-file"};
+static const char *const HOST_FENCE_EDIT_VALUES[] = {"--repo", "--title", "--body-file"};
+static const char *const HOST_FENCE_EDIT_ANY[] = {"--title", "--body-file"};
 
 #define HOST_FENCE_ARGS(a) {a, HOST_FENCE_LEN(a)}
 
 static const HostFenceUse HOST_SECRET_FENCE_USES[] = {
-    {"pr", "create", HOST_FENCE_ARGS(HOST_FENCE_CREATE_VALUES), HOST_FENCE_ARGS(HOST_FENCE_CREATE_FLAGS), HOST_FENCE_ARGS(HOST_FENCE_CREATE_NEEDS), "`gh pr create` names its `--head`, `--title` and `--body-file`, so gh never asks, forks or pushes", false, false, false},
-    {"pr", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false, false},
-    {"pr", "close", HOST_FENCE_ARGS(HOST_FENCE_CLOSE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false, false},
-    {"pr", "comment", HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), "`gh pr comment` names its `--repo` and `--body-file`, so gh never asks", true, false, true},
-    {"pr", "edit", HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), "`gh pr edit` names its `--repo` and `--body-file`, the description alone", true, false, true},
-    {"issue", "create", HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_NEEDS), "`gh issue create` names its `--repo`, `--title` and `--body-file`, so gh never asks", false, true, false},
-    {"issue", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, true, false},
+    {"pr", "create", HOST_FENCE_ARGS(HOST_FENCE_CREATE_VALUES), HOST_FENCE_ARGS(HOST_FENCE_CREATE_FLAGS), HOST_FENCE_ARGS(HOST_FENCE_CREATE_NEEDS), "`gh pr create` names its `--head`, `--title` and `--body-file`, so gh never asks, forks or pushes", false, false, false, {NULL, 0}},
+    {"pr", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false, false, {NULL, 0}},
+    {"pr", "close", HOST_FENCE_ARGS(HOST_FENCE_CLOSE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, false, false, {NULL, 0}},
+    {"pr", "comment", HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_BODY_VALUES), "`gh pr comment` names its `--repo` and `--body-file`, so gh never asks", true, false, true, {NULL, 0}},
+    {"pr", "edit", HOST_FENCE_ARGS(HOST_FENCE_EDIT_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "`gh pr edit` names its `--repo`, and its `--title`, its `--body-file` or both, so gh never asks", true, false, true, HOST_FENCE_ARGS(HOST_FENCE_EDIT_ANY)},
+    {"issue", "create", HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_ISSUE_CREATE_NEEDS), "`gh issue create` names its `--repo`, `--title` and `--body-file`, so gh never asks", false, true, false, {NULL, 0}},
+    {"issue", "view", HOST_FENCE_ARGS(HOST_FENCE_VIEW_VALUES), {NULL, 0}, HOST_FENCE_ARGS(HOST_FENCE_REPO_NEEDS), "it names its repository, `--repo OWNER/NAME`", true, true, false, {NULL, 0}},
 };
 
 static bool host_fence_word_byte(uint8_t c) {
@@ -855,6 +859,13 @@ static STATUS_MUST_USE Status host_fence_command(Run *r, Pos pos, SpawnStrs argv
         }
         if (!named) return host_fence_refused(r, pos, host_fence_cstr(use->needs_said));
     }
+    bool some = use->any.len == 0;
+    for (size_t n = 0; n < use->any.len; n++) {
+        for (size_t k = 0; k < use->values.len; k++) {
+            if (at(s, k) && str_eq(host_fence_cstr(at(use->values, k)), host_fence_cstr(at(use->any, n)))) some = true;
+        }
+    }
+    if (!some) return host_fence_refused(r, pos, host_fence_cstr(use->needs_said));
     if (use->number && positional == 0) return host_fence_refused(r, pos, pr ? S("it names one pull request by its number") : S("it names one issue by its number"));
     if (use->head_ours) *head = (HostFenceHead){true, repo, number};
     return OK;

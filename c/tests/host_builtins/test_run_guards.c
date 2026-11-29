@@ -801,8 +801,10 @@ TEST(a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone) {
 // with the token in its environment and the lookup's own `--jq`) first.
 // Refused: a head of another owner's, a fork that is gone, a lookup that
 // fails or answers out of shape, `--body`, `-b`, `--body-file=F`,
-// `--edit-last`, `--web`, an edit's `--title` and `--add-label`, no body, no
-// number, two numbers, a URL for the number, and `gh pr merge` still. The
+// `--edit-last`, `--web`, an edit's `--add-label`, no body, no
+// number, two numbers, a URL for the number, and `gh pr merge` still. An
+// edit takes `--title`, `--body-file` or both; refused: an empty title, an
+// edit of neither, a title twice, `--base`, and a comment's `--title`. The
 // shapes' refusals come before the secret is read; none of the lookup's
 // says what gh printed.
 TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
@@ -835,6 +837,9 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                   "local R = \"Pixelsprout/rocco-engine\"\n"
                   "print(c({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\"}, o).out)\n"
                   "print(c({\"gh\", \"pr\", \"edit\", \"--body-file\", \"b.md\", \"--repo\", R, \"95\"}, o).out)\n"
+                  "print(c({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"A new title\"}, o).out)\n"
+                  "print(c({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"A new title\", \"--body-file\", \"b.md\"}, o).out)\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"66\", \"--repo\", R, \"--title\", \"t\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"66\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"edit\", \"44\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"33\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
@@ -844,7 +849,12 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file=b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--edit-last\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--web\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--title\", \"t\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"t\", \"--title\", \"u\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"t\", \"--base\", \"main\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"t\", \"--body\", \"hi\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--title\", \"t\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--add-label\", \"x\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R}, o))\n"
                   "print(no({\"gh\", \"pr\", \"edit\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
@@ -858,6 +868,11 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                                      "\n"
                                      "gh pr edit --body-file b.md --repo Pixelsprout/rocco-engine 95 token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
                                      "\n"
+                                     "gh pr edit 95 --repo Pixelsprout/rocco-engine --title A new title token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
+                                     "\n"
+                                     "gh pr edit 95 --repo Pixelsprout/rocco-engine --title A new title --body-file b.md token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
+                                     "\n"
+                                     GUARDS_HEAD "66 of Pixelsprout/rocco-engine has its head on a repository of someone\n"
                                      GUARDS_HEAD "66 of Pixelsprout/rocco-engine has its head on a repository of someone\n"
                                      GUARDS_HEAD "44 of Pixelsprout/rocco-engine has no head repository (its fork is gone), so nothing is sent\n"
                                      GUARDS_HEAD "33 of Pixelsprout/rocco-engine: its lookup failed, so nothing is sent (a dry run of cookbook/comment_on_pull_request.shale or edit_pull_request.shale shows GitHub's answer)\n"
@@ -867,6 +882,11 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                                      GUARDS_FENCE "an option it does not name: --body-file=b.md\n"
                                      GUARDS_FENCE "an option it does not name: --edit-last\n"
                                      GUARDS_FENCE "an option it does not name: --web\n"
+                                     GUARDS_FENCE "a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): \n"
+                                     GUARDS_FENCE "`gh pr edit` names its `--repo`, and its `--title`, its `--body-file` or both, so gh never asks\n"
+                                     GUARDS_FENCE "an option given twice: --title\n"
+                                     GUARDS_FENCE "an option it does not name: --base\n"
+                                     GUARDS_FENCE "an option it does not name: --body\n"
                                      GUARDS_FENCE "an option it does not name: --title\n"
                                      GUARDS_FENCE "an option it does not name: --add-label\n"
                                      GUARDS_FENCE "`gh pr comment` names its `--repo` and `--body-file`, so gh never asks\n"

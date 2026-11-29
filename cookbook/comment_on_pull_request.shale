@@ -49,5 +49,5 @@ const WHO = "comment_on_pull_request"
 if SELF_TEST == 1 then
   pr_body_self_test(WHO)
 else
-  pr_body_send(WHO, "comment", REPO, NUMBER, BODY, DRY)
+  pr_body_send(WHO, "comment", REPO, NUMBER, BODY, "", DRY)
 end

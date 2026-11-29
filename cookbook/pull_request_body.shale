@@ -5,7 +5,8 @@
 --
 -- Each runs exactly
 --
---   gh pr <comment|edit> <number> --repo <repo> --body-file <body>
+--   gh pr comment <number> --repo <repo> --body-file <body>
+--   gh pr edit <number> --repo <repo> [--title <title>] [--body-file <body>]
 --
 -- with the fenced token, `secrets = {GH_TOKEN = "keys:github-pr-token"}`.
 -- The fence (c/host/host_run_secrets.c's host_fence_head_ours) lets either
@@ -34,12 +35,16 @@ end
 
 -- Every refusal before any program runs: `repo` OWNER/NAME, `number` a pull
 -- request's number, `body` a Shale path to a file that is there and not
--- blank, under the root or a mount.
-function pr_body_checked(who, repo, number, body)
+-- blank, under the root or a mount. `title` is an edit's new title, `""`
+-- for none (a comment's always): with one, `body` may be `""`, and a title
+-- of spaces alone is refused.
+function pr_body_checked(who, repo, number, body, title)
   not_option(who, "repo", repo)
   local r = re_find(repo, "^([^/]+)/([^/]+)$")
   if r == nil or not pr_body_is_name(r.groups[1]) or not pr_body_is_name(r.groups[2]) then fail(who .. ": `repo` is OWNER/NAME, not \"" .. repo .. "\"") end
   if not re_match(number, "^[1-9][0-9]{0,11}$") then fail(who .. ": `number` is the pull request's number, not \"" .. number .. "\"") end
+  if title ~= "" and trim(title) == "" then fail(who .. ": `title` is blank") end
+  if title ~= "" and body == "" then return true end
   if body == "" then fail(who .. ": `body` names the body's file, a Shale path") end
   -- `read` holds the path to the root and the mounts, refusing an absolute
   -- one, `..` and a secrets mount's.
@@ -92,15 +97,24 @@ function pr_body_shown(argv)
   return join(words, " ")
 end
 
--- The whole recipe: `command` is `comment` or `edit`. Checks, looks the
--- pull request up, and prints the command (`dry` 1) or runs it, printing
--- the URL gh prints.
-function pr_body_send(who, command, repo, number, body, dry)
-  pr_body_checked(who, repo, number, body)
+-- The whole recipe: `command` is `comment` or `edit`, `title` an edit's
+-- new title (`""` for none). Checks, looks the pull request up, and prints
+-- the command (`dry` 1) or runs it, printing the URL gh prints.
+function pr_body_send(who, command, repo, number, body, title, dry)
+  pr_body_checked(who, repo, number, body, title)
   local pr = pr_body_head(who, repo, number)
   print("checked: " .. repo .. "#" .. number .. " \"" .. pr.title .. "\" (" .. pr.state .. "), head " .. pr.owner .. ":" .. pr.branch .. ", " .. pr.url)
-  print("body " .. body .. " (" .. count_lines(body) .. " lines)")
-  local argv = {"gh", "pr", command, number, "--repo", repo, "--body-file", real(body)}
+  local argv = {"gh", "pr", command, number, "--repo", repo}
+  if title ~= "" then
+    print("new title \"" .. title .. "\"")
+    push(argv, "--title")
+    push(argv, title)
+  end
+  if body ~= "" then
+    print("body " .. body .. " (" .. count_lines(body) .. " lines)")
+    push(argv, "--body-file")
+    push(argv, real(body))
+  end
   if dry == 1 then
     print("dry run, nothing sent; it would run, with secrets = {GH_TOKEN = \"" .. PR_BODY_TOKEN .. "\"}:")
     print(pr_body_shown(argv))
@@ -132,17 +146,21 @@ function pr_body_self_test(who)
   local blank = path_under(dir, "blank.md")
   create(blank, "  \n\n")
   local R = "Pixelsprout/rocco-engine"
-  if not attempt(pr_body_checked, who, R, "95", body).ok then push(wrong, "a repo, a number and a body: stopped") end
-  pr_body_expect_stop(wrong, "a repo with a host", attempt(pr_body_checked, who, "evil.example/" .. R, "95", body), "`repo` is OWNER/NAME")
-  pr_body_expect_stop(wrong, "a repo that is an option", attempt(pr_body_checked, who, "--web", "95", body), "one of the program's options")
-  pr_body_expect_stop(wrong, "no number", attempt(pr_body_checked, who, R, "", body), "`number` is the pull request's number")
-  pr_body_expect_stop(wrong, "a URL for the number", attempt(pr_body_checked, who, R, "https://github.com/" .. R .. "/pull/95", body), "`number` is the pull request's number")
-  pr_body_expect_stop(wrong, "a number that is an option", attempt(pr_body_checked, who, R, "--edit-last", body), "`number` is the pull request's number")
-  pr_body_expect_stop(wrong, "a number from 0", attempt(pr_body_checked, who, R, "095", body), "`number` is the pull request's number")
-  pr_body_expect_stop(wrong, "no body", attempt(pr_body_checked, who, R, "95", ""), "`body` names the body's file")
-  pr_body_expect_stop(wrong, "a missing body", attempt(pr_body_checked, who, R, "95", path_under(dir, "none.md")), "is not there")
-  pr_body_expect_stop(wrong, "a blank body", attempt(pr_body_checked, who, R, "95", blank), "is empty")
-  pr_body_expect_stop(wrong, "a body outside the root", attempt(pr_body_checked, who, R, "95", "/etc/hostname"), "")
+  if not attempt(pr_body_checked, who, R, "95", body, "").ok then push(wrong, "a repo, a number and a body: stopped") end
+  pr_body_expect_stop(wrong, "a repo with a host", attempt(pr_body_checked, who, "evil.example/" .. R, "95", body, ""), "`repo` is OWNER/NAME")
+  pr_body_expect_stop(wrong, "a repo that is an option", attempt(pr_body_checked, who, "--web", "95", body, ""), "one of the program's options")
+  pr_body_expect_stop(wrong, "no number", attempt(pr_body_checked, who, R, "", body, ""), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "a URL for the number", attempt(pr_body_checked, who, R, "https://github.com/" .. R .. "/pull/95", body, ""), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "a number that is an option", attempt(pr_body_checked, who, R, "--edit-last", body, ""), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "a number from 0", attempt(pr_body_checked, who, R, "095", body, ""), "`number` is the pull request's number")
+  pr_body_expect_stop(wrong, "no body", attempt(pr_body_checked, who, R, "95", "", ""), "`body` names the body's file")
+  pr_body_expect_stop(wrong, "a missing body", attempt(pr_body_checked, who, R, "95", path_under(dir, "none.md"), ""), "is not there")
+  pr_body_expect_stop(wrong, "a blank body", attempt(pr_body_checked, who, R, "95", blank, ""), "is empty")
+  pr_body_expect_stop(wrong, "a body outside the root", attempt(pr_body_checked, who, R, "95", "/etc/hostname", ""), "")
+  if not attempt(pr_body_checked, who, R, "95", "", "A new title").ok then push(wrong, "a title and no body: stopped") end
+  if not attempt(pr_body_checked, who, R, "95", body, "A new title").ok then push(wrong, "a title and a body: stopped") end
+  pr_body_expect_stop(wrong, "a blank title", attempt(pr_body_checked, who, R, "95", "", "   "), "`title` is blank")
+  pr_body_expect_stop(wrong, "a title and a missing body", attempt(pr_body_checked, who, R, "95", path_under(dir, "none.md"), "t"), "is not there")
   remove_tree(dir)
   for w in wrong do print("wrong: " .. w) end
   if #wrong > 0 then fail(who .. " self-test: " .. #wrong .. " wrong") end

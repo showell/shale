@@ -355,10 +355,11 @@ has none of it):
   a github.com owner of the remotes file, or one of
   HOST_FENCE_ISSUE_UPSTREAMS, the one list of the upstreams (`roc-lang/roc`
   first), which `issue_upstreams()` gives a script. **A comment and an edit
-  go only to a pull request whose head is ours.** Each is `gh pr comment|edit
-  <number> --repo OWNER/NAME --body-file FILE` and nothing else (an edit
-  changes the description alone: no `--title`, `--base`, label or
-  reviewer). The number says nothing of whose pull request it is, and a
+  go only to a pull request whose head is ours.** A comment is `gh pr
+  comment <number> --repo OWNER/NAME --body-file FILE` and nothing else; an
+  edit is `gh pr edit <number> --repo OWNER/NAME` with `--title TEXT` (not
+  empty), `--body-file FILE` or both, and nothing else (no `--body`,
+  `--base`, label or reviewer). The number says nothing of whose pull request it is, and a
   comment lands on any public one, so before either runs the host itself
   runs the system's gh with the same token, confined, as `gh pr view
   <number> --repo R --json headRepositoryOwner` (with a `--jq` of its own),

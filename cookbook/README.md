@@ -60,8 +60,9 @@ checkouts, and `<lanes>` the one that holds your lanes.
   `base=`, `head=showell:<branch>`, `title=`, `body=<path>` and `dry=1` on stdin
 - `comment_on_pull_request.shale` and `edit_pull_request.shale`: for "reply
   on that PR" and "update that PR's description". Each sends a body file to
-  a pull request whose head is on one of our forks, a comment or the
-  description (nothing else: no title, labels or reviewers), with the same
+  a pull request whose head is on one of our forks, a comment, or a new
+  title, description or both (`title=`; nothing else: no labels, base or
+  reviewers), with the same
   fenced token, which `run` hands to `gh pr comment` and `gh pr edit` only
   after the host has asked GitHub that the head is ours. `dry=1` checks the
   shapes and the body, asks GitHub's public API (no token) for the pull
@@ -96,7 +97,7 @@ door has one, comes first and needs none.
 | Push a work branch to our Rocco fork | `cd <repos> && shale cookbook:push_rocco_fork.shale dir=<mount path> branch=<name>` | agent, standing permission (never main or master, never a force) | its header |
 | Open a pull request from a fork | `shale cookbook:open_pull_request.shale --args-stdin` (`repo=`, `base=`, `head=`, `title=`, `body=`, `dry=1` first) | agent, on Steve's "open it" | its header; the fence in docs/SHALE-AGENTS.md |
 | Comment on a pull request of ours | `shale cookbook:comment_on_pull_request.shale repo=<owner/name> number=<n> body=<path>` (`dry=1` first) | agent, on Steve's "post it" | its header; the fence in docs/SHALE-AGENTS.md |
-| Replace a pull request's description | `shale cookbook:edit_pull_request.shale repo=<owner/name> number=<n> body=<path>` (`dry=1` first) | agent, on Steve's "update it" | its header; the fence in docs/SHALE-AGENTS.md |
+| Change a pull request's title or description | `shale cookbook:edit_pull_request.shale repo=<owner/name> number=<n> body=<path>` (`title=` on stdin with `--args-stdin`; `dry=1` first) | agent, on Steve's "update it" | its header; the fence in docs/SHALE-AGENTS.md |
 | File an issue on ours or an upstream | `shale cookbook:open_issue.shale --args-stdin` (`repo=`, `title=`, `body=`, `dry=1` first) | agent, on Steve's "file it" | its header; the fence in docs/SHALE-AGENTS.md |
 | Read a Zulip topic | `shale cookbook:read_zulip_topic.shale --args-stdin` (`site=`, `email=`, `key=keys:<file>`, `stream=`, `topic=`, `num=`) | agent (read-only) | its header |
 | Run a workflow on GitHub (c-full) | `shale cookbook:build_on_github.shale workflow=c-full.yml ref=<branch>` | agent, on Steve's yes | its header; c/docs/building.md |
