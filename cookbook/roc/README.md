@@ -39,8 +39,7 @@ opposite. [house.shale](house.shale) lists those checks, and `house=0` on
 any one recipe leaves them out of that run. Our own trees keep all of them.
 
 A project's guide outranks ours. Luke Boswell's roc-style.md asks for
-`if (x) a else b` where our braces stand, and it asks for stacking where
-our rule is ours alone. `check_another_projects_roc_code.shale` names any guide it sees,
+stacking where our rule is ours alone. `check_another_projects_roc_code.shale` names any guide it sees,
 so read it, and run a left-out recipe alone when the guide asks for what it
 checks.
 
@@ -88,8 +87,8 @@ question):
   with its rule in `Nest.roc` beside it;
   [check_goldens.shale](find_calls_nested_three_deep/check_goldens.shale) holds it to
   its goldens.
-- [find_and_remove_extra_parentheses.shale](find_and_remove_extra_parentheses.shale): the parentheses and
-  braceless `if`s a code emitter leaves, which Roc's formatter keeps. With
+- [find_and_remove_extra_parentheses.shale](find_and_remove_extra_parentheses.shale): the parentheses a
+  code emitter leaves, which Roc's formatter keeps. With
   `write=1` it rewrites them and runs `roc fmt`. In a sweep it goes before
   `check_and_fix_group_stacking.shale`, since what it removes can bring a group within a
   line.

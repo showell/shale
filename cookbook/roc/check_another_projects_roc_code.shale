@@ -120,8 +120,8 @@ function faults_of_sweep()
   for word in {": dead: `Style.leftover`", ": number_fallback: ", ": unused_api: `Shown.alone`", "its own guide, docs/roc-style.md"} do
     if not contains(r.out, word) then push(faults, "the sweep doesn't say `" .. word .. "`") end
   end
-  if contains(r.out, ": paren_if: ") then push(faults, "the sweep prints a house check") end
-  if contains(read("scratch:foreign_test/find_and_remove_extra_parentheses.txt"), ": paren_if: ") then push(faults, "the sweep's own output holds a house check") end
+  if contains(r.out, ": nested: ") then push(faults, "the sweep prints a house check") end
+  if contains(read("scratch:foreign_test/find_calls_nested_three_deep.txt"), ": nested: ") then push(faults, "the sweep's own output holds a house check") end
   return faults
 end
 
@@ -136,7 +136,7 @@ end
 
 function faults_of_rewrite_refusal()
   local faults = {}
-  for recipe in {"check_and_fix_group_stacking", "find_and_remove_extra_parentheses"} do
+  for recipe in {"check_and_fix_group_stacking"} do
     local r = run(recipe_argv(recipe, PLANTS .. "/Style.roc", {"house=0", "write=1"}), {timeout_ms = 120000, whole = 4000000, want = "any"})
     if r.code == 0 or not contains(r.out, "refuses house=0") then push(faults, recipe .. " accepts write=1 house=0") end
   end

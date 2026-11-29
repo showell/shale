@@ -1,10 +1,10 @@
 Emitted :: [].{
 	one_line : I64 -> I64
-	one_line = |x| if (x > 1) 2 else 3 # paren_if
+	one_line = |x| if (x > 1) 2 else 3
 
 	whole_condition : I64 -> I64
 	whole_condition = |x|
-		if (x > 1) { # paren_if
+		if (x > 1) {
 			2
 		} else {
 			3

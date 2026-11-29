@@ -1,17 +1,16 @@
 ## find_and_remove_extra_parentheses, in Roc on Shale's platform (roc_platform/README.md):
-## the parentheses and braceless `if`s that a code emitter leaves in Roc,
+## the parentheses and blocks that a code emitter leaves in Roc,
 ## which neither `roc check` nor `roc fmt` sees, found and, with `write=1`,
 ## rewritten. Its launcher, cookbook/roc/find_and_remove_extra_parentheses.shale, is how it
-## is run, and its header says the checks (`paren_if`, `wrapped_body`,
-## `else_block`, `lambda_if`) and the rewrite. check_goldens.shale, beside
+## is run, and its header says the checks (`wrapped_body`, `else_block`)
+## and the rewrite. check_goldens.shale, beside
 ## this, holds its output on the plants to its goldens, line for line.
 ##
 ##   cd <repo> && shale cookbook:roc/find_and_remove_extra_parentheses.shale glob=chat/**/*.roc
 ##   cd <repo> && shale cookbook:roc/find_and_remove_extra_parentheses.shale glob=chat/**/*.roc write=1
 ##   shale cookbook:roc/find_and_remove_extra_parentheses.shale self_test=1
 ##
-## The arguments: `glob` (`**/*.roc`), `house` (`house=0` leaves out the
-## house style, `paren_if` and `lambda_if`), `write` (`write=1` rewrites the
+## The arguments: `glob` (`**/*.roc`), `write` (`write=1` rewrites the
 ## files) and `self_test` (`self_test=1` checks the plants and rewrites
 ## copies of them).
 ##
@@ -39,7 +38,6 @@ main! = |{}| {
 	write = Shale.arg!("write", "") == "1"
 	paths = Shale.glob!(pattern)
 	settled = if write {
-		refuse_house_rewrite!({})
 		rewritten = Rewriting.rewrite!(paths, Rewriting.roc_bin!(Bool.False))
 		Shale.print!("find_and_remove_extra_parentheses: ${rewritten.made.to_str()} edits")
 		rewritten.settled
@@ -53,14 +51,6 @@ main! = |{}| {
 		SelfTest.run!(paths, found)
 	}
 }
-
-## A rewrite applies our house style, so `house=0` refuses one.
-refuse_house_rewrite! : {} => {}
-refuse_house_rewrite! = |{}|
-	match Report.read_house!({}) {
-		Kept => {}
-		LeftOut => Shale.fail!("find_and_remove_extra_parentheses: write=1 applies our house style, so it refuses house=0")
-	}
 
 ## The summary, each finding, then the summary again (cookbook/findings.shale):
 ## the first copy survives a cut output, and a gate reads the last line.

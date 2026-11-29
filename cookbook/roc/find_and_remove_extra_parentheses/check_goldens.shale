@@ -7,17 +7,15 @@
 --   shale cookbook/roc/find_and_remove_extra_parentheses/check_goldens.shale self_test=1
 --   shale cookbook/roc/find_and_remove_extra_parentheses/check_goldens.shale write=1
 --
--- The cases are the self-test's plants with and without `house=0`, the
--- edges' plants (comments beside the brackets, two findings on a line, a
--- unary and a `match`, which the tree gives no span, a CRLF file, a file
--- without its last newline, non-ASCII before an `if`) and the broken ones
--- with and without it, all of them at once, a glob that finds nothing, a
--- `house` that is neither 0 nor 1, `write=1` under `house=0`, `self_test=1`,
+-- The cases are the self-test's plants, the edges' plants (comments beside
+-- the brackets, two findings on a line, a unary and a `match`, a CRLF file,
+-- a file without its last newline, non-ASCII before an `if`) and the broken
+-- ones, all of them at once, a glob that finds nothing, `self_test=1`,
 -- and **the rewrite itself**: `write=1` on a copy of every plant (with a
 -- `roc-version`, the self-tests' pin), the copy's files after it held line
 -- for line, a CR shown as `<CR>`. The goldens were written from the Shale
 -- original's output on them, and the port matched it on other repositories'
--- trees too (roc-chat, roc-apps with and without `house=0`, roc-screensaver,
+-- trees too (roc-chat, roc-apps, roc-screensaver,
 -- and `write=1` on copies of roc-apps and roc-screensaver, every file
 -- rewritten alike), which are left out because their code moves. `write=1`
 -- writes the goldens again from the launcher, for a change meant to move
@@ -42,15 +40,10 @@ if SELF_TEST == WRITE then fail("check_goldens: self_test=1 holds the goldens, w
 -- The plant rows, as `{glob, args}`.
 const ROWS = {
   {glob = "*.roc"},
-  {glob = "*.roc", args = "house=0"},
   {glob = "edges/*.roc"},
-  {glob = "edges/*.roc", args = "house=0"},
   {glob = "broken/*.roc"},
   {glob = "**/*.roc"},
-  {glob = "**/*.roc", args = "house=0"},
   {glob = "nothing_here/*.roc"},
-  {glob = "*.roc", args = "house=2"},
-  {glob = "edges/*.roc", args = "write=1\nhouse=0"},
 }
 
 -- A run's output with each runner's own lines left out, and a stop's line

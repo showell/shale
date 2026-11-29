@@ -1,6 +1,6 @@
 ## The recipe's self-test, the Shale original's: each plant in
 ## cookbook/roc/plants/find_and_remove_extra_parentheses/ held to its marks (a line ending
-## `# paren_if`, `# wrapped_body`, `# else_block` or `# lambda_if` must give
+## `# wrapped_body` or `# else_block` must give
 ## that finding, and no unmarked line may give one), then the plants copied
 ## to `scratch:parens/` and rewritten there: every file must still parse, no
 ## finding may be left, a second rewrite must change nothing, and a plant with

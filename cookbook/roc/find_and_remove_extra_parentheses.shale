@@ -1,7 +1,8 @@
--- This recipe finds the parentheses and braceless `if`s that a code emitter
--- leaves in Roc, and with `write=1` rewrites them. Roc's own formatter keeps
--- both, and adds the condition's parentheses itself to an `if` with no braces,
--- so neither `roc check` nor `roc fmt` sees them. It reads each file's syntax
+-- This recipe finds the parentheses and blocks that a code emitter leaves in
+-- Roc, and with `write=1` rewrites them. Roc's own formatter keeps both, so
+-- neither `roc check` nor `roc fmt` sees them. A braceless `if (x) a else b`
+-- is fine: `roc fmt` writes it so, and Luke Boswell's roc-style.md and ours
+-- both allow it. It reads each file's syntax
 -- tree from Roc's own parser. It is written in Roc, the app
 -- cookbook/roc/find_and_remove_extra_parentheses/find_and_remove_extra_parentheses.roc, the modules beside it
 -- (Checks, the rules; Edits and Rewriting, the rewrite; Report; SelfTest) and
@@ -15,21 +16,13 @@
 --
 -- The arguments:
 --   glob   the files to check, `**/*.roc` by default;
---   house  with `house=0`, leave out `paren_if` and `lambda_if`, which are
---          only our house style (cookbook/roc/house.shale): Luke Boswell's
---          roc-style.md asks for `if (x) a else b`;
 --   write  with `write=1`, rewrite the files (see below).
 --
 -- Each finding is one line, `path:line: check: source line`:
---   paren_if      an `if` written `if (x) a else b`, or with a condition wholly
---                 in parentheses, or a branch with no braces;
 --   wrapped_body  parentheses around the whole of a lambda's body, a match
 --                 branch's body, a statement or a declaration's multi-line
 --                 value (`|x| (...)`, `Some => (...)`, `y = (\n...\n)`);
---   else_block    `else { if ... }`, which is `else if ...`;
---   lambda_if     an `if` that is a lambda's whole body and hangs off its `|`
---                 (`|x| if x > 1 {`). It starts its own line. An `if` that
---                 paren_if also finds gets this finding once that one is fixed.
+--   else_block    `else { if ... }`, which is `else if ...`.
 --
 -- Parentheses around one operand or one argument are left alone: they group,
 -- and a float's order of operations can rest on them. So is a one-line
@@ -49,7 +42,7 @@
 -- tree is built with (cookbook/roc/pinned.shale), from the repository's root.
 --
 -- `self_test=1` checks the plants in `cookbook/roc/plants/find_and_remove_extra_parentheses/`. A plant
--- line ending `# paren_if`, `# wrapped_body`, `# else_block` or `# lambda_if`
+-- line ending `# wrapped_body` or `# else_block`
 -- must give that finding, and no unmarked line may give one. Then the test copies the plants
 -- to `scratch:parens/` and rewrites them there: every file must still parse, no
 -- finding may be left, a second rewrite must change nothing, and a plant with a

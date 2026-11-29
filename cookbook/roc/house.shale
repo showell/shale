@@ -1,7 +1,8 @@
 -- This library names the Roc recipes' checks that are our own house style, not
 -- a fault in anyone else's code. Our guides hold our trees to them, and they
 -- stay on by default. Another project's guide may say otherwise: Luke Boswell's
--- roc-style.md asks for `if (x) a else b` where ours has braces. `house=0` on a
+-- roc-style.md asks to stack anything of three parts, where ours counts
+-- tokens too. `house=0` on a
 -- recipe leaves its house checks out, and cookbook/roc/check_another_projects_roc_code.shale runs every
 -- recipe that way.
 --
@@ -20,7 +21,6 @@ const HOUSE_CHECKS = {
   find_functions_and_parameters_that_dont_earn_their_keep = {"single"},
   find_awkward_names = {"bare_participle", "container", "phrase_name", "singular_list", "where_name", "world_verb"},
   find_calls_nested_three_deep = {"nested"},
-  find_and_remove_extra_parentheses = {"paren_if", "lambda_if"},
   find_names_and_docs_that_say_too_little = {"abbreviation"},
   check_and_fix_group_stacking = {"stack", "unstack", "long", "wide string"},
 }

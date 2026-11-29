@@ -244,7 +244,7 @@ A door launched at the top level is the one that reads its secret: a nested
   launcher of a Roc script (`roc/find_calls_nested_three_deep/`, on `roc_platform/`,
   held to its goldens by that folder's `check_goldens.shale`).
   `shale cookbook:roc/find_calls_nested_three_deep.shale min=4`
-- `roc/find_and_remove_extra_parentheses.shale`: finds the parentheses and braceless `if`s a
+- `roc/find_and_remove_extra_parentheses.shale`: finds the parentheses and blocks a
   code emitter leaves, and with `write=1` rewrites them. `shale cookbook:roc/find_and_remove_extra_parentheses.shale`
 - `roc/find_names_and_docs_that_say_too_little.shale`: finds names and module docs that say too
   little; the launcher of a Roc script of several modules (its root
