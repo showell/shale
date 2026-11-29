@@ -1344,8 +1344,10 @@ three:
     place of `run`'s answer, so a program that also failed adds how it
     ended and the end of what was kept of its output. In C Shale, `nice =
     N` (0 to 19) sets the program's niceness before it starts, `cpus =
-    {1}` the CPUs it runs on (unset, `shale`'s own, CPU 0: SHALE-AGENTS.md,
-    "Every run is held to CPU 0"), and an unset `width` is 4096 bytes, a
+    {0}` the CPUs it runs on (unset, `shale`'s own; never CPU 1, the timing
+    CPU), `timing = true` runs it on CPU 1 under the timing lock, once CPU 1
+    is quiet (SHALE-AGENTS.md, "Every run uses every CPU, unless a timing
+    holds the timing lock"), and an unset `width` is 4096 bytes, a
     longer line keeping both its ends.
     `cookbook/times.shale` is a stage's history over this: SHALE-AGENTS.md,
     "A stage states what it may cost";

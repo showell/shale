@@ -208,7 +208,7 @@ has none of it):
   ms, cpu_ms, out, ...}`. `timeout_ms` and a keep, `head` or `tail` (lines)
   or `whole` (bytes), are required (unless `stdout_secret`); the rest are
   `cwd`, `stdin`, `env`, `secrets`, `secret_args`, `stdout_secret`, `secret_replace`,
-  `log`, `want`, `cpu_budget_ms`, `stage`, `nice`, `cpus`, and the filters `re`, `not_re`, `nocase`,
+  `log`, `want`, `cpu_budget_ms`, `stage`, `nice`, `cpus`, `timing`, and the filters `re`, `not_re`, `nocase`,
   `before`, `after` and `width` (`RunOpts` in `c/host/host_run.c`).
   **The filters cost the script's steps:** each output line's search for
   `re` or `not_re` is charged to the run's step budget, so a pattern over a
@@ -221,24 +221,45 @@ has none of it):
   set in the child before it starts, so it needs no `nice` program (which
   `run` refuses) and no `want`; a `shale` already nicer than asked runs it
   at its own.
-  **Every run is held to CPU 0, and so is every program it starts.** This
-  box takes its timings on CPU 1, and every command on it is a `shale`, so
-  `shale` puts itself on CPU 0 (the work CPU, `CPUS_WORK` in
-  `c/host/cpus.c`) at its start and its programs inherit it: builds, tests
-  and lanes all share CPU 0, and CPU 1 runs only what asks for it. **`cpus
-  = {1}`** runs one program on the CPUs it names (`{0, 1}` both), set in the
-  child before it starts, as `nice` is: it is how a timing harness puts its
-  program on CPU 1, with no `taskset` (which `run` refuses without a
-  `want`). A list that is empty, names a CPU that is not online or names one
-  twice is refused before anything runs. A `shale` started on fewer CPUs
-  than the machine has (by `cpus`, `taskset` or a cgroup) keeps them, so a
-  child `shale` run with `cpus = {1}` stays on CPU 1; one started on all of
-  them is put on CPU 0, so a `shale` cannot be spread over both. A machine
-  of one CPU is left as it is. It is an affinity, not a cgroup's cpuset: a
-  program may widen its own (`taskset -c 1` inside a run still works), so
-  CPU 1 is quiet by default, not by force; and what `shale` does not start
-  (Claude Code itself, systemd's services) is not held. `shale --help` says
-  so.
+  **Every run uses every CPU, unless a timing holds the timing lock.** This
+  box takes its timings on CPU 1, and every command on it is a `shale`.
+  **`timing = true`** is how a harness times a program: `run` takes the
+  timing lock (an exclusive flock on `~/.local/state/shale/timing.lock`, or
+  the file `SHALE_TIMING_LOCK` names, an absolute path), waits for CPU 1 to
+  go quiet, runs the program on CPU 1 (`CPUS_TIMING` in `c/host/cpus.c`),
+  and lets the lock go when the program ends. **While the lock is held,
+  every `shale` puts itself on CPU 0** (`CPUS_WORK`): one started then, at
+  its start, and one already running, before each program or job it
+  starts, so its programs start there; once the lock is free, its next
+  program has every CPU again. **What already runs on CPU 1 is waited out,
+  never moved:** the timing waits at most 60 s (`CPUS_QUIET_WAIT_MS`) for a
+  500 ms window in which CPU 1 was busy at most 10% of its ticks
+  (/proc/stat), and otherwise stops, naming CPU 1's last share, with the
+  program not run; so a long program started before the lock (a build
+  `shale` started it, before it moved) can hold a timing off until it ends.
+  Another timing holding the lock for the whole 60 s stops it the same way.
+  The answer has `timing_wait_ms`, the wait, which the `── time:` line
+  counts with the sleeps. **The lock never goes stale:** the kernel drops an
+  flock when the `shale` that holds it ends, is killed or crashes, and its
+  file is close-on-exec, so no program holds it. `timing` takes no `cpus`;
+  on a machine of one CPU, or with no CPU 1 online, it is refused, and so is
+  a `timing` in a `shale` started on fewer CPUs than the machine's (a
+  timing's own program, a `taskset`, a cgroup), which does not follow the
+  lock. **`cpus = {0}`** runs one program on the CPUs it names, set in the
+  child before it starts, as `nice` is, with no `taskset` (which `run`
+  refuses without a `want`); it never names CPU 1 on a machine of more than
+  one, which is `timing`'s (the refusal says so). A list that is empty,
+  names a CPU that is not online or names one twice is refused before
+  anything runs. A `shale` started on fewer CPUs than the machine has keeps
+  them and never follows the lock, so a timing's program that is a `shale`
+  stays on CPU 1; one started on CPU 0 alone while the lock is held (by a
+  `shale` that followed it) follows it. A machine of one CPU is left as it
+  is. A program that is no `shale` and was started on CPU 0 while the lock
+  was held stays there for its life. It is an affinity, not a cgroup's
+  cpuset: a program may widen its own (`taskset -c 1` inside a run still
+  works), and what `shale` does not start (Claude Code itself, systemd's
+  services) does not follow the lock, so CPU 1 is quiet by agreement and
+  by the wait, not by force. `shale --help` says so.
   **A line longer than `width` keeps both ends**, its middle said as `… N
   bytes left out …` (`c/host/keep.c`'s `keep_cut`): a child `shale`'s stop
   says where at its start and why at its end, and a cut at the end alone

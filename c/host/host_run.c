@@ -173,7 +173,7 @@ static STATUS_MUST_USE Status host_timing_take(Host *h, Run *r, Pos pos, int *fd
         *fd = t.fd;
         return OK;
     case CPUS_NO_LOCK_FILE:
-        return host_fail(r, pos, CLASS_HOST, S("`run`'s `timing`: the timing lock's file ({s}) does not open: {s}; it is made at a `shale`'s start, under HOME's .local/state/shale, or is SHALE_TIMING_LOCK's; the program was not run"), MESSAGE_ARGS(MESSAGE_FROM_HOST(cpus_str(cpus_state.lock)), MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(t.err)))));
+        return host_fail(r, pos, CLASS_HOST, S("`run`'s `timing`: the timing lock's file ({s}) does not open: {s}; a `shale` started outside any other's run makes it at its start (one inside a run is confined, and cannot), so run one there once, or name an existing file in SHALE_TIMING_LOCK; the program was not run"), MESSAGE_ARGS(MESSAGE_FROM_HOST(cpus_str(cpus_state.lock)), MESSAGE_FROM_HOST(file_system_err_name(file_system_err_of(t.err)))));
     case CPUS_LOCK_BUSY:
         return host_fail(r, pos, CLASS_HOST, S("`run`'s `timing`: another timing held the timing lock for all of {d} ms, so the program was not run; time it when the other is done"), MESSAGE_ARGS(MESSAGE_FROM_HOST(run_unum(r, t.waited_ms))));
     case CPUS_NOT_QUIET:
