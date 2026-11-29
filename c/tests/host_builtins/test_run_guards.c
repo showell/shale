@@ -773,38 +773,37 @@ TEST(a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone) {
                                      "gh pr close 7 --repo showell/t token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
                                      "\n"
                                      "showell\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its command is one of those seven, not gh pr merge\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its command is one of those seven\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its program is `gh`, named bare (the system's own), not curl\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: a head's owner is a github.com owner of the remotes file (~/.config/shale/remotes, or SHALE_REMOTES's), not the one in someone:lane\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): evil.example/showell/t\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: an option it does not name: --web\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: `gh pr create` names its `--head`, `--title` and `--body-file`, so gh never asks, forks or pushes\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its run takes no `env`, `want`, `unconfined` or `stdout_secret`\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: it is the run's only secret\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: it goes in `secrets`, never `secret_args`\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its program is `gh`, named bare (the system's own), not fake:gh\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its run takes no `env`, `want`, `unconfined` or `stdout_secret`\n"));
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its command is one of those seven, not gh pr merge\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: `gh api`'s method is PATCH alone, not POST\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its program is `gh`, named bare (the system's own), not curl\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: a head's owner is a github.com owner of the remotes file (~/.config/shale/remotes, or SHALE_REMOTES's), not the one in someone:lane\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): evil.example/showell/t\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: an option it does not name: --web\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: `gh pr create` names its `--head`, `--title` and `--body-file`, so gh never asks, forks or pushes\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its run takes no `env`, `want`, `unconfined` or `stdout_secret`\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: it is the run's only secret\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: it goes in `secrets`, never `secret_args`\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its program is `gh`, named bare (the system's own), not fake:gh\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its run takes no `env`, `want`, `unconfined` or `stdout_secret`\n"));
     EXPECT(!guards_holds(buf_view(&x.r.out), "PRTOKEN"));
     EXPECT(!guards_holds(buf_view(&x.r.out), "planted"));
     ran_free(&x);
 }
 
 // Every fenced refusal's start, and a head lookup's (host_fence_head_ours).
-#define GUARDS_FENCE "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: "
+#define GUARDS_FENCE "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: "
 #define GUARDS_HEAD GUARDS_FENCE "a pull request it comments on or edits has its head on a github.com owner of the remotes file (~/.config/shale/remotes, or SHALE_REMOTES's), as `gh pr view <number> --repo <repo> --json headRepositoryOwner` says first: pull request "
 
-// The fenced secret comments on a pull request and edits its description,
-// `gh pr comment` and `gh pr edit`, each `<number> --repo R --body-file F`
-// alone, and only on a pull request whose head is ours: the host asks the
-// system's gh (the fake, which answers the lookup by the number, and only
-// with the token in its environment and the lookup's own `--jq`) first.
-// Refused: a head of another owner's, a fork that is gone, a lookup that
-// fails or answers out of shape, `--body`, `-b`, `--body-file=F`,
-// `--edit-last`, `--web`, an edit's `--add-label`, no body, no
-// number, two numbers, a URL for the number, and `gh pr merge` still. An
-// edit takes `--title`, `--body-file` or both; refused: an empty title, an
-// edit of neither, a title twice, `--base`, and a comment's `--title`. The
+// The fenced secret comments on a pull request, `gh pr comment <number>
+// --repo R --body-file F` alone, and only on a pull request whose head is
+// ours: the host asks the system's gh (the fake, which answers the lookup by
+// the number, and only with the token in its environment and the lookup's
+// own `--jq`) first. Refused: a head of another owner's, a fork that is
+// gone, a lookup that fails or answers out of shape, `--body`, `-b`,
+// `--body-file=F`, `--edit-last`, `--web`, a comment's `--title`, no body,
+// no number, two numbers, a URL for the number, `gh pr merge` still, and
+// `gh pr edit`, whose GraphQL needs `read:org` (an edit is a REST PATCH,
+// a_fenced_edit_is_one_rest_patch_of_a_pull_request_whose_head_is_ours). The
 // shapes' refusals come before the secret is read; none of the lookup's
 // says what gh printed.
 TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
@@ -836,43 +835,32 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                   "local o = {timeout_ms = 10000, tail = 5, secrets = {GH_TOKEN = \"k:github-pr-token\"}}\n"
                   "local R = \"Pixelsprout/rocco-engine\"\n"
                   "print(c({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\"}, o).out)\n"
-                  "print(c({\"gh\", \"pr\", \"edit\", \"--body-file\", \"b.md\", \"--repo\", R, \"95\"}, o).out)\n"
-                  "print(c({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"A new title\"}, o).out)\n"
-                  "print(c({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"A new title\", \"--body-file\", \"b.md\"}, o).out)\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"66\", \"--repo\", R, \"--title\", \"t\"}, o))\n"
+                  "print(c({\"gh\", \"pr\", \"comment\", \"--body-file\", \"b.md\", \"--repo\", R, \"95\"}, o).out)\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"66\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"44\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"comment\", \"44\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"33\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"22\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"comment\", \"22\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body\", \"hi\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"-b\", \"hi\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file=b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--edit-last\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--web\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"t\", \"--title\", \"u\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"t\", \"--base\", \"main\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--title\", \"t\", \"--body\", \"hi\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--body-file\", \"c.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--title\", \"t\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\", \"--add-label\", \"x\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"--repo\", R}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"edit\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"comment\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"95\", \"96\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"comment\", \"https://github.com/\" .. R .. \"/pull/95\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"
-                  "print(no({\"gh\", \"pr\", \"merge\", \"95\", \"--repo\", R}, o))\n"),
+                  "print(no({\"gh\", \"pr\", \"merge\", \"95\", \"--repo\", R}, o))\n"
+                  "print(no({\"gh\", \"pr\", \"edit\", \"95\", \"--repo\", R, \"--body-file\", \"b.md\"}, o))\n"),
            ran_budgets());
     EXPECT(x.parsed);
     EXPECT_OK_IN(&x.r.ctx, x.ran);
     EXPECT_STR(buf_view(&x.r.out), S("gh pr comment 95 --repo Pixelsprout/rocco-engine --body-file b.md token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
                                      "\n"
-                                     "gh pr edit --body-file b.md --repo Pixelsprout/rocco-engine 95 token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
+                                     "gh pr comment --body-file b.md --repo Pixelsprout/rocco-engine 95 token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
                                      "\n"
-                                     "gh pr edit 95 --repo Pixelsprout/rocco-engine --title A new title token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
-                                     "\n"
-                                     "gh pr edit 95 --repo Pixelsprout/rocco-engine --title A new title --body-file b.md token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
-                                     "\n"
-                                     GUARDS_HEAD "66 of Pixelsprout/rocco-engine has its head on a repository of someone\n"
                                      GUARDS_HEAD "66 of Pixelsprout/rocco-engine has its head on a repository of someone\n"
                                      GUARDS_HEAD "44 of Pixelsprout/rocco-engine has no head repository (its fork is gone), so nothing is sent\n"
                                      GUARDS_HEAD "33 of Pixelsprout/rocco-engine: its lookup failed, so nothing is sent (a dry run of cookbook/comment_on_pull_request.shale or edit_pull_request.shale shows GitHub's answer)\n"
@@ -883,17 +871,127 @@ TEST(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours) {
                                      GUARDS_FENCE "an option it does not name: --edit-last\n"
                                      GUARDS_FENCE "an option it does not name: --web\n"
                                      GUARDS_FENCE "a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): \n"
-                                     GUARDS_FENCE "`gh pr edit` names its `--repo`, and its `--title`, its `--body-file` or both, so gh never asks\n"
-                                     GUARDS_FENCE "an option given twice: --title\n"
-                                     GUARDS_FENCE "an option it does not name: --base\n"
-                                     GUARDS_FENCE "an option it does not name: --body\n"
+                                     GUARDS_FENCE "an option given twice: --body-file\n"
                                      GUARDS_FENCE "an option it does not name: --title\n"
-                                     GUARDS_FENCE "an option it does not name: --add-label\n"
                                      GUARDS_FENCE "`gh pr comment` names its `--repo` and `--body-file`, so gh never asks\n"
                                      GUARDS_FENCE "it names one pull request by its number\n"
                                      GUARDS_FENCE "it names one pull request by its number, not 96\n"
                                      GUARDS_FENCE "it names one pull request by its number, not https://github.com/Pixelsprout/rocco-engine/pull/95\n"
-                                     GUARDS_FENCE "its command is one of those seven, not gh pr merge\n"));
+                                     GUARDS_FENCE "its command is one of those seven, not gh pr merge\n"
+                                     GUARDS_FENCE "its command is one of those seven, not gh pr edit\n"));
+    EXPECT(!guards_holds(buf_view(&x.r.out), "PRTOKEN"));
+    ran_free(&x);
+}
+
+// The fenced secret edits a pull request's title and description by one REST
+// call, `gh api -X PATCH repos/R/pulls/N` with `-F body=@F`, `-f title=T` or
+// both, each once, in either order, and only on a pull request whose head is
+// ours, the host asking the system's gh first as for a comment. Refused: a
+// head of another owner's, a fork that is gone, a lookup that fails or
+// answers out of shape; GET and POST, `--method`, no method; an endpoint
+// with a host, a URL, gh's `{owner}`, an issue's, a pull request's files,
+// another repository shape or no number; the description as text (`-f
+// body=`), from stdin (`body=@-`), a typed or file title (`-F title=`), an
+// empty title, another field, a field twice, no field, `--input`, `-H` and
+// `--hostname`. The shapes' refusals come before the secret is read; none
+// of the lookup's says what gh printed.
+TEST(a_fenced_edit_is_one_rest_patch_of_a_pull_request_whose_head_is_ours) {
+    static Ran x;
+    guards_ran_with(&x, "k = D/keys secrets\nfake = D/fakebin ro\n", false);
+    guards_zig_fake(&x, "fakebin/gh", "");
+    ran_write(&x, "fakebin/gh", ran_d(&x, "#!/bin/sh\n"
+                                         "if [ \"$2\" = view ] && [ \"$7\" = headRepositoryOwner ] && [ \"$8\" = --jq ]; then\n"
+                                         "  [ -n \"$GH_TOKEN\" ] || { echo owner:nobody; exit 0; }\n"
+                                         "  case \"$3\" in\n"
+                                         "    95) echo owner:showell ;;\n"
+                                         "    66) echo owner:someone ;;\n"
+                                         "    44) echo owner: ;;\n"
+                                         "    33) echo \"GraphQL: Could not resolve $GH_TOKEN\"; exit 1 ;;\n"
+                                         "    *) echo \"owner:$GH_TOKEN\" ;;\n"
+                                         "  esac\n"
+                                         "  exit 0\n"
+                                         "fi\n"
+                                         "echo \"gh $* token=$GH_TOKEN path=$PATH\"\n"));
+    guards_unconfined_bin(&x);
+    ran_put(&x, "remotes", "git@github.com:showell/\n");
+    FileSystemCPath remotes_cp;
+    const char *remotes_c = NULL;
+    EXPECT_EQ(file_system_cstr(&remotes_cp, os_str_own(ran_at(&x, "remotes")), &remotes_c), FILE_SYSTEM_OK);
+    EXPECT_EQ(setenv("SHALE_REMOTES", remotes_c, 1), 0);
+    ran_put(&x, "keys/github-pr-token", "ghp_PRTOKENABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n");
+    ran_run(&x, S("function c(a, o) return host(\"run\", a, o) end\n"
+                  "function no(a, o) return attempt(c, a, o).error end\n"
+                  "local o = {timeout_ms = 10000, tail = 5, secrets = {GH_TOKEN = \"k:github-pr-token\"}}\n"
+                  "const E = \"repos/Pixelsprout/rocco-engine/pulls/\"\n"
+                  "function api(n, rest) local a = {\"gh\", \"api\", \"-X\", \"PATCH\", E .. n} for w in rest do push(a, w) end return a end\n"
+                  "print(c(api(\"95\", {\"-F\", \"body=@b.md\"}), o).out)\n"
+                  "print(c(api(\"95\", {\"-f\", \"title=A new title\"}), o).out)\n"
+                  "print(c(api(\"95\", {\"-f\", \"title=A new title\", \"-F\", \"body=@b.md\"}), o).out)\n"
+                  "print(no(api(\"66\", {\"-F\", \"body=@b.md\"}), o))\n"
+                  "print(no(api(\"44\", {\"-f\", \"title=t\"}), o))\n"
+                  "print(no(api(\"33\", {\"-F\", \"body=@b.md\"}), o))\n"
+                  "print(no(api(\"22\", {\"-F\", \"body=@b.md\"}), o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"GET\", E .. \"95\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"POST\", E .. \"95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"--method\", \"PATCH\", E .. \"95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", E .. \"95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", \"https://api.github.com/\" .. E .. \"95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", \"repos/{owner}/{repo}/pulls/95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", \"repos/Pixelsprout/rocco-engine/issues/95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", E .. \"95/files\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", \"repos/x/Pixelsprout/rocco-engine/pulls/95\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", E, \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no({\"gh\", \"api\", \"-X\", \"PATCH\", E .. \"95?x=1\", \"-F\", \"body=@b.md\"}, o))\n"
+                  "print(no(api(\"95\", {\"-f\", \"body=Inline text\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\", \"body=@-\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\", \"body=Inline\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\", \"title=@b.md\"}), o))\n"
+                  "print(no(api(\"95\", {\"-f\", \"title=\"}), o))\n"
+                  "print(no(api(\"95\", {\"-f\", \"state=closed\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\", \"body=@b.md\", \"-F\", \"body=@c.md\"}), o))\n"
+                  "print(no(api(\"95\", {\"-f\", \"title=t\", \"-f\", \"title=u\"}), o))\n"
+                  "print(no(api(\"95\", {}), o))\n"
+                  "print(no(api(\"95\", {\"--input\", \"b.json\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\", \"body=@b.md\", \"-H\", \"X: y\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\", \"body=@b.md\", \"--hostname\", \"evil.example\"}), o))\n"
+                  "print(no(api(\"95\", {\"-F\"}), o))\n"),
+           ran_budgets());
+    EXPECT(x.parsed);
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(buf_view(&x.r.out), S("gh api -X PATCH repos/Pixelsprout/rocco-engine/pulls/95 -F body=@b.md token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
+                                     "\n"
+                                     "gh api -X PATCH repos/Pixelsprout/rocco-engine/pulls/95 -f title=A new title token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
+                                     "\n"
+                                     "gh api -X PATCH repos/Pixelsprout/rocco-engine/pulls/95 -f title=A new title -F body=@b.md token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
+                                     "\n"
+                                     GUARDS_HEAD "66 of Pixelsprout/rocco-engine has its head on a repository of someone\n"
+                                     GUARDS_HEAD "44 of Pixelsprout/rocco-engine has no head repository (its fork is gone), so nothing is sent\n"
+                                     GUARDS_HEAD "33 of Pixelsprout/rocco-engine: its lookup failed, so nothing is sent (a dry run of cookbook/comment_on_pull_request.shale or edit_pull_request.shale shows GitHub's answer)\n"
+                                     GUARDS_HEAD "22 of Pixelsprout/rocco-engine: gh's answer is not `owner:<login>`, so nothing is sent\n"
+                                     GUARDS_FENCE "`gh api`'s method is PATCH alone, not GET\n"
+                                     GUARDS_FENCE "`gh api`'s method is PATCH alone, not POST\n"
+                                     GUARDS_FENCE "`gh api` is `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, its method first\n"
+                                     GUARDS_FENCE "`gh api` is `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, its method first\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not https://api.github.com/repos/Pixelsprout/rocco-engine/pulls/95\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not repos/{owner}/{repo}/pulls/95\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not repos/Pixelsprout/rocco-engine/issues/95\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not repos/Pixelsprout/rocco-engine/pulls/95/files\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not repos/x/Pixelsprout/rocco-engine/pulls/95\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not repos/Pixelsprout/rocco-engine/pulls/\n"
+                                     GUARDS_FENCE "`gh api`'s endpoint is `repos/OWNER/NAME/pulls/NUMBER`, not repos/Pixelsprout/rocco-engine/pulls/95?x=1\n"
+                                     GUARDS_FENCE "`-f` is the title, `title=TEXT` (TEXT not empty), alone, not body=Inline text\n"
+                                     GUARDS_FENCE "`-F` is the description from a file, `body=@FILE` (FILE not `-`), alone, not body=@-\n"
+                                     GUARDS_FENCE "`-F` is the description from a file, `body=@FILE` (FILE not `-`), alone, not body=Inline\n"
+                                     GUARDS_FENCE "`-F` is the description from a file, `body=@FILE` (FILE not `-`), alone, not title=@b.md\n"
+                                     GUARDS_FENCE "`-f` is the title, `title=TEXT` (TEXT not empty), alone, not title=\n"
+                                     GUARDS_FENCE "`-f` is the title, `title=TEXT` (TEXT not empty), alone, not state=closed\n"
+                                     GUARDS_FENCE "a field given twice: body\n"
+                                     GUARDS_FENCE "a field given twice: title\n"
+                                     GUARDS_FENCE "`gh api -X PATCH` names `-F body=@FILE`, `-f title=TEXT` or both, so it changes what we chose\n"
+                                     GUARDS_FENCE "an option it does not name: --input\n"
+                                     GUARDS_FENCE "an option it does not name: -H\n"
+                                     GUARDS_FENCE "an option it does not name: --hostname\n"
+                                     GUARDS_FENCE "an option with no value: -F\n"));
     EXPECT(!guards_holds(buf_view(&x.r.out), "PRTOKEN"));
     ran_free(&x);
 }
@@ -947,18 +1045,18 @@ TEST(a_fenced_secret_files_an_issue_on_a_listed_repository_alone) {
                                      "gh issue view 12 --repo roc-lang/roc --json url,state token=<secret GH_TOKEN> path=/usr/bin:/bin\n"
                                      "\n"
                                      "roc-lang/roc\t1\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its command is one of those seven, not gh issue edit\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its command is one of those seven, not gh issue close\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: its command is one of those seven, not gh issue comment\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: an issue's repository is a github.com remotes-file owner's (~/.config/shale/remotes, or SHALE_REMOTES's) or one of HOST_FENCE_ISSUE_UPSTREAMS, not someone/t\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: an issue's repository is a github.com remotes-file owner's (~/.config/shale/remotes, or SHALE_REMOTES's) or one of HOST_FENCE_ISSUE_UPSTREAMS, not roc-lang/other\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: an option it does not name: --web\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: an option it does not name: --head\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: `gh issue create` takes no word but its options' values, not extra\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: `gh issue create` names its `--repo`, `--title` and `--body-file`, so gh never asks\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): \n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: it names one issue by its number\n"
-                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh pr edit`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES), even with a want: an option it does not name: --comments\n"));
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its command is one of those seven, not gh issue edit\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its command is one of those seven, not gh issue close\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its command is one of those seven, not gh issue comment\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: an issue's repository is a github.com remotes-file owner's (~/.config/shale/remotes, or SHALE_REMOTES's) or one of HOST_FENCE_ISSUE_UPSTREAMS, not someone/t\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: an issue's repository is a github.com remotes-file owner's (~/.config/shale/remotes, or SHALE_REMOTES's) or one of HOST_FENCE_ISSUE_UPSTREAMS, not roc-lang/other\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: an option it does not name: --web\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: an option it does not name: --head\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: `gh issue create` takes no word but its options' values, not extra\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: `gh issue create` names its `--repo`, `--title` and `--body-file`, so gh never asks\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): \n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: it names one issue by its number\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: an option it does not name: --comments\n"));
     EXPECT(!guards_holds(buf_view(&x.r.out), "PRTOKEN"));
     ran_free(&x);
 }
@@ -1438,5 +1536,6 @@ TEST_PART(run_guards, TEST_CASE(a_program_writes_and_reads_only_where_the_mounts
           TEST_CASE(an_unconfined_ls_remote_asks_the_remotes_file_s_remotes_for_their_head_alone), TEST_CASE(gh_reads_no_configuration_and_never_says_its_token),
           TEST_CASE(a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone),
           TEST_CASE(a_fenced_comment_or_edit_goes_to_a_pull_request_whose_head_is_ours),
+          TEST_CASE(a_fenced_edit_is_one_rest_patch_of_a_pull_request_whose_head_is_ours),
           TEST_CASE(a_fenced_secret_files_an_issue_on_a_listed_repository_alone),
           TEST_CASE(a_program_gets_no_session_socket_and_no_env_sets_one), TEST_CASE(an_unconfined_program_is_the_system_s_never_one_planted_on_path));
