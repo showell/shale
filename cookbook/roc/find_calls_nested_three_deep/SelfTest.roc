@@ -4,7 +4,8 @@
 ## `# depth N, M` a finding for each, left to right; an added `from A to B`
 ## means the line's first finding must say `A to B`. No unmarked line may
 ## give a finding, no two findings may print the same line, and a
-## `quiet_*.roc` plant may hold no mark.
+## `quiet_*.roc` plant may hold no mark. A line ending `# concat_chain` must
+## give one `concat_chain` finding, and no other line one.
 import pf.Shale
 import NestFinding
 
@@ -16,10 +17,11 @@ SelfTest := [].{
 
 	## Each plant's marks held to the findings the run printed: every fault
 	## said, then a stop, or the PASS line.
-	run! : { paths : List(Str), findings : List(NestFinding) } => {}
-	run! = |{ paths, findings }| {
+	run! : { paths : List(Str), findings : List(NestFinding), chains : List(Str) } => {}
+	run! = |{ paths, findings, chains }| {
 		var $faults = []
 		var $mark_count = 0
+		var $chain_marks = 0
 		for path in paths {
 			text = match Shale.read!(path) {
 				Found(found) => found
@@ -34,8 +36,18 @@ SelfTest := [].{
 				if mark != Unmarked {
 					$mark_count = $mark_count + 1
 				}
+				place = "${path}:${$number.to_str()}"
+				chain_count = chains.count_if(|chain| chain.starts_with("${place}:"))
+				if line.ends_with("# concat_chain") {
+					$chain_marks = $chain_marks + 1
+					if chain_count != 1 {
+						$faults = $faults.append("${place}: ${chain_count.to_str()} concat_chain findings, want 1")
+					}
+				} else if chain_count != 0 {
+					$faults = $faults.append("${place}: a concat_chain finding on a line not marked for one")
+				}
 				judged = {
-					place: "${path}:${$number.to_str()}",
+					place,
 					path,
 					mark,
 					line_findings: findings_at_line(findings, { path, line: $number }),
@@ -48,6 +60,9 @@ SelfTest := [].{
 		if $mark_count == 0 {
 			$faults = $faults.append("no plant holds a `# depth` mark")
 		}
+		if $chain_marks == 0 {
+			$faults = $faults.append("no plant holds a `# concat_chain` mark")
+		}
 		for fault in $faults {
 			Shale.print!("FAIL ${fault}")
 		}
@@ -55,7 +70,7 @@ SelfTest := [].{
 			Shale.fail!("find_calls_nested_three_deep self_test: ${$faults.len().to_str()} plants wrong")
 		}
 		marks = "each marked line gives its depths left to right, the outermost only"
-		others = "no other line a finding, and no two findings print alike"
+		others = "each `# concat_chain` line one chain, no other line a finding, and no two findings print alike"
 		Shale.print!("find_calls_nested_three_deep (Roc) self_test: PASS (${marks}, ${others})")
 	}
 }

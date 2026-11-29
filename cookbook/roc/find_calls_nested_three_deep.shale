@@ -66,6 +66,16 @@
 -- on the plants, are held by cookbook/roc/find_calls_nested_three_deep/check_goldens.shale.
 -- The house rule lives twice: in Roc here, and in cookbook/roc/house.shale,
 -- which the other Shale recipes still read.
+--
+-- **`concat_chain`** is a second check, beside the nests: a `concat` whose
+-- receiver or argument is itself a `concat` (`a.concat(b).concat(c)`,
+-- `a.concat(b.concat(c))`, `List.concat(List.concat(a, b), c)`), which
+-- Rocco's AGENTS.md asks to build with one `List.join([a, b, c])` (text, with
+-- one interpolation or `Str.join_with`). A chain is one finding, at its
+-- outermost `concat`, printed `path:line:column: concat_chain: <line>`, and
+-- the summary ends `; concat_chain N`. It reads syntax alone, so a `.concat`
+-- of any type counts; it is no house style, so `house=0` keeps it. A plant
+-- line ending `# concat_chain` must give one, and no other line one.
 -- budget: programs=10 output_bytes=8000000
 
 const SCRIPT = "cookbook/roc/find_calls_nested_three_deep/find_calls_nested_three_deep.roc"

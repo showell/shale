@@ -81,7 +81,8 @@ question):
   [find_uses_after_a_consume/find_uses_after_a_consume.roc](find_uses_after_a_consume/find_uses_after_a_consume.roc),
   with its rule in `Consume.roc` beside it.
 - [find_calls_nested_three_deep.shale](find_calls_nested_three_deep.shale): calls nested three or
-  more deep, like `f(g(h(x)))`, which read inside out. It is written in
+  more deep, like `f(g(h(x)))`, which read inside out, and `concat_chain`,
+  a `concat` of a `concat`, which one `List.join([...])` replaces. It is written in
   Roc, a root,
   [find_calls_nested_three_deep/find_calls_nested_three_deep.roc](find_calls_nested_three_deep/find_calls_nested_three_deep.roc),
   with its rule in `Nest.roc` beside it;

@@ -2,7 +2,8 @@
 ## calls nested three or more deep, like `f(g(h(x)))`, which have to be read
 ## from the inside out, where Roc's style guide (roc-apps docs/roc-style.md)
 ## asks for code that reads left to right: a method chain, a pipe or a named
-## middle step. Its launcher, cookbook/roc/find_calls_nested_three_deep.shale, is how it
+## middle step; and `concat_chain`, a `concat` of a `concat`, which Rocco's
+## AGENTS.md asks to build with one `List.join([...])`. Its launcher, cookbook/roc/find_calls_nested_three_deep.shale, is how it
 ## is run, and its header says the rule. check_goldens.shale, beside this,
 ## holds its output on the plants to its goldens, line for line.
 ##
@@ -18,13 +19,15 @@
 ## `Shale.roc_tree!` for Roc's own parser's tree of each, `Shale.read!` for
 ## a finding's source line, and `Shale.print!` and `Shale.fail!` for the
 ## verdict. Nest, beside this, is the rule, over Tree; NestFinding is how a
-## finding prints; SelfTest checks the plants.
+## finding prints; ConcatChain is the `concat_chain` check; SelfTest checks
+## the plants.
 ## budget: steps=800000000 arena_bytes=3000000000 output_bytes=4000000 roc_cpu_ms=600000
 app [main!] { lib: "../lib/main.roc", pf: platform "../../../roc_platform/platform/main.roc" }
 
 import pf.Shale
 import NestFinding
 import Nest
+import ConcatChain
 import SelfTest
 import lib.Text
 import lib.Tree
@@ -109,24 +112,27 @@ read_house! = |{}| {
 ## The check over the glob's files: the verdict printed, then a stop when a
 ## file didn't parse. The findings are a report, not a failure, so a run
 ## that parses every file exits 0; a caller holds the count.
-run_check! : Settings => { paths : List(Str), findings : List(NestFinding) }
+run_check! : Settings => { paths : List(Str), findings : List(NestFinding), chains : List(Str) }
 run_check! = |given| {
 	paths = Shale.glob!(given.pattern)
 	settings = { ..given, house: read_house!({}) }
 	var $findings = []
+	var $chains = []
 	var $refused = []
 	for file in Shale.roc_tree!(paths) {
 		if file.err == "" {
 			parsed = { path: file.path, syntax_nodes: file.nodes }
-			$findings = $findings.concat(find_file_findings!(parsed, settings))
+			found = find_file_findings!(parsed, settings)
+			$findings = $findings.concat(found.nests)
+			$chains = $chains.concat(found.chains)
 		} else if file.err.starts_with(file.path) {
 			$refused = $refused.append(file.err)
 		} else {
 			$refused = $refused.append("${file.path}: ${file.err}")
 		}
 	}
-	summary_line = summary($findings, { file_count: paths.len(), settings })
-	print_findings!(summary_line, $findings.map(NestFinding.finding_line))
+	summary_line = "${summary($findings, { file_count: paths.len(), settings })}; concat_chain ${$chains.len().to_str()}"
+	print_findings!(summary_line, $findings.map(NestFinding.finding_line).concat($chains))
 	if !($refused.is_empty()) {
 		for refusal in $refused {
 			Shale.print!("refused: ${refusal}")
@@ -135,20 +141,22 @@ run_check! = |given| {
 		why = "which have no tree to judge; every other file was judged"
 		Shale.fail!("find_calls_nested_three_deep: ${refusals}, ${why}")
 	}
-	{ paths, findings: $findings }
+	{ paths, findings: $findings, chains: $chains }
 }
 
-## A parsed file's findings. Its text is read only when it has a nest, for
-## the source lines; a file the parser read and the read finds gone stops
-## the run.
-find_file_findings! : { path : Str, syntax_nodes : List(Tree.Node) }, Settings => List(NestFinding)
+## A parsed file's findings: its nests, and its `concat` chains as the
+## lines printed (`path:line:column: concat_chain: <line>`). Its text is read
+## only when it has one, for the source lines; a file the parser read and the
+## read finds gone stops the run.
+find_file_findings! : { path : Str, syntax_nodes : List(Tree.Node) }, Settings => { nests : List(NestFinding), chains : List(Str) }
 find_file_findings! = |file, settings| {
 	nests = match settings.house {
 		Kept => Nest.nests_in(file.syntax_nodes, settings.rule)
 		LeftOut => []
 	}
-	if nests.is_empty() {
-		[]
+	chains = ConcatChain.chains_in(file.syntax_nodes)
+	if nests.is_empty() and chains.is_empty() {
+		{ nests: [], chains: [] }
 	} else {
 		source_lines = match Shale.read!(file.path) {
 			Found(text) => text.split_on("\n")
@@ -157,15 +165,14 @@ find_file_findings! = |file, settings| {
 				[]
 			}
 		}
-		nests.map(
-			|nest| {
-				source_line = match source_lines.get(nest.line - 1) {
-					Ok(text) => text
-					Err(_) => crash "find_calls_nested_three_deep: a nest starts past its file's last line"
-				}
-				{ path: file.path, nest, source_line }
-			},
-		)
+		line_at = |number| match source_lines.get(number - 1) {
+			Ok(text) => text
+			Err(_) => crash "find_calls_nested_three_deep: a finding starts past its file's last line"
+		}
+		{
+			nests: nests.map(|nest| { path: file.path, nest, source_line: line_at(nest.line) }),
+			chains: chains.map(|chain| "${file.path}:${chain.line.to_str()}:${chain.column.to_str()}: concat_chain: ${Text.trim(line_at(chain.line))}"),
+		}
 	}
 }
 
