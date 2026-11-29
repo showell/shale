@@ -1,7 +1,8 @@
 ## find_names_and_docs_that_say_too_little, in Roc on Shale's platform (roc_platform/README.md):
 ## names and top comments that say less than they should. Its launcher,
 ## cookbook/roc/find_names_and_docs_that_say_too_little.shale, is how it is run, and its header
-## says the rules, `pure_mutator`, `abbreviation` and `module_doc`.
+## says the rules, `pure_mutator`, `abbreviation`, `module_doc` and
+## `expect_doc`.
 ## check_goldens.shale, beside this, holds its output on the plants to its
 ## goldens, line for line.
 ##
@@ -9,12 +10,13 @@
 ##   shale cookbook:roc/find_names_and_docs_that_say_too_little.shale self_test=1
 ##
 ## The arguments: `glob` (`**/*.roc`), `abbreviations`, `words`, `accepted`,
-## `terms`, `house` (`house=0` leaves out the house style, `abbreviation`) and
-## `self_test` (`self_test=1` runs the plants, each through the launcher).
+## `terms`, `since` (the files `expect_doc` reads), `house` (`house=0` leaves
+## out the house style, `abbreviation`) and `self_test` (`self_test=1` runs
+## the plants, each through the launcher).
 ##
 ## This root reads the word lists, runs each check on each file and prints
 ## the verdict. Its modules are beside it: one a check (PureMutator,
-## Abbreviation, ModuleDoc) and SelfTest. What they read (Tree, Declarations,
+## Abbreviation, ModuleDoc, ExpectDoc) and SelfTest. What they read (Tree, Declarations,
 ## Text) and Finding are the cookbook's Roc library, cookbook/roc/lib/.
 ## budget: steps=800000000 arena_bytes=2000000000 output_bytes=4000000 roc_cpu_ms=600000 programs=100
 app [main!] { lib: "../lib/main.roc", pf: platform "../../../roc_platform/platform/main.roc" }
@@ -24,6 +26,7 @@ import lib.Declarations
 import lib.Finding
 import lib.Text
 import Abbreviation
+import ExpectDoc
 import ModuleDoc
 import PureMutator
 import SelfTest
@@ -98,7 +101,7 @@ house_is_off! = |{}| {
 
 ## The checks, in the order the summary counts them.
 checks : List(Str)
-checks = ["pure_mutator", "abbreviation", "module_doc"]
+checks = ["pure_mutator", "abbreviation", "module_doc", "expect_doc"]
 
 ## The summary and the finding lines, sorted.
 verdict_of : List(Finding), U64 -> { summary : Str, found : List(Str) }
@@ -127,6 +130,7 @@ run_check! = |{}| {
 		word_set!(terms_file)
 	}
 	paths = Shale.glob!(Shale.arg!("glob", "**/*.roc"))
+	touched = ExpectDoc.touched!(Shale.arg!("since", ""))
 	var $report = []
 	var $refused = []
 	for f in Shale.roc_tree!(paths) {
@@ -160,6 +164,9 @@ run_check! = |{}| {
 				$report = List.concat($report, Abbreviation.judge(f.path, f.nodes, declared, lists))
 			}
 			$report = List.concat($report, ModuleDoc.judge!(f.path, f.nodes, declared, src))
+			if Set.contains(touched, f.path) {
+				$report = List.concat($report, ExpectDoc.judge(f.path, f.nodes, src))
+			}
 		}
 	}
 	verdict = verdict_of($report, List.len(paths))

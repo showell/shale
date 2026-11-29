@@ -141,7 +141,8 @@ are passed in):
   [check_goldens.shale](find_floats_outside_unit_types/check_goldens.shale) holds it to
   its goldens.
 - [find_names_and_docs_that_say_too_little.shale](find_names_and_docs_that_say_too_little.shale): names and module
-  docs that say too little. It is written in Roc, a folder of modules whose
+  docs that say too little, and, in the files new or touched since
+  `since=`, a top-level `expect` with no `##` doc. It is written in Roc, a folder of modules whose
   root is
   [find_names_and_docs_that_say_too_little/find_names_and_docs_that_say_too_little.roc](find_names_and_docs_that_say_too_little/find_names_and_docs_that_say_too_little.roc),
   on Shale's Roc platform; the `.shale` file is its launcher, and

@@ -23,6 +23,9 @@
 --   terms          a project's file of fixed terms that open a name and only
 --                  look like a verb, one a line, such as `set_cookie` for
 --                  HTTP's header, which `pure_mutator` leaves alone;
+--   since          a git revision, for `expect_doc`: the files it reads are
+--                  those new or touched since the branch left it (below);
+--                  without it, `expect_doc` reads none;
 --   house          with `house=0`, leave out what is only our house style
 --                  (cookbook/roc/house.shale), for another project's code;
 --   self_test      with `self_test=1`, check the plants in
@@ -69,6 +72,17 @@
 --                 module its package or platform keeps to itself has no public
 --                 doc to write, so any comment there will do. App files are
 --                 left out, as they have no module type.
+--   expect_doc    A top-level `expect`, in a module's block or below it, with
+--                 no `##` doc comment on the line directly before it. `roc
+--                 test` prints that doc with a failure, so it is the test's
+--                 name (Luke Boswell's roc-style.md). It reads only the files
+--                 new or touched since `since=`: the tracked files `git diff
+--                 --name-only --relative <merge base>` names (the commits
+--                 since the branch left `since`, and the work tree's changes)
+--                 and the untracked files `git ls-files --others
+--                 --exclude-standard` names, run at the root. So a gate passes
+--                 `since=master`, and a tree's old expects wait for a sweep of
+--                 their own.
 --
 -- The output is the counts, one line per finding, and the counts again
 -- (cookbook/findings.shale). The run fails if there are findings, or if

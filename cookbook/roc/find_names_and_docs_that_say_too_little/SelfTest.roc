@@ -27,6 +27,11 @@ SelfTest := [].{
 				Shale.print!(r.out)
 			}
 		}
+		for fault in expect_doc_faults!({}) {
+			Shale.print!("FAIL expect_doc: ${fault}")
+			$wrong = $wrong + 1
+		}
+		$fired = $fired.insert("expect_doc")
 		for check in checks {
 			if !(Set.contains($fired, check)) {
 				Shale.print!("FAIL `${check}` has no plant")
@@ -86,6 +91,57 @@ rows = [
 	fires("module_doc_private/*.roc", [], [("module_doc", 2)], ["`Shown` has no `##` doc", "`Silent` has no `##` doc"]),
 	stops("broken/*.roc", [], ["refused: "]),
 ]
+
+## Where the `expect_doc` test makes its git repository.
+expect_doc_scratch : Str
+expect_doc_scratch = "scratch:expect_doc"
+
+## A module of one function, its `##` doc first, then `rest`.
+planted_module : Str, Str -> Str
+planted_module = |name, rest| "## ${name} doubles a number.\n${name} := [].{\n\n\t## The number twice.\n\tdouble : U64 -> U64\n\tdouble = |number| {\n\t\texpect number < 1000\n\t\tnumber * 2\n\t}\n}\n${rest}"
+
+## `expect_doc` held in a git repository of its own: a file committed and
+## left alone, a committed file then changed, and an untracked one, run with
+## and without `since=HEAD`. Only the two touched files are read, and in them
+## only a top-level `expect` with no `##` line before it is a finding (one in
+## a type's block, one below it); one inside a function's body is not.
+expect_doc_faults! : {} => List(Str)
+expect_doc_faults! = |{}| {
+	if Shale.exists!(expect_doc_scratch) {
+		Shale.remove_tree!(expect_doc_scratch)
+	}
+	Shale.mkdir!(expect_doc_scratch)
+	dir = Shale.real!(expect_doc_scratch)
+	bare = "\nexpect Old.double(2) == 4\n"
+	Shale.write!("${expect_doc_scratch}/Old.roc", planted_module("Old", bare))
+	Shale.write!("${expect_doc_scratch}/Edited.roc", planted_module("Edited", "\n## Two doubled.\nexpect Edited.double(2) == 4\n"))
+	git = |arguments| ["git", "-C", dir, "-c", "user.name=self test", "-c", "user.email=self-test@example.com"].concat(arguments)
+	var $faults = []
+	for arguments in [["init", "-q"], ["add", "Old.roc", "Edited.roc"], ["commit", "-q", "-m", "plants"]] {
+		r = Shale.run!({ argv: git(arguments), keep: Whole(100000), timeout_ms: 30000, want: "" })
+		if r.code != 0 {
+			$faults = $faults.append("`git ${Str.join_with(arguments, " ")}` exited ${I64.to_str(r.code)}: ${r.out}")
+		}
+	}
+	Shale.write!("${expect_doc_scratch}/Edited.roc", planted_module("Edited", "\n## Two doubled.\nexpect Edited.double(2) == 4\n\nexpect Edited.double(3) == 6 # expect_doc\n"))
+	Shale.write!("${expect_doc_scratch}/Fresh.roc", "## Fresh holds a number.\nFresh := [].{\n\n\t## The number.\n\tvalue : U64\n\tvalue = 1\n\n\texpect value == 1 # expect_doc\n\n\t## Still one.\n\texpect value > 0\n}\n\n## One doubled.\nexpect Fresh.value * 2 == 2\n\nexpect Fresh.value != 0 # expect_doc\n")
+	run_here! = |args| Shale.run!({ argv: ["shale", "--root", dir, launcher, "glob=*.roc"].concat(args), keep: Whole(4000000), timeout_ms: 120000, want: "" })
+	touched = run_here!(["since=HEAD"])
+	got = Shale.re_lines!(touched.out, "^[^ ]+:[0-9]+: expect_doc: ").map(|found| Text.before_first(found.text, ": expect_doc"))
+	wanted = ["Edited.roc:15", "Fresh.roc:8", "Fresh.roc:17"]
+	if got != wanted {
+		$faults = $faults.append("since=HEAD found ${Str.join_with(got, ", ")}, not ${Str.join_with(wanted, ", ")}: ${touched.out}")
+	}
+	if touched.code == 0 {
+		$faults = $faults.append("since=HEAD exited 0 with findings")
+	}
+	untouched = run_here!([])
+	if untouched.code != 0 or Str.contains(untouched.out, ": expect_doc: ") {
+		$faults = $faults.append("with no since=, it judged an expect: ${untouched.out}")
+	}
+	Shale.remove_tree!(expect_doc_scratch)
+	$faults
+}
 
 ## The last line of `out` that isn't one of Shale's `──` lines.
 last_said : Str -> Str
