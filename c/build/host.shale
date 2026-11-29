@@ -91,6 +91,17 @@ const HOST_PLANTS = {
   {name = "SIGPIPE keeps its default, and a stdin no one reads kills shale",
    aim = "attack_a_program_that_never_reads_its_stdin_leaves_shale_standing", dir = "host", file = "spawn.c", caught_by = "host/test_spawn",
    old = "sigaction(SIGPIPE, &act, NULL);", new = "(void)act;"},
+
+  -- cpus.c: `shale`'s start held to the work CPU, and a set chosen kept.
+  {name = "the start holds no process to the work CPU",
+   aim = "shale_s_start_on_every_cpu_holds_it_to_the_work_cpu_and_its_program_inherits_it", dir = "host", file = "cpus.c", caught_by = "host/test_cpus",
+   old = "    return cpus_set_own(&work);\n}", new = "    (void)work;\n    return 0;\n}"},
+  {name = "a shale put on fewer CPUs is moved back to the work CPU",
+   aim = "a_shale_started_on_fewer_cpus_than_the_machine_s_keeps_them", dir = "host", file = "cpus.c", caught_by = "host/test_cpus",
+   old = "    if (!cpus_same(&own, &online.mask)) return 0;", new = "    if (0) return 0;"},
+  {name = "the online list takes any separator",
+   aim = "the_online_list_reads_ranges_and_lists_and_refuses_the_rest", dir = "host", file = "cpus.c", caught_by = "host/test_cpus",
+   old = "        if (i < text.len && str_byte(text, i) != ',') return false;", new = ""},
 }
 
 -- The `-D` that tells spawn's tests where `build`'s fixture is. A program
