@@ -716,10 +716,11 @@ TEST(gh_reads_no_configuration_and_never_says_its_token) {
 // alone, held to their options, a head's owner the remotes file's, and runs
 // as the system's own gh (the fake in Host's `unconfined_bin`), never the
 // decoy first on PATH, with HOST_UNCONFINED_PATH. Refused: `gh pr merge`,
-// `gh api -X POST`, curl, another owner's head, a `--repo` with a host,
-// `--web`, a create with no head, an `env`, a second secret, `secret_args`,
-// a gh by its path, and the secret's file in a folder of its mount (an
-// `env` given). Every refusal comes before the secret is read, so none ran.
+// `gh api -X POST`, `gh repo delete`, curl, another owner's head, a
+// `--repo` with a host, `--web`, a create with no head, an `env`, a second
+// secret, `secret_args`, a gh by its path, and the secret's file in a folder
+// of its mount (an `env` given). Every refusal comes before the secret is
+// read, so none ran.
 TEST(a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone) {
     static Ran x;
     guards_ran_with(&x, "k = D/keys secrets\nfake = D/fakebin ro\ndecoy = D/decoy ro\n", false);
@@ -753,6 +754,7 @@ TEST(a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone) {
                   "print(host(\"remote_owners\")[1].owner)\n"
                   "print(no({\"gh\", \"pr\", \"merge\", \"7\", \"--repo\", \"showell/t\"}, o))\n"
                   "print(no({\"gh\", \"api\", \"-X\", \"POST\", \"repos/showell/t/merges\"}, o))\n"
+                  "print(no({\"gh\", \"repo\", \"delete\", \"showell/t\"}, o))\n"
                   "print(no({\"curl\", \"https://api.github.com/user\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"create\", \"--repo\", \"showell/t\", \"--head\", \"someone:lane\", \"--title\", \"t\", \"--body-file\", \"b.md\"}, o))\n"
                   "print(no({\"gh\", \"pr\", \"view\", \"7\", \"--repo\", \"evil.example/showell/t\"}, o))\n"
@@ -775,6 +777,7 @@ TEST(a_fenced_secret_goes_to_gh_pr_create_view_and_close_alone) {
                                      "showell\n"
                                      "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its command is one of those seven, not gh pr merge\n"
                                      "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: `gh api`'s method is PATCH alone, not POST\n"
+                                     "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its command is one of those seven\n"
                                      "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: its program is `gh`, named bare (the system's own), not curl\n"
                                      "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: a head's owner is a github.com owner of the remotes file (~/.config/shale/remotes, or SHALE_REMOTES's), not the one in someone:lane\n"
                                      "`run`: the secret github-pr-token goes to `gh pr create`, `gh pr view`, `gh pr close`, `gh pr comment`, `gh api -X PATCH repos/OWNER/NAME/pulls/NUMBER`, `gh issue create` and `gh issue view` alone, held to their options (c/host/host_run_secrets.c's HOST_SECRET_FENCE_USES and host_fence_api), even with a want: a value not of its option's shape (`--repo OWNER/NAME`, `--head OWNER:BRANCH`, `--base BRANCH`, `--json a,b`, no other empty): evil.example/showell/t\n"
