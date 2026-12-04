@@ -211,8 +211,8 @@ Claude learns a gate from its refusals, which is slow. Put this in
 ## Shale
 Top-level Bash calls go through Shale's gate: run a `shale` launch
 (`shale <<'EOF'` ... `EOF`, or `shale FILE name=value ...`), plain words only.
-Read /ABSOLUTE/PATH/TO/shale/docs/SHALE-AGENTS.md before the first one: its
-"Before you reach for the shell" table and "If you write Lua" traps.
+Read /ABSOLUTE/PATH/TO/shale/docs/SHALE-QUICK.md before the first one; it
+points into docs/SHALE-AGENTS.md for the rest.
 When Shale truly can't do it, escape with a first line
 `# want: <tag>: <what Shale lacked>`; the call runs and is logged.
 ```
