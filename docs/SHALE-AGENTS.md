@@ -94,8 +94,7 @@ bare metal, where a runaway script takes a site's server down, and there
 they hold. A refactoring or lint tool on the box (the cookbook's recipes, a
 one-off hunt or rewrite) may raise steps, reads and read bytes as far as its
 job needs: a stop on one says how big the job is, not that it is wrong.
-So may `call_depth` (64 unset), for a recursion over a deep tree: the Zig
-stack's guard is `depth`, which no command line sets. What still binds is
+So may `call_depth` (64 unset), for a recursion over a deep tree. What still binds is
 the machine itself:
 - **memory**: keep `arena_bytes` well under the RAM that is free (`free -m`;
   this box has 8 GB and no swap, and a 12 GB arena hung it on 2026-11-01);
@@ -117,7 +116,7 @@ back what it changed, so no half-done edit is left (SHALE.md, "The
 runner": what it cannot put back, it says).
 
 ```sh
-shale c/install.shale              # from Shale's checkout: builds C Shale, checks it, puts it on PATH
+shale c/install.shale              # from Shale's checkout: builds C Shale, checks it, puts it on PATH (a root-owned install: "The gate", below)
 shale --version                    # says the mode: ReleaseSafe for the install, Debug for a tier's build
 shale count.shale dir=src
 shale rename.shale from=old to=new
@@ -267,8 +266,7 @@ has none of it):
   **`width` is 4096 bytes unset**, so only a runaway line (minified code,
   a blob) is cut: it bounds the keep's memory (a kept line takes at most
   about twice it, so `tail = 1000` fits the arena), while the output
-  budget already bounds what reaches your context. It was 200, which cut
-  a test's PASS line and a child's stop. Its
+  budget already bounds what reaches your context. Its
   `cwd` is a path as every path is: under the root, or through a mount
   (`cwd = "repos:shale"` runs a sibling repo's step from another's
   checkout); `..` and an absolute path are refused. **What `run` refuses**
@@ -1114,7 +1112,7 @@ the first two can give a quiet wrong answer, an empty list:
 - **`now()` is when the run started**, the same at every call, so `now() -
   t0` is always 0: a program's time is `run`'s own `ms` on its answer.
   To wait, `sleep(ms)` (0 to 600000 a call, Linux): it is no program, so
-  it spends none of a run's 64.
+  it spends none of a run's `programs` budget.
 - **A launch value given to a program where it reads options**
   (`step=`, `rev=`) goes through `not_option(who, name, v)`, which refuses
   one that starts with `-`: the program would take it as an option.
@@ -1125,7 +1123,9 @@ the first two can give a quiet wrong answer, an empty list:
 - **Integers only**: no floats, so `/` is refused; `//` divides (it
   floors, `-7 // 2` is -4), and `tonumber` reads an integer.
 - **Loops are `for x in l do`** over a list's items (no `ipairs`, no
-  `pairs`, no `range`), or `while`. Not-equal is `~=`.
+  `pairs`, no `range`), `for i = 1, n do` (a step may follow `n`), or
+  `while`, each with `break` and `continue`. `for k, v in` is refused: a
+  map is `for k in keys(m) do`. Not-equal is `~=`.
 - **`run`'s keep is a size**: `whole = <bytes>`, `tail = <lines>` or
   `head = <lines>`, and `timeout_ms` is required. `must(r)` takes `run`'s
   answer; the git prelude's calls stop by themselves (`git_commit` gives
@@ -1311,9 +1311,9 @@ for every case of its golden cases (`c/build/gate_golden.shale`). It passes
 exactly:
 
 - **a launch:** `[cd DIR && ]shale` (DIR `~/showell_repos`, a folder below
-  it, or a mount's folder), or an absolute path ending `/shale`,
-  then any of `--verbose`, `--undo-on-stop`, `--args-stdin`, `--budget
-  NAME=N`, and plain words (a FILE, `mount:path` included, and
+  it, or a mount's folder), or by an absolute path, the `shale` installed
+  beside the gate, then any of `--verbose`, `--undo-on-stop`,
+  `--args-stdin`, `--budget NAME=N`, `--help`, `--version`, and plain words (a FILE, `mount:path` included, and
   `NAME=VALUE`s), every word plain (no quotes, `$`, backticks, `\`, a tab,
   or `;|&<>()*?`; `-e` and `--root` are refused), optionally ending
   `<<'TAG'` (TAG `[A-Z_]+`), with the script below and a last line `TAG`
@@ -1333,17 +1333,19 @@ carries an `agent_id`, and the gate reads it like any other call.
 
 Anything else is refused, with one line naming both forms. `shale
 c/install.shale` puts `shale` on `PATH` as a link to
-`~/tools/shale/bin/shale`, so an install is what every launch runs. The README's "Using Shale with Claude Code on your project" has the
+`~/tools/shale/bin/shale`, so an install is what every launch runs; a
+root-owned install (below) puts it at `/usr/local/bin/shale` instead. The README's "Using Shale with Claude Code on your project" has the
 hook's settings, how to turn it off, a block for `<project>/CLAUDE.md`, and
 what the gate refuses with what to do instead.
 
-### A root-owned install (prepared, not yet the box's)
+### A root-owned install (the box's)
 
-The hook's wrapper, the gate and the runtime above all live where a
+A user install puts the hook's wrapper, the gate and the runtime where a
 session can write them: `tools/shale-gate.sh` in the checkout (the
 `repos` mount), `~/tools/shale/bin` (the `tools` mount) and the
 `~/.local/bin/shale` link (the `localbin` mount). A root install takes
-them out of reach. The owner of the box runs, from a clean checkout:
+them out of reach, and our box runs one. The owner of the box installs or
+reinstalls it from a clean checkout:
 
     shale c/install.shale dry=1     # build and check c/out/release, writing nothing
     sudo tools/install_root.sh      # install it root's, at /usr/local/lib/shale
@@ -1351,8 +1353,8 @@ them out of reach. The owner of the box runs, from a clean checkout:
 `tools/install_root.sh` (its header has the rest) puts the runtime and
 the gate in `/usr/local/lib/shale/bin`, `tools/shale-gate-root.sh` as
 `/usr/local/lib/shale/shale-gate.sh` (a wrapper that runs that gate alone:
-no `SHALE_GATE` or `HOME` picks it), and `/usr/local/bin/shale`. Then, by
-hand, once:
+no `SHALE_GATE` or `HOME` picks it), and `/usr/local/bin/shale`. The
+first time, by hand, once:
 
 - the hook's command in `~/.claude/settings.json` becomes
   `/usr/local/lib/shale/shale-gate.sh`;
