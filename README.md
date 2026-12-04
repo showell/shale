@@ -140,6 +140,8 @@ expressions, not Lua's `%d`), are in
 
 ## Where to go next
 
+- **[docs/SHALE-QUICK.md](docs/SHALE-QUICK.md)**, for an agent, first: the
+  launch, `run`, the common builtins and the refusals, in one short page.
 - **[docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md)**, for an agent: its
   "Before you reach for the shell" table gives the Shale form of each shell
   habit (`grep -rn`, `sed -n`, `git`, `curl`, a build's errors), then the

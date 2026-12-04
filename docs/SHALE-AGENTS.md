@@ -1,5 +1,7 @@
 # Shale as an agent's tool
 
+**In a hurry? [SHALE-QUICK.md](SHALE-QUICK.md)** is the short version, enough to start; this is the full reference.
+
 **Shale was made for a site's own data on bare metal, and what it does
 there to stay safe is what an agent wants on Linux too:**
 
