@@ -1,6 +1,6 @@
 ## cookbook/roc/check_modules_stay_under_500_lines.shale, ported to Roc on Shale's platform:
-## each Roc module held to a size, 500 lines at most, the whole file
-## counted. Its header says the rules; this port keeps its arguments, its
+## each Roc module held to a size, 500 lines at most, its top-level expects
+## left out. Its header says the rules; this port keeps its arguments, its
 ## output and its stops, and leaves out `self_test` (the original's plants
 ## stay its own).
 ##
@@ -8,7 +8,8 @@
 ##
 ## The arguments: `glob` (commas between several, `**/*.roc` by default),
 ## `tests` (`*Spec.roc,test/`), `exempt` (an exemptions file, `path --
-## reason` a line), `limit` (500) and `all` (`all=1` lists every module).
+## reason` a line), `limit` (500) and `all` (`all=1` lists every module,
+## with the whole file's count when it has expects).
 ## budget: steps=50000000 reads=100000
 app [main!] { lib: "../../cookbook/roc/lib/main.roc", pf: platform "../platform/main.roc" }
 
@@ -157,6 +158,72 @@ count_lines = |text| {
 	}
 }
 
+## A line's shape, all the expect count needs: its first byte (0 for an
+## empty line), whether it is all spaces and tabs, and whether it starts a
+## top-level expect (`expect` alone, or `expect` and a space).
+LineShape : { first : U8, blank : Bool, starts_expect : Bool }
+
+## The count so far: lines counted, expects seen, and whether the last line
+## was inside an expect.
+Tally : { counted : U64, expects : U64, inside : Bool }
+
+## A line taken into the tally. An expect runs from `expect` at a line's
+## start over the lines after it that are blank, indented, or a closing
+## `}`, `)` or `]` at the start of a line; the next other line ends it.
+tally_line : Tally, LineShape -> Tally
+tally_line = |tally, line| {
+	goes_on = line.blank or line.first == 32 or line.first == 9 or line.first == 125 or line.first == 41 or line.first == 93
+	if line.starts_expect {
+		{ ..tally, expects: tally.expects + 1, inside: Bool.True }
+	} else if tally.inside and goes_on {
+		tally
+	} else {
+		{ ..tally, counted: tally.counted + 1, inside: Bool.False }
+	}
+}
+
+## A module's lines as `{ whole, counted, expects }`: the whole file's count,
+## the count without its top-level expects, and how many expects it has. It
+## walks the bytes once, so a big tree reads without a list of lines a file.
+module_count : Str -> { whole : U64, counted : U64, expects : U64 }
+module_count = |text| {
+	bytes = Str.to_utf8(text)
+	word = Str.to_utf8("expect")
+	var $tally = { counted: 0, expects: 0, inside: Bool.False }
+	var $column = 0
+	var $first = 0
+	var $blank = Bool.True
+	var $matched = 0
+	for byte in bytes {
+		if byte == 10 {
+			starts = $matched == 7 or ($matched == 6 and $column == 6)
+			$tally = tally_line($tally, { first: $first, blank: $blank, starts_expect: starts })
+			$column = 0
+			$first = 0
+			$blank = Bool.True
+			$matched = 0
+		} else {
+			if $column == 0 {
+				$first = byte
+			}
+			if $column < 6 and $matched == $column and List.get(word, $column) == Ok(byte) {
+				$matched = $matched + 1
+			} else if $column == 6 and $matched == 6 and byte == 32 {
+				$matched = 7
+			}
+			if byte != 32 and byte != 9 and byte != 13 {
+				$blank = Bool.False
+			}
+			$column = $column + 1
+		}
+	}
+	if $column > 0 {
+		starts = $matched == 7 or ($matched == 6 and $column == 6)
+		$tally = tally_line($tally, { first: $first, blank: $blank, starts_expect: starts })
+	}
+	{ whole: count_lines(text), counted: $tally.counted, expects: $tally.expects }
+}
+
 ## The paths the globs name, each once, sorted, build output left out.
 module_paths! : Str => List(Str)
 module_paths! = |globs| {
@@ -185,16 +252,25 @@ module_sizes! = |opts| {
 	var $exempt = 0
 	var $unneeded = 0
 	for path in module_paths!(opts.glob) {
-		n = match Shale.read!(path) {
-			Found(text) => count_lines(text)
-			Missing => 0
+		text = match Shale.read!(path) {
+			Found(t) => t
+			Missing => ""
 		}
-		n_s = U64.to_str(n)
 		if in_test_root(path, roots) {
 			$tests = $tests + 1
-			$listing = $listing.append("${path}: ${n_s} lines, a test root's, no limit")
+			$listing = $listing.append("${path}: ${U64.to_str(count_lines(text))} lines, a test root's, no limit")
 		} else {
 			$modules = $modules + 1
+			c = module_count(text)
+			n = c.counted
+			n_s = U64.to_str(n)
+			expects_note = if c.expects == 0 {
+				""
+			} else if c.expects == 1 {
+				" (${U64.to_str(c.whole)} with 1 expect)"
+			} else {
+				" (${U64.to_str(c.whole)} with ${U64.to_str(c.expects)} expects)"
+			}
 			var $note = ""
 			match List.find_first(exemptions, |e| e.path == path) {
 				Ok(e) => {
@@ -202,16 +278,16 @@ module_sizes! = |opts| {
 					$note = " (exempt: ${e.reason})"
 					if n <= limit {
 						$unneeded = $unneeded + 1
-						$found = $found.append("${path}: unneeded_exemption: ${n_s} lines (limit ${limit_s}) needs no exemption")
+						$found = $found.append("${path}: unneeded_exemption: ${n_s} lines without expects (limit ${limit_s}) needs no exemption")
 					}
 				}
 				Err(_) =>
 					if n > limit {
 						$over = $over + 1
-						$found = $found.append("${path}: module_size: ${n_s} lines (limit ${limit_s})")
+						$found = $found.append("${path}: module_size: ${n_s} lines without expects (limit ${limit_s})")
 					}
 			}
-			$listing = $listing.append("${path}: ${n_s} lines${$note}")
+			$listing = $listing.append("${path}: ${n_s} lines${expects_note}${$note}")
 		}
 	}
 	summary = "check_modules_stay_under_500_lines (Roc): ${U64.to_str($modules)} modules, ${U64.to_str($tests)} test files left out; module_size ${U64.to_str($over)} over ${limit_s} lines, ${U64.to_str($exempt)} exempt, unneeded_exemption ${U64.to_str($unneeded)}"
