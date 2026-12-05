@@ -1,9 +1,18 @@
--- This recipe holds each Roc module to a size: 500 lines is our most, the
--- whole file counted, its expects, blank lines and comments included.
--- Someone composing a program from ours should be able to take a module
+-- This recipe holds each Roc module to a size: 500 lines is our most, its
+-- code counted with its blank lines and comments, its top-level expects left
+-- out. Someone composing a program from ours should be able to take a module
 -- whole, and a module big enough that they would take half of it is the
--- smell. A small module may keep its expects inside it, one-stop shopping;
--- a module with extensive tests moves them to a `*Spec.roc` beside it.
+-- smell. An expect beside the code it checks is welcome, and it isn't part
+-- of what someone takes, so a module is never penalized for its expects.
+-- A module whose tests would crowd its code may still move them to a
+-- `*Spec.roc` beside it.
+--
+-- A top-level expect starts with `expect` at the start of a line and runs
+-- over the lines after it that are blank or indented, and over a closing
+-- `}`, `)` or `]` at the start of a line, as Roc formats a block. It ends
+-- at the next other line that starts at the line's first column, so a doc
+-- comment or a definition after it counts. A doc comment above an expect
+-- counts too.
 --
 --   cd <repo> && shale <shale>/cookbook/roc/check_modules_stay_under_500_lines.shale glob='app/**/*.roc'
 --   cd <repo> && shale <shale>/cookbook/roc/check_modules_stay_under_500_lines.shale tests='*Spec.roc,gates/'
@@ -19,16 +28,15 @@
 --              file name;
 --   exempt     the project's exemptions file, below;
 --   limit      the most lines a module may have, 500 by default;
---   all        with `all=1`, each module's count too;
+--   all        with `all=1`, each module's count too, and the whole file's
+--              when it has expects;
 --   self_test  with `self_test=1`, check the plants in
 --              `cookbook/roc/plants/check_modules_stay_under_500_lines/` (run from the shale
 --              checkout's root).
 --
--- Tests have no limit, so a file of a test root is
--- left out of the check by rule, not by an exemption line: a Spec is where a
--- module's extensive tests go once they would crowd it, and what someone
--- takes whole is the module, not its tests. A module's own expects count,
--- since they are part of what is taken.
+-- Tests have no limit, so a file of a test root is left out of the check by
+-- rule, not by an exemption line: what someone takes whole is the module,
+-- not its tests.
 --
 -- The exemptions file names the modules that may be bigger, one `path --
 -- reason` a line, the path as this recipe prints it (from the root the run
@@ -38,8 +46,8 @@
 -- rare: a module that properly shows the workhorse pattern.
 --
 -- The findings, between two copies of the summary (cookbook/findings.shale):
---   path: module_size: N lines (limit L)
---   path: unneeded_exemption: N lines (limit L) needs no exemption
+--   path: module_size: N lines without expects (limit L)
+--   path: unneeded_exemption: N lines without expects (limit L) needs no exemption
 -- The run fails on any finding.
 -- budget: steps=50000000 reads=100000
 
@@ -110,6 +118,31 @@ function module_paths(globs)
   return out
 end
 
+-- Whether line `l` closes a block at its first column: `}`, `)` or `]`.
+function is_closer(l)
+  return starts_with(l, "}") or starts_with(l, ")") or starts_with(l, "]")
+end
+
+-- A module's lines as `{whole, counted, expects}`: the whole file's count,
+-- the count without its top-level expects (the header says where one ends),
+-- and how many expects it has.
+function module_count(path)
+  local all = lines(read(path))
+  local counted = 0
+  local expects = 0
+  local inside = false
+  for l in all do
+    if l == "expect" or starts_with(l, "expect ") then
+      inside = true
+      expects = expects + 1
+    elseif not (inside and (trim(l) == "" or starts_with(l, " ") or starts_with(l, "\t") or is_closer(l))) then
+      inside = false
+      counted = counted + 1
+    end
+  end
+  return {whole = count_lines(path), counted = counted, expects = expects}
+end
+
 -- The whole check, as `{summary, found, listing}`.
 function module_sizes(opts)
   local exemptions = exemptions_of(opts.exempt)
@@ -119,12 +152,13 @@ function module_sizes(opts)
   local listing = {}
   local counts = {modules = 0, tests = 0, over = 0, exempt = 0, unneeded = 0}
   for path in module_paths(opts.glob) do
-    local n = count_lines(path)
     if in_test_root(path, roots) then
       counts.tests = counts.tests + 1
-      push(listing, path .. ": " .. n .. " lines, a test root's, no limit")
+      push(listing, path .. ": " .. count_lines(path) .. " lines, a test root's, no limit")
     else
       counts.modules = counts.modules + 1
+      local c = module_count(path)
+      local n = c.counted
       local exemption = get(exemptions, path)
       local note = ""
       if exemption ~= nil then
@@ -132,13 +166,15 @@ function module_sizes(opts)
         note = " (exempt: " .. exemption.reason .. ")"
         if n <= limit then
           counts.unneeded = counts.unneeded + 1
-          push(found, path .. ": unneeded_exemption: " .. n .. " lines (limit " .. limit .. ") needs no exemption")
+          push(found, path .. ": unneeded_exemption: " .. n .. " lines without expects (limit " .. limit .. ") needs no exemption")
         end
       elseif n > limit then
         counts.over = counts.over + 1
-        push(found, path .. ": module_size: " .. n .. " lines (limit " .. limit .. ")")
+        push(found, path .. ": module_size: " .. n .. " lines without expects (limit " .. limit .. ")")
       end
-      push(listing, path .. ": " .. n .. " lines" .. note)
+      local with = ""
+      if c.expects > 0 then with = " (" .. c.whole .. " with " .. c.expects .. (c.expects == 1 and " expect)" or " expects)") end
+      push(listing, path .. ": " .. n .. " lines" .. with .. note)
     end
   end
   local summary = "check_modules_stay_under_500_lines (Roc): " .. counts.modules .. " modules, " .. counts.tests .. " test files left out; module_size " .. counts.over .. " over " .. limit .. " lines, " .. counts.exempt .. " exempt, unneeded_exemption " .. counts.unneeded
@@ -173,11 +209,13 @@ end
 function self_test()
   local at = PLANTS
   local rows = {
-    {name = "a module one line over the limit is caught, one at it left alone", found = 1, says = {at .. "Over.roc: module_size: 21 lines (limit 20)", at .. "Under.roc: 20 lines"}},
+    {name = "a module one line over the limit is caught, one at it left alone", found = 1, says = {at .. "Over.roc: module_size: 21 lines without expects (limit 20)", at .. "Under.roc: 20 lines"}},
     {name = "a Spec over the limit is a test root's, with no limit", found = 1, says = {at .. "OverSpec.roc: 22 lines, a test root's, no limit", "1 test files left out"}},
     {name = "an exempt module is left alone", opts = {exempt = at .. "exempt.txt"}, found = 0, says = {at .. "Over.roc: 21 lines (exempt: a plant past the limit on purpose)"}},
-    {name = "an exemption of a module within the limit is a finding", opts = {exempt = at .. "exempt_unneeded.txt"}, found = 1, says = {at .. "Under.roc: unneeded_exemption: 20 lines (limit 20) needs no exemption"}},
+    {name = "an exemption of a module within the limit is a finding", opts = {exempt = at .. "exempt_unneeded.txt"}, found = 1, says = {at .. "Under.roc: unneeded_exemption: 20 lines without expects (limit 20) needs no exemption"}},
     {name = "an exemption with no reason stops the run", opts = {exempt = at .. "exempt_no_reason.txt"}, stops = true, says = {"exempt_no_reason.txt:1: expected `path -- reason`"}},
+    {name = "a module past the limit only by its expects is left alone", opts = {glob = at .. "expects/AtLimit.roc"}, found = 0, says = {at .. "expects/AtLimit.roc: 20 lines (29 with 3 expects)"}},
+    {name = "a module one line over without its expects is caught, a definition after an expect counted", opts = {glob = at .. "expects/Over.roc"}, found = 1, says = {at .. "expects/Over.roc: module_size: 21 lines without expects (limit 20)", at .. "expects/Over.roc: 21 lines (30 with 3 expects)"}},
     {name = "an exemption of a file that isn't there stops the run", opts = {exempt = at .. "exempt_missing.txt"}, stops = true, says = {"Gone.roc` is no file"}},
   }
   local wrong = 0

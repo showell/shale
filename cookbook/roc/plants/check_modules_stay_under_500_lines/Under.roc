@@ -1,4 +1,4 @@
-## At the self-test's limit of 20 lines, its expect included: left alone.
+## At the self-test's limit of 20 lines: left alone.
 Under :: [].{}
 
 one : U64
@@ -16,5 +16,5 @@ four = 4
 five : U64
 five = 5
 
-# Its expect counts, as every line does.
-expect one + four == five
+# A comment counts as code.
+six = one + five

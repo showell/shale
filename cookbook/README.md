@@ -229,8 +229,8 @@ A door launched at the top level is the one that reads its secret: a nested
   folder's `check_goldens.shale`). `shale cookbook:roc/find_names_that_differ_across_lookalike_modules.shale`
 - `roc/check_another_projects_roc_code.shale`: runs the general checks over another
   project's Roc code, without our house style. `shale cookbook:roc/check_another_projects_roc_code.shale`
-- `roc/check_modules_stay_under_500_lines.shale`: holds each Roc module to a size, the whole
-  file counted. `shale cookbook:roc/check_modules_stay_under_500_lines.shale`
+- `roc/check_modules_stay_under_500_lines.shale`: holds each Roc module to a size, its
+  top-level expects left out. `shale cookbook:roc/check_modules_stay_under_500_lines.shale`
 - `roc/find_names_that_disagree_with_their_types.shale`: finds names that disagree with their types;
   the launcher of a Roc script (`roc/find_names_that_disagree_with_their_types/`, on `roc_platform/`,
   held to its goldens by that folder's `check_goldens.shale`).

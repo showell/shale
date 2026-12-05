@@ -107,8 +107,8 @@ question):
 are passed in):
 
 - [check_modules_stay_under_500_lines.shale](check_modules_stay_under_500_lines.shale): each module held to
-  a size, the whole file counted, so a module stays small enough to take
-  whole.
+  a size, its top-level expects left out, so a module stays small enough to
+  take whole.
 
       cd <repo> && shale <shale>/cookbook/roc/check_modules_stay_under_500_lines.shale exempt=tools/module_size.txt
 
