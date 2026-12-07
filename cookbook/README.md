@@ -182,6 +182,8 @@ A door launched at the top level is the one that reads its secret: a nested
   weighed by whether the maintainer is engaged or sleeping: `add`, `update`,
   `link`, `done`, `list`, `next`, `show` and `mode`, one launch each.
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
+- `queue_format.shale` (library): `queue.shale`'s file format, ranking and
+  changes in memory, tested by its self-test. `use("./queue_format.shale")`
 - `read_wants.shale`: reads back the log of shell escapes past the gate, with
   counts by kind, tag and session. `shale cookbook:read_wants.shale since=<date>`
 - `read_zulip_topic.shale`: prints a Zulip topic's newest messages.
