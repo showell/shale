@@ -109,6 +109,7 @@ const OWED_LATER_WHILE_SLEEPING = 5
 const LOCK_WAIT_MS = 10000
 const LOCK_POLL_MS = 250
 const LOCK_STALE_S = 120
+const TAKEOVER_STALE_S = 30
 
 const DEFAULT_FILE = "build:queue/queue.txt"
 const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", "added"}
@@ -696,20 +697,45 @@ function lock_remove(lock)
   remove_tree(lock)
 end
 
--- The lock taken: `{lock, pid, start}`. A lock that goes away between two
--- looks is never an error: the next mkdir decides.
+-- A folder renamed by `mv -T` within `dir`, which fails when `to` is there
+-- (a lock folder is never empty): whether it moved.
+function lock_move(dir, from, to)
+  local r = run({"mv", "-T", real(dir) .. "/" .. from, real(dir) .. "/" .. to}, {timeout_ms = 10000, tail = 3})
+  return r.code == 0
+end
+
+function same_holder(a, b)
+  if a == nil or b == nil then return a == nil and b == nil end
+  return a.pid == b.pid and a.start == b.start and a.at == b.at
+end
+
+-- The lock taken: `{lock, pid, start, at}`. A taker writes its holder file
+-- in a folder of its own (`<lock>.new.<pid>`) and renames that folder to
+-- the lock, so a lock is never seen without its holder. A stale lock is
+-- renamed aside to a name of this run's (`<lock>.stale.<pid>.<n>`) and its
+-- holder read again there: when it is still the stale holder, it is
+-- removed; when another run took the lock between the look and the rename,
+-- it is renamed back. Takeovers go one at a time, under `<lock>.takeover`
+-- (a folder made by `mkdir`; one older than TAKEOVER_STALE_S is a stopped
+-- taker's, removed), and each reads the holder again under it first: a
+-- holder changed since the look is no longer stale. So a lock whose holder
+-- is dead is removed with no race (only a takeover removes another's lock),
+-- and only a live holder past LOCK_STALE_S can lose its lock to a renaming
+-- that can't put it back. A lock that goes away between two looks is never
+-- an error: the next rename decides.
 function lock_take(file, t)
   local lock = lock_dir_of(file)
   local dir = dirname(file)
   if dir ~= "" and not exists(dir) then mkdir(dir) end
-  local where = real(dir) .. "/" .. basename(lock)
   local me = self_proc()
+  local name = basename(lock)
+  local fresh = name .. ".new." .. me.pid
   local waited = 0
+  local n = 0
   while true do
-    local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
-    if r.code == 0 then
-      replace(path_under(lock, "holder"), me.pid .. "\t" .. me.start .. "\t" .. t .. "\n")
-      return {lock = lock, pid = me.pid, start = me.start}
+    replace(path_under(path_under(dir, fresh), "holder"), me.pid .. "\t" .. me.start .. "\t" .. t .. "\n")
+    if lock_move(dir, fresh, name) then
+      return {lock = lock, pid = me.pid, start = me.start, at = t}
     end
     local h = lock_holder(lock)
     local stale = ""
@@ -730,12 +756,33 @@ function lock_take(file, t)
       end
     end
     if stale ~= "" then
-      print("queue: taking over the lock " .. lock .. ": " .. stale)
-      attempt(lock_remove, lock)
+      local guard = path_under(dir, name .. ".takeover")
+      local gr = run({"mkdir", real(dir) .. "/" .. name .. ".takeover"}, {timeout_ms = 10000, tail = 3})
+      if gr.code == 0 then
+        if same_holder(lock_holder(lock), h) then
+          n = n + 1
+          local grave = name .. ".stale." .. me.pid .. "." .. n
+          if lock_move(dir, name, grave) then
+            if same_holder(lock_holder(path_under(dir, grave)), h) then
+              print("queue: took over the lock " .. lock .. ": " .. stale)
+            elseif not lock_move(dir, grave, name) then
+              print("queue: WARNING: a takeover moved a live holder's lock aside and another run took the lock meanwhile; that holder stops before it writes")
+            end
+            if exists(path_under(dir, grave)) then attempt(lock_remove, path_under(dir, grave)) end
+          end
+        end
+        attempt(lock_remove, guard)
+      else
+        local s = attempt(lock_stat, guard)
+        if s.ok and t - s.value > TAKEOVER_STALE_S then attempt(lock_remove, guard) end
+        sleep(20)
+        waited = waited + 20
+      end
     elseif not gone then
       if waited >= LOCK_WAIT_MS then
         local by = "a run between its mkdir and its holder"
         if h ~= nil then by = "pid " .. h.pid .. " since " .. date(h.at) end
+        remove_tree(path_under(dir, fresh))
         fail("queue: " .. lock .. " is held by " .. by .. "; waited " .. (LOCK_WAIT_MS // 1000) .. " s; nothing changed")
       end
       sleep(LOCK_POLL_MS)
@@ -744,11 +791,24 @@ function lock_take(file, t)
   end
 end
 
-function lock_release(held)
+function lock_names(held)
   local h = lock_holder(held.lock)
-  if h == nil or h.pid ~= held.pid or h.start ~= held.start then
-    fail("queue: " .. held.lock .. " no longer names this run (pid " .. held.pid .. "): another run took it over; check the file's git log")
+  return h ~= nil and h.pid == held.pid and h.start == held.start and h.at == held.at
+end
+
+-- Stops unless the lock still names this run, after a moment's grace for a
+-- takeover renaming it back.
+function lock_check(held)
+  local tries = 0
+  while not lock_names(held) do
+    tries = tries + 1
+    if tries > 20 then fail("queue: " .. held.lock .. " no longer names this run (pid " .. held.pid .. "): another run took it over; check the file's git log") end
+    sleep(50)
   end
+end
+
+function lock_release(held)
+  lock_check(held)
   remove_tree(held.lock)
 end
 
@@ -765,7 +825,7 @@ function write_queue(file, q, msg)
 end
 
 -- One changing command, under the lock: what it says.
-function change(file, cmd, A, t)
+function change(file, cmd, A, t, held)
   local q = load_queue(file)
   local msg = ""
   if cmd == "add" then
@@ -780,6 +840,7 @@ function change(file, cmd, A, t)
   else
     msg = set_mode(q, A, t)
   end
+  lock_check(held)
   write_queue(file, q, msg)
   print("queue: " .. msg)
   warn_if_full(q)
@@ -788,7 +849,7 @@ end
 
 function change_locked(file, cmd, A, t)
   local held = lock_take(file, t)
-  local r = attempt(change, file, cmd, A, t)
+  local r = attempt(change, file, cmd, A, t, held)
   lock_release(held)
   if not r.ok then fail(r.error) end
   return r.value
@@ -841,6 +902,7 @@ end
 -- ── the self-test ──────────────────────────────────────────────────────────
 
 const SELF = "cookbook/queue.shale"
+const CONTENDERS = 8
 
 function check(what, ok)
   if not ok then fail("queue self_test: " .. what) end
@@ -1055,6 +1117,32 @@ function test_commands(T, t)
   print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops")
 end
 
+-- N adds at once, as jobs, on one file: each exits 0, and the file holds N
+-- items in N commits.
+function test_contention(T)
+  local d = path_under(T, "contend")
+  mkdir(d)
+  must(run({"git", "init", "-q", real(d)}, {timeout_ms = 30000, whole = 10000}))
+  local f = path_under(d, "queue.txt")
+  local jobs = {}
+  for i = 1, CONTENDERS do
+    push(jobs, job_start({"shale", real(SELF), "do=add", "file=" .. f, "title=Contender_" .. i, "kind=housekeeping", "value=1", "attention=0", "tokens=1", "box=0", "deadline_hours=none"}, {log = path_under(T, "contender" .. i .. ".log")}))
+  end
+  local failed = {}
+  for i = 1, CONTENDERS do
+    local w = job_wait(jobs[i], {timeout_ms = 90000})
+    if w.ended ~= "exited" or get(w, "code", 1) ~= 0 then
+      print(read_or(path_under(T, "contender" .. i .. ".log"), ""))
+      push(failed, "contender " .. i .. " " .. w.ended)
+    end
+  end
+  check(#failed .. " of " .. CONTENDERS .. " concurrent adds failed: " .. join(failed, ", "), #failed == 0)
+  local items = #load_queue(f).items
+  local commits = #git_log(d, {n = 100})
+  check("concurrent adds left " .. items .. " items in " .. commits .. " commits, not " .. CONTENDERS, items == CONTENDERS and commits == CONTENDERS)
+  print("queue self_test: contention: " .. CONTENDERS .. " concurrent adds all exit 0; " .. items .. " items in " .. commits .. " commits")
+end
+
 function self_test(t)
   if not exists(SELF) then fail("queue self_test: run it from Shale's root, where " .. SELF .. " is") end
   test_format(t)
@@ -1064,6 +1152,7 @@ function self_test(t)
   if not attempt(real, "build:.").ok then parent = "scratch:shale-queue" end
   local T = fresh_dir(parent, "self_test")
   test_commands(T, t)
+  test_contention(T)
   remove_tree(T)
   print("queue self_test: PASS")
 end
