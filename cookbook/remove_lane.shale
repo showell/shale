@@ -47,8 +47,9 @@
 --    deinitialized ones too, which `git submodule status` passes by) has
 --    every commit its HEAD and its refs reach (`git rev-list --all`:
 --    branches, tags, stash and the rest, but its remote-tracking refs)
---    on a remote, so nothing that goes with the admin folder is anywhere
---    alone. A commit only a reflog holds is not looked for: one amended
+--    on a remote, and no linked worktree of its own (`<repo>/worktrees/`,
+--    which would be stranded), so nothing that goes with the admin folder
+--    is anywhere alone. A commit only a reflog holds is not looked for: one amended
 --    or reset away is taken as dropped. **A submodule commit on none of its own remotes** is
 --    on a remote still when another clone of the same project holds it on
 --    any of its remote-tracking refs: a submodule cloned from a local
@@ -129,7 +130,7 @@ const SELF_TEST = arg("self_test", 0)
 -- Where another clone of a submodule's project is looked for (step 3).
 const CLONES = {".", "repos:"}
 -- The self-test's lanes of its two-submodule superproject.
-const MULTI_LANES = {"multi-deinit", "multi-tag"}
+const MULTI_LANES = {"multi-deinit", "multi-tag", "multi-subwt"}
 
 function git(dir_os, args)
   local argv = {"git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", dir_os}
@@ -430,6 +431,10 @@ function submodule_check(lane_os, repo_os, branch, base, places)
   for rp in repos do
     local g = rp.gitdir
     if #git_remotes(g) == 0 then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has no remote, so its commits may be nowhere else" .. stop) end
+    if has_item(entries(g), "worktrees/") then
+      local wts = entries(g .. "/worktrees")
+      if #wts > 0 then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has " .. #wts .. " linked worktree(s) of its own (" .. join(wts, ", ") .. "), whose repository would go with it" .. stop) end
+    end
     local alone = parse_int(trim(git_ok(g, {"rev-list", "--count", "--all", "--not", "--remotes"}).out))
     if alone > 0 then
       local e = sub_alone_elsewhere(g, gitmodules_url(rp.parent, rp.name), places)
@@ -712,6 +717,10 @@ function self_test()
   commit_file(tagged, "tag.txt", "on a tag alone")
   git_ok(tagged, {"tag", "keep-me"})
   git_ok(tagged, {"checkout", "-q", "-"})
+  -- multi-subwt: lib has a linked worktree of its own, outside the lane,
+  -- with a commit in it.
+  git_ok(Los .. "/multi-subwt/lib", {"worktree", "add", "-q", "--detach", Tos .. "/subwt", "HEAD"})
+  commit_file(Tos .. "/subwt", "subwt.txt", "in the submodule's own worktree")
 
   local a = attempt(remove_lane, {root = L, dir = "unpushed", env = env, clones = clones})
   expect("unpushed: refused", a.ok, false)
@@ -810,6 +819,7 @@ function self_test()
   end
   expect("multi-deinit: the refusal names lib2", contains(multi[1], "it holds 2 submodule repositories (1 initialized), which git removes only by `--force`, and its submodule lib2 has 1 commit on no remote of its own"), true)
   expect("multi-tag: the refusal names lib", contains(multi[2], "and its submodule lib has 1 commit on no remote of its own"), true)
+  expect("multi-subwt: the refusal names the worktree", contains(multi[3], "and its submodule lib has 1 linked worktree(s) of its own (subwt/)"), true)
 
   local subs = remove_lane({root = L, dir = "subs-merged", env = env, clones = clones})
   expect("subs-merged: gone", exists(L .. "/subs-merged"), false)
