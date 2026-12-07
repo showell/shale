@@ -4,6 +4,7 @@
 --
 --   shale cookbook:queue.shale do=next
 --   shale cookbook:queue.shale do=list
+--   shale cookbook:queue.shale do=list mine=1          (hides owed items and the maintainer's)
 --   shale cookbook:queue.shale do=show id=q12
 --   shale cookbook:queue.shale --args-stdin      (with stdin lines below)
 --       do=add
@@ -84,6 +85,8 @@
 -- `agent:<lane>` (an agent's lane has it); no holder is anyone's to take.
 -- `list` shows it; `next` skips items an agent or the maintainer holds.
 -- When an agent finishes, `do=update id=q12 holder=me` (or `none`).
+-- `do=list mine=1` shows only the work not waiting on the maintainer: it
+-- hides owed items and the items the maintainer holds, and says how many.
 --
 -- **The cap**: at most CAP open items. Adding past it stops the run with
 -- the remedies, in order: the cheap items that block nothing, the expired
@@ -162,7 +165,7 @@ const COMMAND_ARGS = {
   update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "holder", "body"},
   done = {"id", "force"},
   link = {"id", "blocked_by"},
-  list = {},
+  list = {"mine"},
   next = {},
   show = {"id"},
   mode = {"mode", "hours"},
@@ -466,6 +469,14 @@ function change_locked(file, cmd, A, t)
   return r.value
 end
 
+-- `mine=1`, or none given.
+function arg_mine(A)
+  local m = get(A, "mine", "")
+  if not has_key(A, "mine") then return false end
+  if m ~= "1" then fail("queue: mine=" .. m .. ": give mine=1 (hide the items waiting on the maintainer), or leave it out") end
+  return true
+end
+
 -- One command, `A` its launch values.
 function queue_command(file, A, t)
   local cmd = get(A, "do", "")
@@ -479,7 +490,7 @@ function queue_command(file, A, t)
   if file == "" then fail("queue: file= is empty: name the queue's file, or leave file= out for " .. DEFAULT_FILE) end
   if cmd == "list" or cmd == "next" or cmd == "show" or (cmd == "mode" and not has_key(A, "mode")) then
     local q = load_queue(file)
-    if cmd == "list" then print_list(q, t) end
+    if cmd == "list" then print_list(q, t, arg_mine(A)) end
     if cmd == "show" then print_item(q, find_item(q, get(A, "id", "")), t) end
     if cmd == "mode" then print(mode_line(q, t)) end
     if cmd == "next" then
@@ -503,7 +514,7 @@ function launch_args()
     value = arg("value", ""), attention = arg("attention", ""), tokens = arg("tokens", ""), box = arg("box", ""),
     deadline_hours = arg("deadline_hours", ""), parent = arg("parent", ""), blocked_by = arg("blocked_by", ""),
     body = arg("body", ""), id = arg("id", ""), force = arg("force", ""), mode = arg("mode", ""), hours = arg("hours", ""),
-    what = arg("what", ""), priority = arg("priority", ""), holder = arg("holder", ""),
+    what = arg("what", ""), priority = arg("priority", ""), holder = arg("holder", ""), mine = arg("mine", ""),
   }
   all["do"] = arg("do", "")
   local A = {}
@@ -955,6 +966,18 @@ function test_fields(T, t)
   check("update replaces ids and condition", contains(read(f), "blocked-by: q3 when:the lane merges\n"))
   child_ok("clear q1's blockers", {"do=update", "file=" .. f, "id=q1", "blocked_by=none"})
   check("blocked_by=none clears the condition", contains(read(f), "## q1 A cheap bug\n") and find_item(load_queue(f), "q1").condition == "" and #find_item(load_queue(f), "q1").blocked_by == 0)
+  -- mine=1 hides what waits on the maintainer: owed items and its holds.
+  child_ok("owe on the fields file", {"do=owe", "file=" .. f, "what=Ack: the fields"})
+  local mine = child_ok("list mine=1", {"do=list", "file=" .. f, "mine=1"})
+  check("mine=1 shows q1 and the agent's q3", re_find(mine, "\nq1 ") ~= nil and re_find(mine, "\nq3 ") ~= nil)
+  check("mine=1 hides the maintainer's q2 and the owed q4", re_find(mine, "\nq2 ") == nil and re_find(mine, "\nq4 ") == nil)
+  check("mine=1 says what it hid", contains(mine, "queue: mine=1 hides 2 waiting on the maintainer") and contains(mine, "queue: 4 open of 100"))
+  local all = child_ok("list without mine", {"do=list", "file=" .. f})
+  check("list without mine shows all 4", re_find(all, "\nq2 ") ~= nil and re_find(all, "\nq4 ") ~= nil and not contains(all, "hides"))
+  child_refused("mine=0", {"do=list", "file=" .. f, "mine=0"}, {"mine=0: give mine=1"})
+  child_refused("mine=yes", {"do=list", "file=" .. f, "mine=yes"}, {"mine=yes: give mine=1"})
+  child_refused("next mine=1", {"do=next", "file=" .. f, "mine=1"}, {"not mine="})
+  print("queue self_test: mine: list mine=1 hides owed items and the maintainer's, saying how many; mine=0, mine=yes and next mine=1 are refused")
   print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused; holder= is written, listed, skipped by next unless me, and cleared; a name, agent: and agent:Upper are refused; a when: condition blocks, is listed, kept by link, and cleared by blocked_by=none; one not last, empty, or a second by link is refused")
 end
 

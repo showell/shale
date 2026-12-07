@@ -438,22 +438,34 @@ function warn_if_full(q)
   if #q.items > WARN_OVER then print("queue: WARNING: " .. #q.items .. " items open, over " .. WARN_OVER .. " of the cap of " .. CAP .. ": consolidate") end
 end
 
-function print_list(q, t)
+-- Whether the item waits on the maintainer: owed to them, or held by them.
+function waits_on_maintainer(it)
+  return it.kind == "owed" or it.holder == "maintainer"
+end
+
+-- The ranked table; `mine` hides the items waiting on the maintainer.
+function print_list(q, t, mine)
   local rows = {}
   local by_kind = {}
+  local hidden = 0
   for r in ranked(q, t) do
     local it = r.item
+    incr(by_kind, it.kind)
+    if mine and waits_on_maintainer(it) then
+      hidden = hidden + 1
+      continue
+    end
     local pr = ""
     if it.priority == "high" then pr = "HIGH" end
     local waits = ""
     if is_blocked(it) then waits = blockers_text(it) end
     push(rows, {id = it.id, priority = pr, score = score_text(r.score), kind = it.kind, holder = it.holder, deadline = time_text(it.deadline), flags = flags(it, t), blocked_by = waits, title = it.title})
-    incr(by_kind, it.kind)
   end
   if #rows > 0 then print(table(rows, {"id", "priority", "score", "kind", "holder", "deadline", "flags", "blocked_by", "title"})) end
   local counts = {}
   for k in KINDS do push(counts, k .. " " .. get(by_kind, k, 0)) end
-  print("queue: " .. #rows .. " open of " .. CAP .. " (" .. join(counts, ", ") .. "); " .. mode_line(q, t))
+  if mine then print("queue: mine=1 hides " .. hidden .. " waiting on the maintainer (owed, or held by the maintainer)") end
+  print("queue: " .. #q.items .. " open of " .. CAP .. " (" .. join(counts, ", ") .. "); " .. mode_line(q, t))
 end
 
 function print_item(q, it, t)
