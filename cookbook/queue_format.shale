@@ -105,6 +105,12 @@ function field_value(file, rows, i, name)
   return v
 end
 
+-- Whether line `i` holds the optional field `name`, a line written only
+-- when its value is not the default.
+function has_field(rows, i, name)
+  return i <= #rows and starts_with(rows[i], name .. ": ")
+end
+
 function parse_expense(file, n, s, it)
   local w = split(s, " ")
   if #w ~= 3 or not starts_with(w[1], "attention=") or not starts_with(w[2], "tokens=") or not starts_with(w[3], "box=") then
@@ -149,7 +155,14 @@ function parse_item(file, rows, i)
   it.blocked_by = parse_ids(file, n, field_value(file, rows, n, "blocked-by"))
   it.blocked_line = n
   n = n + 1
-  it.added = parse_time(file, n, field_value(file, rows, n, "added"))
+  it.priority = "normal"
+  if has_field(rows, n, "priority") then
+    local pr = field_value(file, rows, n, "priority")
+    if pr ~= "high" then q_fail(file, n, "priority is `" .. pr .. "`, not high (normal is the default: leave the line out)") end
+    it.priority = pr
+    n = n + 1
+  end
+  it.added =parse_time(file, n, field_value(file, rows, n, "added"))
   n = n + 1
   while n <= #rows and rows[n] ~= "" do
     push(it.body, rows[n])
@@ -245,6 +258,7 @@ function item_lines(it)
   if p == "" then p = "none" end
   push(out, "parent: " .. p)
   push(out, "blocked-by: " .. ids_text(it.blocked_by))
+  if it.priority == "high" then push(out, "priority: high") end
   push(out, "added: " .. date(it.added))
   for b in it.body do push(out, b) end
   return out
@@ -304,11 +318,14 @@ function dependents(q, id)
   return out
 end
 
--- The item's band at `t`, lower first: while engaged, an owed item is 0
--- and the rest 1; while sleeping, every item is 1.
+-- The item's band at `t`, lower first: while engaged, owed items lead;
+-- within that, high priority leads. Engaged: owed and high 0, owed 1, high
+-- 2, the rest 3; sleeping: high 2, the rest 3.
 function band_of(q, it, t)
-  if effective_mode(q, t) == "engaged" and it.kind == "owed" then return 0 end
-  return 1
+  local b = 0
+  if effective_mode(q, t) ~= "engaged" or it.kind ~= "owed" then b = 2 end
+  if it.priority ~= "high" then b = b + 1 end
+  return b
 end
 
 -- Every item with its score, best first: by band, then score, then id.
@@ -353,10 +370,12 @@ function print_list(q, t)
   local by_kind = {}
   for r in ranked(q, t) do
     local it = r.item
-    push(rows, {id = it.id, score = score_text(r.score), kind = it.kind, deadline = time_text(it.deadline), flags = flags(it, t), title = it.title})
+    local pr = ""
+    if it.priority == "high" then pr = "HIGH" end
+    push(rows, {id = it.id, priority = pr, score = score_text(r.score), kind = it.kind, deadline = time_text(it.deadline), flags = flags(it, t), title = it.title})
     incr(by_kind, it.kind)
   end
-  if #rows > 0 then print(table(rows, {"id", "score", "kind", "deadline", "flags", "title"})) end
+  if #rows > 0 then print(table(rows, {"id", "priority", "score", "kind", "deadline", "flags", "title"})) end
   local counts = {}
   for k in KINDS do push(counts, k .. " " .. get(by_kind, k, 0)) end
   print("queue: " .. #rows .. " open of " .. CAP .. " (" .. join(counts, ", ") .. "); " .. mode_line(q, t))
@@ -435,6 +454,13 @@ function arg_kind(A)
   return k
 end
 
+-- `high`, or `normal` (the default, when `priority=` is not given).
+function arg_priority(A)
+  local p = get(A, "priority", "normal")
+  if p ~= "high" and p ~= "normal" then fail("queue: priority=" .. p .. ": give high or normal") end
+  return p
+end
+
 -- The text of the cap's refusal: what to do first, in order.
 function cap_remedies(q, t)
   local out = {"queue: REFUSED: " .. #q.items .. " items are open, the cap of " .. CAP .. "; nothing added. Make room first, in this order:"}
@@ -463,7 +489,7 @@ end
 -- The new item's id; stops past the cap with the remedies.
 function add_item(q, A, t)
   for need in {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours"} do
-    if get(A, need, "") == "" then fail("queue: add needs " .. need .. "= (title, kind, value, attention, tokens, box, deadline_hours; parent, blocked_by and body optional)") end
+    if get(A, need, "") == "" then fail("queue: add needs " .. need .. "= (title, kind, value, attention, tokens, box, deadline_hours; parent, blocked_by, priority and body optional)") end
   end
   if #q.items >= CAP then
     print(cap_remedies(q, t))
@@ -471,7 +497,7 @@ function add_item(q, A, t)
   end
   if q.next >= MAX_NEXT then fail("queue: the ids are used up (next=" .. q.next .. ", the most the header holds is " .. MAX_NEXT .. "); nothing added") end
   local id = "q" .. q.next
-  local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
+  local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, priority = arg_priority(A), added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
   if get(A, "parent", "none") ~= "none" then
     local p = arg_ids(q, A, "parent", id)
     if #p ~= 1 then fail("queue: parent= names one item") end
@@ -503,6 +529,7 @@ function update_item(file, q, A, t)
     if has_key(A, f) then it[f] = arg_int(A, f, lo, 5) end
   end
   if has_key(A, "deadline_hours") then it.deadline = arg_deadline(A, t) end
+  if has_key(A, "priority") then it.priority = arg_priority(A) end
   if has_key(A, "parent") then
     it.parent = ""
     local p = arg_ids(q, A, "parent", it.id)

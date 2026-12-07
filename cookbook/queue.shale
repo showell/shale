@@ -16,6 +16,7 @@
 --       deadline_hours=24          (or none)
 --       parent=q3                  (optional)
 --       blocked_by=q7,q9           (optional)
+--       priority=high              (optional: high or normal, the default)
 --       body=What, where, what done means.\nA second line.
 --   shale cookbook:queue.shale --args-stdin      (an owed ack, one step)
 --       do=owe
@@ -50,6 +51,7 @@
 --   deadline: 2026-12-08T06:00:00Z
 --   parent: q3
 --   blocked-by: q7 q9
+--   priority: high
 --   added: 2026-12-07T07:40:00Z
 --   What, where (paths, branches), what done means: body lines to the
 --   next blank line.
@@ -57,7 +59,10 @@
 -- The header holds the next id (ids are `q` and a counter, never reused) and
 -- the mode (`until=none` with `engaged`). Each item: its fields in that
 -- order, each present (`deadline: none`, `parent: none`, `blocked-by:
--- none`), then its body, then one blank line before the next item. `kind` is
+-- none`), except the optional ones, written only away from their default
+-- and refused at it, so a file older than them reads and writes back byte
+-- for byte: `priority: high` (normal is the default). Then its body, then
+-- one blank line before the next item. `kind` is
 -- `owed` (owed to the maintainer), `housekeeping`, or `reconcile` (an
 -- agent's report to act on); `value` 1-5; each expense 0-5. A parent or
 -- blocker names an open item of the file, never the item itself, and no
@@ -77,7 +82,9 @@
 -- away, the title `what`.
 --
 -- **Ranking** (`list`, `next`): while engaged, owed items come first, so
--- an ack is answered before other work; within that, by score.
+-- an ack is answered before other work; within each, `priority=high` items
+-- come first, a priority the maintainer set beating the score (`list`
+-- shows them HIGH); within that, by score.
 -- Score = value / weighted expense, weighted
 -- expense = 1 + the WEIGHTS of the mode times attention, tokens and box.
 -- A deadline within NEAR_HOURS multiplies the score, up to NEAR_MOST at the
@@ -133,9 +140,9 @@ const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", 
 
 -- Which launch values each command takes, beside `do` and `file`.
 const COMMAND_ARGS = {
-  add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "body"},
+  add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "body"},
   owe = {"what"},
-  update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "body"},
+  update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "body"},
   done = {"id", "force"},
   link = {"id", "blocked_by"},
   list = {},
@@ -479,7 +486,7 @@ function launch_args()
     value = arg("value", ""), attention = arg("attention", ""), tokens = arg("tokens", ""), box = arg("box", ""),
     deadline_hours = arg("deadline_hours", ""), parent = arg("parent", ""), blocked_by = arg("blocked_by", ""),
     body = arg("body", ""), id = arg("id", ""), force = arg("force", ""), mode = arg("mode", ""), hours = arg("hours", ""),
-    what = arg("what", ""),
+    what = arg("what", ""), priority = arg("priority", ""),
   }
   all["do"] = arg("do", "")
   local A = {}
@@ -539,8 +546,9 @@ function item_args(title, kind, value, a, tk, b, hours)
   return A
 end
 
-function test_format(t)
-  local sample = [=[# queue next=13 mode=sleeping until=2026-12-07T13:40:00Z
+-- A file in the format before the optional fields: it reads and writes
+-- back byte for byte.
+const OLD_SAMPLE = [=[# queue next=13 mode=sleeping until=2026-12-07T13:40:00Z
 
 ## q3 Land the parser rewrite
 kind: owed
@@ -572,6 +580,14 @@ parent: none
 blocked-by: none
 added: 2026-12-07T07:41:00Z
 ]=]
+
+-- OLD_SAMPLE with every optional field set.
+function new_sample()
+  return substitute(OLD_SAMPLE, "blocked-by: q3\n", "blocked-by: q3\npriority: high\n")
+end
+
+function test_format(t)
+  local sample = OLD_SAMPLE
   local q = parse_queue("sample.txt", sample)
   check("the sample round-trips byte for byte", render_queue(q) == sample)
   check("the sample holds 3 items", #q.items == 3)
@@ -588,11 +604,20 @@ added: 2026-12-07T07:41:00Z
   stops_with("two blank lines", "bad.txt", substitute(sample, "merge.\n\n", "merge.\n\n\n"), "bad.txt:13:")
   stops_with("an id too long to be a number", "bad.txt", substitute(sample, "## q12 ", "## q99999999999999999999 "), "bad.txt:13:")
   stops_with("an unknown kind", "bad.txt", substitute(sample, "kind: reconcile", "kind: chore"), "bad.txt:25:")
+  -- The optional fields: set, they round-trip; at their defaults or
+  -- misspelled, they stop at their lines.
+  local fresh = new_sample()
+  local nq = parse_queue("new.txt", fresh)
+  check("the sample with its optional fields round-trips byte for byte", render_queue(nq) == fresh)
+  check("q12 reads priority high, q3 normal", nq.items[2].priority == "high" and nq.items[1].priority == "normal")
+  stops_with("priority: normal written out", "bad.txt", substitute(fresh, "priority: high", "priority: normal"), "bad.txt:20: priority is `normal`, not high (normal is the default")
+  stops_with("priority: urgent", "bad.txt", substitute(fresh, "priority: high", "priority: urgent"), "bad.txt:20: priority is `urgent`")
+  stops_with("priority before blocked-by", "bad.txt", substitute(fresh, "blocked-by: q3\npriority: high\n", "priority: high\nblocked-by: q3\n"), "bad.txt:19: expected `blocked-by: ...`")
   -- An expired sleeping mode reads as engaged.
   check("the sample sleeps before its until", effective_mode(q, seconds("2026-12-07T13:00:00Z")) == "sleeping")
   check("the sample's mode, past its until, reads engaged", effective_mode(q, seconds("2026-12-07T14:00:00Z")) == "engaged")
   check("a missing file's mode reads engaged", effective_mode(empty_queue(), t) == "engaged")
-  print("queue self_test: format: the sample round-trips; 9 malformed files stop at their lines; an expired mode reads engaged")
+  print("queue self_test: format: the sample round-trips; 9 malformed files stop at their lines; the optional fields round-trip, and stop at their lines at their defaults, misspelled or misplaced; an expired mode reads engaged")
 end
 
 function test_ranking(t)
@@ -640,6 +665,18 @@ function test_ranking(t)
   ow.mode = "sleeping"
   ow.sleep_until = t + 6 * 3600
   check("sleeping, the owed item ranks by score", ranked(ow, t)[1].item.id == "q1")
+  -- A high priority beats the score; while engaged, owed items still lead.
+  local pq = empty_queue()
+  add_item(pq, item_args("Cheap bug", "housekeeping", 5, 0, 1, 0, "none"), t)
+  local hi = item_args("Dear but high", "housekeeping", 2, 3, 5, 2, "none")
+  hi.priority = "high"
+  add_item(pq, hi, t)
+  check("a high item ranks above a cheaper normal one", ranked(pq, t)[1].item.id == "q2" and next_row(pq, t).item.id == "q2")
+  add_item(pq, item_args("An ack", "owed", 1, 1, 0, 0, "none"), t)
+  check("engaged, an owed item still leads a high one", ranked(pq, t)[1].item.id == "q3" and ranked(pq, t)[2].item.id == "q2")
+  pq.mode = "sleeping"
+  pq.sleep_until = t + 6 * 3600
+  check("sleeping, the high item leads", ranked(pq, t)[1].item.id == "q2")
   -- The last id is given; past it, an add is refused, and the file still parses.
   local last_id = empty_queue()
   last_id.next = MAX_NEXT - 1
@@ -837,6 +874,30 @@ function test_small(T)
   print("queue self_test: small: a nested repo, hours= alone, an empty file= and self_test=0 are refused")
 end
 
+-- The optional fields through child runs: an old file written back byte
+-- for byte, each field set, shown, cleared and refused beside its near miss.
+function test_fields(T, t)
+  local of = path_under(T, "old.txt")
+  replace(of, OLD_SAMPLE)
+  child_ok("update an old file", {"do=update", "file=" .. of, "id=q7", "value=3"})
+  child_ok("update it back", {"do=update", "file=" .. of, "id=q7", "value=2"})
+  check("an old file written twice reads back byte for byte", read(of) == OLD_SAMPLE)
+  local f = path_under(T, "fields.txt")
+  local cheap = {"do=add", "file=" .. f, "title=A cheap bug", "kind=housekeeping", "value=5", "attention=0", "tokens=1", "box=0", "deadline_hours=none"}
+  child_ok("add a cheap item", cheap)
+  child_ok("add a high item", {"do=add", "file=" .. f, "title=Dear but high", "kind=housekeeping", "value=2", "attention=3", "tokens=5", "box=2", "deadline_hours=none", "priority=high"})
+  child_refused("priority=urgent", {"do=update", "file=" .. f, "id=q1", "priority=urgent"}, {"priority=urgent: give high or normal"})
+  child_refused("priority=HIGH", {"do=update", "file=" .. f, "id=q1", "priority=HIGH"}, {"priority=HIGH: give high or normal"})
+  check("the high item is written `priority: high`", contains(read(f), "blocked-by: none\npriority: high\nadded: "))
+  local listed = child_ok("list with a high item", {"do=list", "file=" .. f})
+  check("list shows the high item first, HIGH", re_find(listed, "\nq2 +HIGH ") ~= nil and find(listed, "q2 ") < find(listed, "q1 "))
+  check("next is the high item", contains(child_ok("next with a high item", {"do=next", "file=" .. f}), "## q2 "))
+  child_ok("update priority=normal", {"do=update", "file=" .. f, "id=q2", "priority=normal"})
+  check("priority=normal drops the line", not contains(read(f), "priority:"))
+  check("next is the cheap item again", contains(child_ok("next, both normal", {"do=next", "file=" .. f}), "## q1 "))
+  print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused")
+end
+
 function self_test(t)
   if not exists(SELF) then fail("queue self_test: run it from Shale's root, where " .. SELF .. " is") end
   test_format(t)
@@ -853,6 +914,7 @@ function self_test(t)
     print("queue self_test: the scratch folder is inside a repo; made it one, so the first write's git init goes untested")
   end
   test_commands(T, t)
+  test_fields(T, t)
   test_small(T)
   test_contention(T)
   remove_tree(T)

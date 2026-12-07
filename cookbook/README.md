@@ -181,7 +181,8 @@ A door launched at the top level is the one that reads its secret: a nested
   (`build:queue/queue.txt`), and answers "what next?" by value over expense,
   weighed by whether the maintainer is engaged or sleeping: `add`, `owe` (an
   owed ack, first in `next` while engaged), `update`, `link`, `done`, `list`,
-  `next`, `show` and `mode`, one launch each.
+  `next`, `show` and `mode`, one launch each. An item's `priority=high`
+  ranks it above the score.
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `queue_format.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test. `use("./queue_format.shale")`
