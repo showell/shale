@@ -355,7 +355,13 @@ function cookbook_self_tests(bin)
   -- writes its builds (roc_platform/out, c/out/gen): every program runs
   -- confined to the mounts (c/host/host_confine.c), so the checkout is a
   -- mount here, as the box's `repos` mount covers it there.
-  create(dir .. "/mounts", "cookbook = " .. real("cookbook") .. " ro\ntools = " .. tools_path .. " ro tools\nscratch = " .. real(dir .. "/scratch") .. "\ncheckout = " .. real(".") .. "\n")
+  -- In a linked worktree (a lane), git reads the repository in the main
+  -- checkout's .git (`roc_platform/run.shale`'s `git rev-parse HEAD:c`),
+  -- outside the checkout: it is a mount too, read-only.
+  local common = trim(must(run({"git", "rev-parse", "--path-format=absolute", "--git-common-dir"}, {timeout_ms = 10000, whole = 10000})).out)
+  local git_mount = ""
+  if common ~= real(".") .. "/.git" then git_mount = "gitcommon = " .. common .. " ro\n" end
+  create(dir .. "/mounts", "cookbook = " .. real("cookbook") .. " ro\ntools = " .. tools_path .. " ro tools\nscratch = " .. real(dir .. "/scratch") .. "\ncheckout = " .. real(".") .. "\n" .. git_mount)
   local recipes = {}
   for p in glob("cookbook/**/*.shale") do
     if contains(read(p), "arg(\"self_test\"") then push(recipes, p) end

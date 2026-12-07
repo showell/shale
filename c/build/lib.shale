@@ -642,8 +642,8 @@ end
 -- A plant is a one-time proof that its aimed tests can see its fault. Each
 -- block's plants that were caught are kept in c/out/proofs/<phase>.json
 -- (not tracked; each run that runs a plant rewrites it): a plant's proof is
--- its own text (every field, and the block's `extra` flags) and the git
--- hash of each file it stands on (`plant_files`). A plant whose proof is
+-- its own text (every field, and the block's `extra` flags) and the
+-- SHA-256 of each file it stands on (`plant_files`). A plant whose proof is
 -- the one kept is skipped as already proven; any change to its text, its
 -- file or its tests' files runs it again. What a proof cannot see (another
 -- file its tests reach, the compilers, this harness) is `plants=all`'s, on
@@ -681,18 +681,23 @@ function plant_text_holds(p)
   return nil
 end
 
--- The git hash of each of `files`, by path, in one `git hash-object`.
+-- The SHA-256 of each of `files`, by path, in one `sha256sum`. Not `git
+-- hash-object`: in a linked worktree (a lane) git must reach the main
+-- checkout's .git, which the build's confined runs cannot, and the hash
+-- needs no repository at all.
 function file_hashes(t, phase, files)
-  local argv = {"git", "hash-object", "--"}
+  local argv = {"sha256sum", "--"}
   for f in files do push(argv, f) end
   local r = must(run_in(t, phase, argv, {timeout_ms = 30000, whole = 1000000}))
   local hs = lines(trim(r.out))
-  if #hs ~= #files then fail("`git hash-object` gave " .. #hs .. " hashes for " .. #files .. " files") end
+  if #hs ~= #files then fail("`sha256sum` gave " .. #hs .. " hashes for " .. #files .. " files") end
   local by = {}
   local i = 0
   for f in files do
     i = i + 1
-    by[f] = hs[i]
+    local ws = words(hs[i])
+    if #ws < 2 or ws[2] ~= f then fail("`sha256sum` said `" .. hs[i] .. "` for " .. f) end
+    by[f] = ws[1]
   end
   return by
 end

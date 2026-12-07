@@ -96,7 +96,8 @@ where the real bugs show up.
 overkill on plants... don't want to pay too much in future builds"). Once
 a plant is caught, its proof is kept in `c/out/proofs/<phase>.json`, not
 tracked: the plant's own text (its fields and the block's flags) and the
-git hash of each file it stands on, the file it plants its fault in and
+SHA-256 of each file it stands on (`sha256sum`, so a lane's worktree needs
+no git), the file it plants its fault in and
 the test file of its aimed tests (and, for a part, the binary it builds;
 for the harness fixture's plants, the fixture and its `.expected`).
 
