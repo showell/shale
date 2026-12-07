@@ -184,7 +184,8 @@ A door launched at the top level is the one that reads its secret: a nested
   `next`, `show` and `mode`, one launch each. An item's `priority=high`
   ranks it above the score; its `holder=` (`me`, `maintainer` or
   `agent:<lane>`) says whom it waits on, and `next` skips items held
-  elsewhere.
+  elsewhere; `blocked_by=` may end in a condition, `when:<text>`, which
+  blocks until cleared with `blocked_by=none`.
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `queue_format.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test. `use("./queue_format.shale")`

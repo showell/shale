@@ -21,6 +21,9 @@ const OWED_LATER_WHILE_SLEEPING = 5
 -- The longest lane name `holder: agent:<lane>` takes.
 const MAX_LANE = 40
 
+-- The longest condition `blocked-by: when:<condition>` takes.
+const MAX_CONDITION = 60
+
 -- What `do=owe` gives an owed ack.
 const OWE_VALUE = 3
 const OWE_HOURS = 12
@@ -65,6 +68,49 @@ end
 
 function id_number(id)
   return parse_int(sub(id, 2))
+end
+
+-- "" when `c`, a blocker's condition (the text after `when:`), is one,
+-- else what is wrong with it.
+function condition_problem(c)
+  if c == "" then return "the condition after `when:` is empty" end
+  if #c > MAX_CONDITION then return "the condition after `when:` is " .. #c .. " characters, past " .. MAX_CONDITION end
+  if trim(c) ~= c then return "the condition after `when:` has spaces at an end" end
+  if contains(c, ",") then return "the condition after `when:` has a comma" end
+  return ""
+end
+
+-- The `blocked-by:` value: `none`, ids parted by one space, then at most
+-- one condition, `when:<text>`, last (its text may hold spaces).
+function parse_blockers(file, n, s, it)
+  local ids = s
+  it.condition = ""
+  local at = 0
+  if starts_with(s, "when:") then at = 1 end
+  if at == 0 then
+    local f = find(s, " when:")
+    if f ~= nil then at = f + 1 end
+  end
+  if at > 0 then
+    it.condition = sub(s, at + 5)
+    local why = condition_problem(it.condition)
+    if why ~= "" then q_fail(file, n, "blocked-by `" .. s .. "`: " .. why) end
+    ids = "none"
+    if at > 1 then ids = sub(s, 1, at - 2) end
+    if ids == "none" and at > 1 then q_fail(file, n, "blocked-by `" .. s .. "`: a condition alone is `blocked-by: when:...`, with no `none`") end
+  end
+  it.blocked_by = parse_ids(file, n, ids)
+end
+
+function blockers_text(it)
+  if it.condition == "" then return ids_text(it.blocked_by) end
+  if #it.blocked_by == 0 then return "when:" .. it.condition end
+  return join(it.blocked_by, " ") .. " when:" .. it.condition
+end
+
+-- Blocked by an open item or by a condition not yet cleared.
+function is_blocked(it)
+  return #it.blocked_by > 0 or it.condition ~= ""
 end
 
 -- `none`, or ids parted by one space.
@@ -163,7 +209,7 @@ function parse_item(file, rows, i)
     it.parent = p
   end
   n = n + 1
-  it.blocked_by = parse_ids(file, n, field_value(file, rows, n, "blocked-by"))
+  parse_blockers(file, n, field_value(file, rows, n, "blocked-by"), it)
   it.blocked_line = n
   n = n + 1
   it.priority = "normal"
@@ -277,7 +323,7 @@ function item_lines(it)
   local p = it.parent
   if p == "" then p = "none" end
   push(out, "parent: " .. p)
-  push(out, "blocked-by: " .. ids_text(it.blocked_by))
+  push(out, "blocked-by: " .. blockers_text(it))
   if it.priority == "high" then push(out, "priority: high") end
   if it.holder ~= "" then push(out, "holder: " .. it.holder) end
   push(out, "added: " .. date(it.added))
@@ -369,14 +415,14 @@ end
 -- The best row neither blocked nor held elsewhere, or nil.
 function next_row(q, t)
   for r in ranked(q, t) do
-    if #r.item.blocked_by == 0 and not held_elsewhere(r.item) then return r end
+    if not is_blocked(r.item) and not held_elsewhere(r.item) then return r end
   end
   return nil
 end
 
 function flags(it, t)
   local f = {}
-  if #it.blocked_by > 0 then push(f, "BLOCKED") end
+  if is_blocked(it) then push(f, "BLOCKED") end
   if is_expired(it, t) then push(f, "EXPIRED") end
   return join(f, ",")
 end
@@ -399,10 +445,12 @@ function print_list(q, t)
     local it = r.item
     local pr = ""
     if it.priority == "high" then pr = "HIGH" end
-    push(rows, {id = it.id, priority = pr, score = score_text(r.score), kind = it.kind, holder = it.holder, deadline = time_text(it.deadline), flags = flags(it, t), title = it.title})
+    local waits = ""
+    if is_blocked(it) then waits = blockers_text(it) end
+    push(rows, {id = it.id, priority = pr, score = score_text(r.score), kind = it.kind, holder = it.holder, deadline = time_text(it.deadline), flags = flags(it, t), blocked_by = waits, title = it.title})
     incr(by_kind, it.kind)
   end
-  if #rows > 0 then print(table(rows, {"id", "priority", "score", "kind", "holder", "deadline", "flags", "title"})) end
+  if #rows > 0 then print(table(rows, {"id", "priority", "score", "kind", "holder", "deadline", "flags", "blocked_by", "title"})) end
   local counts = {}
   for k in KINDS do push(counts, k .. " " .. get(by_kind, k, 0)) end
   print("queue: " .. #rows .. " open of " .. CAP .. " (" .. join(counts, ", ") .. "); " .. mode_line(q, t))
@@ -497,6 +545,29 @@ function arg_holder(A)
   return h
 end
 
+-- `blocked_by=`: `none`, or ids parted by commas, the last entry perhaps
+-- a condition, `when:<text>`: `{ids, condition}`.
+function arg_blockers(q, A, self)
+  local s = get(A, "blocked_by", "")
+  local parts = split(s, ",")
+  local ids = {}
+  local condition = ""
+  for i = 1, #parts do
+    local w = parts[i]
+    if starts_with(w, "when:") then
+      if i ~= #parts then fail("queue: blocked_by=" .. s .. ": a condition is the last entry and has no commas, as blocked_by=q7,when:the lane merges") end
+      condition = sub(w, 6)
+      local why = condition_problem(condition)
+      if why ~= "" then fail("queue: blocked_by=" .. s .. ": " .. why .. " (at most " .. MAX_CONDITION .. " characters, no comma)") end
+    else
+      push(ids, w)
+    end
+  end
+  if #ids == 0 then return {ids = {}, condition = condition} end
+  local B = {blocked_by = join(ids, ",")}
+  return {ids = arg_ids(q, B, "blocked_by", self), condition = condition}
+end
+
 -- The text of the cap's refusal: what to do first, in order.
 function cap_remedies(q, t)
   local out = {"queue: REFUSED: " .. #q.items .. " items are open, the cap of " .. CAP .. "; nothing added. Make room first, in this order:"}
@@ -533,13 +604,17 @@ function add_item(q, A, t)
   end
   if q.next >= MAX_NEXT then fail("queue: the ids are used up (next=" .. q.next .. ", the most the header holds is " .. MAX_NEXT .. "); nothing added") end
   local id = "q" .. q.next
-  local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, priority = arg_priority(A), holder = arg_holder(A), added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
+  local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, condition = "", priority = arg_priority(A), holder = arg_holder(A), added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
   if get(A, "parent", "none") ~= "none" then
     local p = arg_ids(q, A, "parent", id)
     if #p ~= 1 then fail("queue: parent= names one item") end
     it.parent = p[1]
   end
-  if get(A, "blocked_by", "") ~= "" then it.blocked_by = arg_ids(q, A, "blocked_by", id) end
+  if get(A, "blocked_by", "") ~= "" then
+    local b = arg_blockers(q, A, id)
+    it.blocked_by = b.ids
+    it.condition = b.condition
+  end
   push(q.items, it)
   q.next = q.next + 1
   return id
@@ -573,7 +648,11 @@ function update_item(file, q, A, t)
     if #p > 1 then fail("queue: parent= names one item") end
     if #p == 1 then it.parent = p[1] end
   end
-  if has_key(A, "blocked_by") then it.blocked_by = arg_ids(q, A, "blocked_by", it.id) end
+  if has_key(A, "blocked_by") then
+    local b = arg_blockers(q, A, it.id)
+    it.blocked_by = b.ids
+    it.condition = b.condition
+  end
   if has_key(A, "body") then it.body = arg_body(A) end
   for k in keys(A) do
     if k ~= "id" and k ~= "do" and k ~= "file" then push(changed, k) end
@@ -588,11 +667,16 @@ function link_item(file, q, A)
   local it = find_item(q, get(A, "id", ""))
   if get(A, "blocked_by", "") == "" then fail("queue: link needs blocked_by=") end
   if get(A, "blocked_by", "") == "none" then fail("queue: link only adds blockers, so blocked_by=none adds nothing: to clear " .. it.id .. "'s blockers, do=update id=" .. it.id .. " blocked_by=none") end
-  for b in arg_ids(q, A, "blocked_by", it.id) do
+  local add = arg_blockers(q, A, it.id)
+  if add.condition ~= "" and it.condition ~= "" and add.condition ~= it.condition then
+    fail("queue: blocked_by=" .. get(A, "blocked_by", "") .. ": " .. it.id .. " already waits on `when:" .. it.condition .. "`, and link only adds: to change it, do=update id=" .. it.id .. " blocked_by=...")
+  end
+  for b in add.ids do
     if not has_item(it.blocked_by, b) then push(it.blocked_by, b) end
   end
+  if add.condition ~= "" then it.condition = add.condition end
   check_links(file, q)
-  return it.id .. " blocked by " .. join(it.blocked_by, " ")
+  return it.id .. " blocked by " .. blockers_text(it)
 end
 
 -- The commit's words. Finishing a blocker is how its dependents unblock, so

@@ -15,8 +15,8 @@
 --       box=2
 --       deadline_hours=24          (or none)
 --       parent=q3                  (optional)
---       blocked_by=q7,q9           (optional)
---       priority=high              (optional: high or normal, the default)
+--       blocked_by=q7,q9           (optional; a condition last: q7,when:the lane merges)
+--       priority=high             (optional: high or normal, the default)
 --       holder=agent:i64-items     (optional: me, maintainer, agent:<lane>, none)
 --       body=What, where, what done means.\nA second line.
 --   shale cookbook:queue.shale --args-stdin      (an owed ack, one step)
@@ -70,6 +70,14 @@
 -- agent's report to act on); `value` 1-5; each expense 0-5. A parent or
 -- blocker names an open item of the file, never the item itself, and no
 -- chain of them loops.
+--
+-- **A condition** is a blocker that is no item: `when:<text>`, the last
+-- entry of `blocked_by=` (`blocked_by=when:nibble-div merges`, or
+-- `q7,when:...`), at most MAX_CONDITION characters and no comma, written
+-- last in `blocked-by:` (`blocked-by: q7 when:nibble-div merges`). Nothing
+-- clears it but the orchestrator, once the condition holds: `do=update
+-- id=q12 blocked_by=none` (or the ids still blocking). `link` adds one
+-- where there is none; `list` shows blockers and conditions.
 --
 -- **The holder** says whom an item waits on: `me` (the orchestrating
 -- agent, at work on it), `maintainer` (it waits on the maintainer), or
@@ -592,7 +600,8 @@ added: 2026-12-07T07:41:00Z
 
 -- OLD_SAMPLE with every optional field set.
 function new_sample()
-  local s = substitute(OLD_SAMPLE, "blocked-by: q3\n", "blocked-by: q3\npriority: high\nholder: agent:i64-items\n")
+  local s = substitute(OLD_SAMPLE, "blocked-by: q3\n", "blocked-by: q3 when:nibble-div merges\npriority: high\nholder: agent:i64-items\n")
+  s = substitute(s, "blocked-by: none\nadded: 2026-12-07T07:41:00Z\n", "blocked-by: when:the lane reports\nadded: 2026-12-07T07:41:00Z\n")
   return substitute(s, "added: 2026-12-07T07:41:00Z\n", "holder: maintainer\nadded: 2026-12-07T07:41:00Z\n")
 end
 
@@ -627,7 +636,12 @@ function test_format(t)
   stops_with("holder: a name", "bad.txt", substitute(fresh, "holder: maintainer", "holder: someone"), "bad.txt:33: holder is `someone`: give me, maintainer, or agent:<lane>")
   stops_with("holder: agent: with no lane", "bad.txt", substitute(fresh, "holder: agent:i64-items", "holder: agent:"), "bad.txt:21: holder is `agent:`")
   stops_with("holder before priority", "bad.txt", substitute(fresh, "priority: high\nholder: agent:i64-items\n", "holder: agent:i64-items\npriority: high\n"), "bad.txt:21: expected `added: ...`")
-  stops_with("priority before blocked-by", "bad.txt", substitute(fresh, "blocked-by: q3\npriority: high\n", "priority: high\nblocked-by: q3\n"), "bad.txt:19: expected `blocked-by: ...`")
+  check("q12 reads blocker q3 and its condition; q7 a condition alone", nq.items[2].blocked_by[1] == "q3" and nq.items[2].condition == "nibble-div merges" and #nq.items[3].blocked_by == 0 and nq.items[3].condition == "the lane reports")
+  check("a condition alone is BLOCKED", flags(nq.items[3], t) == "BLOCKED")
+  stops_with("an empty condition", "bad.txt", substitute(fresh, "when:the lane reports", "when:"), "bad.txt:32: blocked-by `when:`: the condition after `when:` is empty")
+  stops_with("none and a condition", "bad.txt", substitute(fresh, "when:the lane reports", "none when:the lane reports"), "bad.txt:32: blocked-by `none when:the lane reports`: a condition alone is `blocked-by: when:...`")
+  stops_with("a condition past 60 characters", "bad.txt", substitute(fresh, "when:the lane reports", "when:" .. join({"the lane reports", "the lane reports", "the lane reports", "the lane x"}, " ")), "is 61 characters, past 60")
+  stops_with("priority before blocked-by", "bad.txt", substitute(fresh, "blocked-by: q3 when:nibble-div merges\npriority: high\n", "priority: high\nblocked-by: q3 when:nibble-div merges\n"), "bad.txt:19: expected `blocked-by: ...`")
   -- An expired sleeping mode reads as engaged.
   check("the sample sleeps before its until", effective_mode(q, seconds("2026-12-07T13:00:00Z")) == "sleeping")
   check("the sample's mode, past its until, reads engaged", effective_mode(q, seconds("2026-12-07T14:00:00Z")) == "engaged")
@@ -926,7 +940,22 @@ function test_fields(T, t)
   child_refused("holder=agent:Upper", {"do=update", "file=" .. f, "id=q1", "holder=agent:Upper"}, {"holder=agent:Upper: give me"})
   child_ok("holder=none", {"do=update", "file=" .. f, "id=q1", "holder=none"})
   check("holder=none drops the line", find_item(load_queue(f), "q1").holder == "" and not contains(read(f), "holder: me"))
-  print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused; holder= is written, listed, skipped by next unless me, and cleared; a name, agent: and agent:Upper are refused")
+  -- A condition blocks until cleared; it sits beside ids, last.
+  child_ok("block q1 on a condition", {"do=update", "file=" .. f, "id=q1", "blocked_by=when:nibble-div merges"})
+  check("the condition is written", contains(read(f), "blocked-by: when:nibble-div merges\n"))
+  local cl = child_ok("list with a condition", {"do=list", "file=" .. f})
+  check("list shows the condition, BLOCKED", re_find(cl, "\nq1 .*BLOCKED +when:nibble-div merges") ~= nil)
+  check("next skips the condition's item", not contains(child_ok("next past a condition", {"do=next", "file=" .. f}), "## q1 "))
+  child_ok("link q1 to q3", {"do=link", "file=" .. f, "id=q1", "blocked_by=q3"})
+  check("link keeps the condition, ids first", contains(read(f), "blocked-by: q3 when:nibble-div merges\n"))
+  child_refused("link another condition", {"do=link", "file=" .. f, "id=q1", "blocked_by=when:something else"}, {"already waits on `when:nibble-div merges`", "do=update id=q1 blocked_by="})
+  child_refused("a condition not last", {"do=update", "file=" .. f, "id=q1", "blocked_by=when:x,q3"}, {"blocked_by=when:x,q3: a condition is the last entry"})
+  child_refused("an empty condition", {"do=update", "file=" .. f, "id=q1", "blocked_by=q3,when:"}, {"blocked_by=q3,when:: the condition after `when:` is empty"})
+  child_ok("a condition with ids, in one update", {"do=update", "file=" .. f, "id=q1", "blocked_by=q3,when:the lane merges"})
+  check("update replaces ids and condition", contains(read(f), "blocked-by: q3 when:the lane merges\n"))
+  child_ok("clear q1's blockers", {"do=update", "file=" .. f, "id=q1", "blocked_by=none"})
+  check("blocked_by=none clears the condition", contains(read(f), "## q1 A cheap bug\n") and find_item(load_queue(f), "q1").condition == "" and #find_item(load_queue(f), "q1").blocked_by == 0)
+  print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused; holder= is written, listed, skipped by next unless me, and cleared; a name, agent: and agent:Upper are refused; a when: condition blocks, is listed, kept by link, and cleared by blocked_by=none; one not last, empty, or a second by link is refused")
 end
 
 function self_test(t)
