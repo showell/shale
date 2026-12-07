@@ -176,6 +176,12 @@ A door launched at the top level is the one that reads its secret: a nested
 - `pull_request_body.shale` (library): the checks, the head's lookup and
   the run that `comment_on_pull_request.shale` and `edit_pull_request.shale`
   share, with their self-test. `use("./pull_request_body.shale")`
+- `queue.shale`: keeps an orchestrating agent's outstanding work, at most
+  100 open items, in one plain-text file committed on every change
+  (`build:queue/queue.txt`), and answers "what next?" by value over expense,
+  weighed by whether the maintainer is engaged or sleeping: `add`, `update`,
+  `link`, `done`, `list`, `next`, `show` and `mode`, one launch each.
+  `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `read_wants.shale`: reads back the log of shell escapes past the gate, with
   counts by kind, tag and session. `shale cookbook:read_wants.shale since=<date>`
 - `read_zulip_topic.shale`: prints a Zulip topic's newest messages.
