@@ -84,6 +84,12 @@
 -- that is older than LOCK_STALE_S, and lets it go even when the command
 -- stops. Readers (`list`, `next`, `show`) take no lock.
 --
+-- **Two limits of a run.** `now()` is the run's start, fixed for the whole
+-- run: deadlines, the mode's expiry and the lock's times all read it. And a
+-- run stopped between `replace` and `git_commit` (a budget, a kill) leaves
+-- the change written but not committed, and exits 1; the next write's
+-- commit takes it in with its own.
+--
 -- `self_test=1` runs from Shale's root, on files in build:scratch/shale-queue
 -- (scratch:shale-queue where there is no `build` mount, as in C's full
 -- tier), and launches this file (cookbook/queue.shale) as child runs: the
@@ -132,7 +138,7 @@ const COMMAND_ARGS = {
 -- ── the format ─────────────────────────────────────────────────────────────
 
 function q_fail(file, n, msg)
-  if n == 0 then fail("queue: " .. msg) end
+  if n == 0 then fail("queue: " .. file .. ": " .. msg) end
   fail("queue: " .. file .. ":" .. n .. ": " .. msg)
 end
 
@@ -158,8 +164,10 @@ function parse_bounded(file, n, s, lo, hi, what)
   return v
 end
 
+-- `q` and a number below MAX_NEXT (nine digits at most, so it is an
+-- integer).
 function is_id(s)
-  return re_find(s, "^q[1-9][0-9]*$") ~= nil
+  return #s <= 10 and re_find(s, "^q[1-9][0-9]*$") ~= nil
 end
 
 function id_number(id)
@@ -579,7 +587,7 @@ function add_item(q, A, t)
 end
 
 -- The names of the fields changed.
-function update_item(q, A, t)
+function update_item(file, q, A, t)
   local it = find_item(q, get(A, "id", ""))
   local changed = {}
   if has_key(A, "title") then it.title = arg_title(A) end
@@ -602,18 +610,18 @@ function update_item(q, A, t)
     if k ~= "id" and k ~= "do" and k ~= "file" then push(changed, k) end
   end
   if #changed == 0 then fail("queue: update id=" .. it.id .. " changes nothing: give a field") end
-  check_links("", q)
+  check_links(file, q)
   sort(changed)
   return it.id .. " (" .. join(changed, ", ") .. ")"
 end
 
-function link_item(q, A)
+function link_item(file, q, A)
   local it = find_item(q, get(A, "id", ""))
   if get(A, "blocked_by", "") == "" then fail("queue: link needs blocked_by=") end
   for b in arg_ids(q, A, "blocked_by", it.id) do
     if not has_item(it.blocked_by, b) then push(it.blocked_by, b) end
   end
-  check_links("", q)
+  check_links(file, q)
   return it.id .. " blocked by " .. join(it.blocked_by, " ")
 end
 
@@ -816,16 +824,25 @@ function lock_release(held)
   remove_tree(held.lock)
 end
 
+-- The file's folder made a repo of its own (`git init`, no remote) when it
+-- has no `.git`; refused when the folder is inside another repo's work
+-- tree, where a nested repo would hide the file from that one.
+function ensure_repo(file)
+  local dir = dirname(file)
+  if dir ~= "" and not exists(dir) then mkdir(dir) end
+  if exists(path_under(dir, ".git")) then return nil end
+  local r = run({"git", "-C", real(dir), "rev-parse", "--show-toplevel"}, {timeout_ms = 30000, whole = 10000})
+  if r.code == 0 then fail("queue: " .. file .. "'s folder is inside the git repo at " .. trim(r.out) .. ", not a repo of its own: give a file= in a folder outside it; nothing written") end
+  must(run({"git", "init", "-q", real(dir)}, {timeout_ms = 30000, whole = 10000}))
+  print("queue: made a git repo (no remote) for " .. file)
+end
+
 -- The file written whole (`replace` is atomic) and committed in its folder,
 -- a repo made there on the first write.
 function write_queue(file, q, msg)
+  ensure_repo(file)
   replace(file, render_queue(q))
-  local dir = dirname(file)
-  if not exists(path_under(dir, ".git")) then
-    must(run({"git", "init", "-q", real(dir)}, {timeout_ms = 30000, whole = 10000}))
-    print("queue: made a git repo (no remote) for " .. file)
-  end
-  git_commit(dir, "queue: " .. msg, {add = {basename(file)}})
+  git_commit(dirname(file), "queue: " .. msg, {add = {basename(file)}})
 end
 
 -- One changing command, under the lock: what it says.
@@ -837,9 +854,9 @@ function change(file, cmd, A, t, held)
     local id = add_item(q, A, t)
     msg = "add " .. id .. ": " .. find_item(q, id).title
   elseif cmd == "update" then
-    msg = "update " .. update_item(q, A, t)
+    msg = "update " .. update_item(file, q, A, t)
   elseif cmd == "link" then
-    msg = "link " .. link_item(q, A)
+    msg = "link " .. link_item(file, q, A)
   elseif cmd == "done" then
     msg = done_item(q, A)
   else
@@ -873,6 +890,8 @@ function queue_command(file, A, t)
       fail("queue: do=" .. cmd .. " takes " .. join(COMMAND_ARGS[cmd], "=, ") .. "=; not " .. k .. "=")
     end
   end
+  if cmd == "mode" and has_key(A, "hours") and not has_key(A, "mode") then fail("queue: do=mode hours= needs mode=sleeping") end
+  if file == "" then fail("queue: file= is empty: name the queue's file, or leave file= out for " .. DEFAULT_FILE) end
   if cmd == "list" or cmd == "next" or cmd == "show" or (cmd == "mode" and not has_key(A, "mode")) then
     local q = load_queue(file)
     if cmd == "list" then print_list(q, t) end
@@ -1005,12 +1024,13 @@ added: 2026-12-07T07:41:00Z
   stops_with("an unreadable deadline", "bad.txt", substitute(sample, "deadline: 2026-12-08T06:00:00Z", "deadline: tomorrow"), "bad.txt:17:")
   stops_with("an id past next", "bad.txt", substitute(sample, "## q12 ", "## q14 "), "bad.txt:13:")
   stops_with("two blank lines", "bad.txt", substitute(sample, "merge.\n\n", "merge.\n\n\n"), "bad.txt:13:")
+  stops_with("an id too long to be a number", "bad.txt", substitute(sample, "## q12 ", "## q99999999999999999999 "), "bad.txt:13:")
   stops_with("an unknown kind", "bad.txt", substitute(sample, "kind: reconcile", "kind: chore"), "bad.txt:25:")
   -- An expired sleeping mode reads as engaged.
   check("the sample sleeps before its until", effective_mode(q, seconds("2026-12-07T13:00:00Z")) == "sleeping")
   check("the sample's mode, past its until, reads engaged", effective_mode(q, seconds("2026-12-07T14:00:00Z")) == "engaged")
   check("a missing file's mode reads engaged", effective_mode(empty_queue(), t) == "engaged")
-  print("queue self_test: format: the sample round-trips; 8 malformed files stop at their lines; an expired mode reads engaged")
+  print("queue self_test: format: the sample round-trips; 9 malformed files stop at their lines; an expired mode reads engaged")
 end
 
 function test_ranking(t)
@@ -1089,7 +1109,7 @@ function test_commands(T, t)
   for x in base do push(a3, x) end
   child_ok("add q3", a3)
   child_refused("add naming a missing blocker", {"do=add", "file=" .. f, "title=x", "kind=owed", "value=1", "attention=0", "tokens=0", "box=0", "deadline_hours=none", "blocked_by=q9"}, {"q9 is no open item"})
-  child_refused("a blocker loop", {"do=link", "file=" .. f, "id=q1", "blocked_by=q2"}, {"loop back"})
+  child_refused("a blocker loop", {"do=link", "file=" .. f, "id=q1", "blocked_by=q2"}, {"loop back", f .. ":"})
   local shown = child_ok("show q2", {"do=show", "file=" .. f, "id=q2"})
   check("show prints the long body", contains(shown, "A long body with spaces, commas, and | pipes.\nIts second line.\n"))
   check("show says blocked", contains(shown, "BLOCKED"))
@@ -1162,6 +1182,24 @@ function test_contention(T)
   print("queue self_test: contention: " .. CONTENDERS .. " concurrent adds all exit 0; " .. items .. " items in " .. commits .. " commits")
 end
 
+-- The small refusals: a nested repo, hours= without mode=, an empty
+-- file=, self_test= other than 1, a stop from update or link naming the
+-- file.
+function test_small(T)
+  local outer = path_under(T, "outer")
+  mkdir(path_under(outer, "sub"))
+  must(run({"git", "init", "-q", real(outer)}, {timeout_ms = 30000, whole = 10000}))
+  local nested = path_under(outer, "sub/queue.txt")
+  child_refused("an add in a folder inside another repo", {"do=add", "file=" .. nested, "title=x", "kind=owed", "value=1", "attention=0", "tokens=0", "box=0", "deadline_hours=none"}, {"inside the git repo at", "nothing written"})
+  check("the refused nested add wrote nothing", not exists(nested) and not exists(path_under(outer, "sub/.git")))
+  child_refused("mode with hours and no mode", {"do=mode", "file=" .. path_under(T, "deps.txt"), "hours=2"}, {"needs mode=sleeping"})
+  child_refused("an empty file=", {"do=list", "file="}, {"file= is empty"})
+  local r = run({"shale", real(SELF), "self_test=0"}, {timeout_ms = 60000, whole = 100000})
+  check("self_test=0 is refused, not run", r.code ~= 0 and contains(r.out, "not self_test=0"))
+  child_refused("an update that loops parents", {"do=update", "file=" .. path_under(T, "deps.txt"), "id=q2", "parent=q2"}, {"can't name itself"})
+  print("queue self_test: small: a nested repo, hours= alone, an empty file= and self_test=0 are refused")
+end
+
 function self_test(t)
   if not exists(SELF) then fail("queue self_test: run it from Shale's root, where " .. SELF .. " is") end
   test_format(t)
@@ -1170,14 +1208,25 @@ function self_test(t)
   local parent = "build:scratch/shale-queue"
   if not attempt(real, "build:.").ok then parent = "scratch:shale-queue" end
   local T = fresh_dir(parent, "self_test")
+  -- Where the scratch folder is inside a repo (C's full tier keeps it in
+  -- the checkout), the first write would refuse to nest one: make it here.
+  local inside = run({"git", "-C", real(T), "rev-parse", "--show-toplevel"}, {timeout_ms = 30000, whole = 10000})
+  if inside.code == 0 then
+    must(run({"git", "init", "-q", real(T)}, {timeout_ms = 30000, whole = 10000}))
+    print("queue self_test: the scratch folder is inside a repo; made it one, so the first write's git init goes untested")
+  end
   test_commands(T, t)
+  test_small(T)
   test_contention(T)
   remove_tree(T)
   print("queue self_test: PASS")
 end
 
-if arg("self_test", "") ~= "" then
+local self_test_arg = arg("self_test", "")
+if self_test_arg == "1" then
   self_test(now())
+elseif self_test_arg ~= "" then
+  fail("queue: self_test=1 runs the self-test; not self_test=" .. self_test_arg)
 else
   local A = launch_args()
   queue_command(get(A, "file", DEFAULT_FILE), A, now())
