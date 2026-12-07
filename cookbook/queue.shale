@@ -106,6 +106,9 @@ const NEAR_HOURS = 12
 const NEAR_MOST = 30
 const OWED_LATER_WHILE_SLEEPING = 5
 
+-- The highest `next=` the header may hold: the last id is one below it.
+const MAX_NEXT = 999999999
+
 const LOCK_WAIT_MS = 10000
 const LOCK_POLL_MS = 250
 const LOCK_STALE_S = 120
@@ -184,7 +187,7 @@ function parse_header(file, line)
   local w = split(line, " ")
   local ok = #w == 5 and w[1] == "#" and w[2] == "queue" and starts_with(w[3], "next=") and starts_with(w[4], "mode=") and starts_with(w[5], "until=")
   if not ok then q_fail(file, 1, "the header is `" .. line .. "`, not `# queue next=<N> mode=<engaged|sleeping> until=<time|none>`") end
-  local q = {next = parse_bounded(file, 1, sub(w[3], 6), 1, 999999999, "next"), mode = sub(w[4], 6), sleep_until = 0, items = {}}
+  local q = {next = parse_bounded(file, 1, sub(w[3], 6), 1, MAX_NEXT, "next"), mode = sub(w[4], 6), sleep_until = 0, items = {}}
   if q.mode ~= "engaged" and q.mode ~= "sleeping" then q_fail(file, 1, "mode is `" .. q.mode .. "`, not engaged or sleeping") end
   local u = sub(w[5], 7)
   if q.mode == "engaged" and u ~= "none" then q_fail(file, 1, "an engaged mode has `until=none`") end
@@ -561,6 +564,7 @@ function add_item(q, A, t)
     print(cap_remedies(q, t))
     fail("queue: the cap of " .. CAP .. " open items is reached; the remedies are above")
   end
+  if q.next >= MAX_NEXT then fail("queue: the ids are used up (next=" .. q.next .. ", the most the header holds is " .. MAX_NEXT .. "); nothing added") end
   local id = "q" .. q.next
   local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
   if get(A, "parent", "none") ~= "none" then
@@ -1041,6 +1045,13 @@ function test_ranking(t)
   o.sleep_until = t + 6 * 3600
   local asleep = score_of(o, o.items[1], t)
   check("sleeping, an owed item with no deadline drops (" .. asleep .. " vs " .. engaged .. ")", asleep < engaged)
+  -- The last id is given; past it, an add is refused, and the file still parses.
+  local last_id = empty_queue()
+  last_id.next = MAX_NEXT - 1
+  check("the last id is given", add_item(last_id, item_args("Last", "owed", 1, 0, 0, 0, "none"), t) == "q" .. (MAX_NEXT - 1))
+  check("a queue at the last next= renders and parses", render_queue(parse_queue("last", render_queue(last_id))) == render_queue(last_id))
+  local past = attempt(add_item, last_id, item_args("Past the last", "owed", 1, 0, 0, 0, "none"), t)
+  check("an add past the last id is refused", not past.ok and contains(past.error, "ids are used up"))
   print("queue self_test: ranking: cheap and valuable first; a box-heavy item flips between modes; deadlines pull; blocked items skipped; owed items wait while sleeping")
 end
 
