@@ -625,6 +625,7 @@ end
 function link_item(file, q, A)
   local it = find_item(q, get(A, "id", ""))
   if get(A, "blocked_by", "") == "" then fail("queue: link needs blocked_by=") end
+  if get(A, "blocked_by", "") == "none" then fail("queue: link only adds blockers, so blocked_by=none adds nothing: to clear " .. it.id .. "'s blockers, do=update id=" .. it.id .. " blocked_by=none") end
   for b in arg_ids(q, A, "blocked_by", it.id) do
     if not has_item(it.blocked_by, b) then push(it.blocked_by, b) end
   end
@@ -1205,7 +1206,7 @@ function test_commands(T, t)
   check("update set q3's value", find_item(load_queue(f), "q3").value == 5)
   check("an update to the same value changes nothing", contains(child_ok("update q3 again", {"do=update", "file=" .. f, "id=q3", "value=5"}), "nothing changed"))
   check("mode engaged while engaged changes nothing", contains(child_ok("mode engaged", {"do=mode", "file=" .. f, "mode=engaged"}), "nothing changed"))
-  check("link blocked_by=none changes nothing", contains(child_ok("link none", {"do=link", "file=" .. f, "id=q3", "blocked_by=none"}), "nothing changed"))
+  child_refused("link blocked_by=none", {"do=link", "file=" .. f, "id=q3", "blocked_by=none"}, {"link only adds blockers", "do=update id=q3 blocked_by=none"})
   child_ok("link q3", {"do=link", "file=" .. f, "id=q3", "blocked_by=q2"})
   child_refused("done q1 with dependents", {"do=done", "file=" .. f, "id=q1"}, {"q2 q3", "force=1"})
   child_ok("done q1 forced", {"do=done", "file=" .. f, "id=q1", "force=1"})
