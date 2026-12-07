@@ -1,0 +1,1059 @@
+-- budget: steps=400000000 reads=200000 read_bytes=200000000 output_bytes=1000000
+-- Queues an orchestrating agent's outstanding work: a finite list of open
+-- items in one plain-text file, and a ranked answer to "what next?".
+--
+--   shale cookbook:queue.shale do=next
+--   shale cookbook:queue.shale do=list
+--   shale cookbook:queue.shale do=show id=q12
+--   shale cookbook:queue.shale --args-stdin      (with stdin lines below)
+--       do=add
+--       title=Rebase the feature branch onto main
+--       kind=housekeeping
+--       value=3
+--       attention=1
+--       tokens=3
+--       box=2
+--       deadline_hours=24          (or none)
+--       parent=q3                  (optional)
+--       blocked_by=q7,q9           (optional)
+--       body=What, where, what done means.\nA second line.
+--   shale cookbook:queue.shale do=update id=q12 value=4 deadline_hours=none
+--   shale cookbook:queue.shale do=link id=q12 blocked_by=q7,q9
+--   shale cookbook:queue.shale do=done id=q12          (force=1 past dependents)
+--   shale cookbook:queue.shale do=mode mode=sleeping hours=6
+--   shale cookbook:queue.shale do=mode                 (prints the mode)
+--   shale cookbook/queue.shale self_test=1             (from Shale's root)
+--
+-- A value with a space goes on stdin with `--args-stdin`, one NAME=VALUE a
+-- line. In `body=`, the two characters `\n` break a line; a body has no
+-- blank lines.
+--
+-- **The file** is `build:queue/queue.txt` (`file=` names another). It is
+-- read whole, changed in memory and written whole by `replace`, which on
+-- Linux writes a sibling and renames it over the file (c/host/file_system.c,
+-- `file_system_replace`), so a reader never sees half a file. Every write is
+-- committed in the file's folder (`git init`, no remote, on the first write
+-- when the folder has no `.git`), the message naming the action and the id;
+-- a finished item leaves the file, and git keeps it.
+--
+-- **The format**, parsed strictly: a stop names the file and line.
+--
+--   # queue next=13 mode=sleeping until=2026-12-07T13:40:00Z
+--
+--   ## q12 Rebase the feature branch onto main
+--   kind: housekeeping
+--   value: 3
+--   expense: attention=1 tokens=3 box=2
+--   deadline: 2026-12-08T06:00:00Z
+--   parent: q3
+--   blocked-by: q7 q9
+--   added: 2026-12-07T07:40:00Z
+--   What, where (paths, branches), what done means: body lines to the
+--   next blank line.
+--
+-- The header holds the next id (ids are `q` and a counter, never reused) and
+-- the mode (`until=none` with `engaged`). Each item: its fields in that
+-- order, each present (`deadline: none`, `parent: none`, `blocked-by:
+-- none`), then its body, then one blank line before the next item. `kind` is
+-- `owed` (owed to the maintainer), `housekeeping`, or `reconcile` (an
+-- agent's report to act on); `value` 1-5; each expense 0-5. A parent or
+-- blocker names an open item of the file, never the item itself, and no
+-- chain of them loops.
+--
+-- **The cap**: at most CAP open items. Adding past it stops the run with
+-- the remedies, in order: the cheap items that block nothing, the expired
+-- ones, and consolidating. Past WARN_OVER open, every command warns.
+--
+-- **Done** refuses an item others name as parent or blocker, naming them;
+-- `force=1` closes it and takes its id out of theirs.
+--
+-- **Ranking** (`list`, `next`): score = value / weighted expense, weighted
+-- expense = 1 + the WEIGHTS of the mode times attention, tokens and box.
+-- A deadline within NEAR_HOURS multiplies the score, up to NEAR_MOST at the
+-- deadline; past it, the item is EXPIRED (and keeps NEAR_MOST). While
+-- sleeping, an `owed` item due after the sleep (or never) is scaled by
+-- OWED_LATER_WHILE_SLEEPING: it can wait for the maintainer to wake. `next`
+-- skips blocked items. An expired or missing mode reads as `engaged`. Scores
+-- are integers in thousandths (Shale has no fractions), printed as `1.250`.
+--
+-- **The lock**: a writer takes `<file>.lock`, a folder made by the `mkdir`
+-- program (one taker alone can make it), holding `holder`: its pid, the
+-- pid's start (field 22 of /proc/<pid>/stat, so a reused pid is not taken
+-- for it) and the time, as x86/heavy_lock.shale in roc-js-interpreter does.
+-- It waits up to LOCK_WAIT_MS, takes over a lock whose process is gone or
+-- that is older than LOCK_STALE_S, and lets it go even when the command
+-- stops. Readers (`list`, `next`, `show`) take no lock.
+--
+-- `self_test=1` runs from Shale's root, on files in build:scratch/shale-queue
+-- (scratch:shale-queue where there is no `build` mount, as in C's full
+-- tier), and launches this file (cookbook/queue.shale) as child runs: the
+-- sample round-trips, malformed files stop at their lines, the ranking's
+-- sides, the cap (the 100th add passes, the 101st is refused with its
+-- remedies), done refused and forced, every command, and the lock's
+-- takeovers and its 10 s wait.
+
+const CAP = 100
+const WARN_OVER = 80
+const KINDS = {"owed", "housekeeping", "reconcile"}
+
+-- The ranking's weights, in tenths: `base` is the 1 of "1 + ...".
+const WEIGHTS = {
+  engaged = {base = 10, attention = 20, tokens = 10, box = 20},
+  sleeping = {base = 10, attention = 5, tokens = 10, box = 1},
+}
+-- Tenths: a deadline's pull and an owed item's drop while sleeping.
+const NEAR_HOURS = 12
+const NEAR_MOST = 30
+const OWED_LATER_WHILE_SLEEPING = 5
+
+const LOCK_WAIT_MS = 10000
+const LOCK_POLL_MS = 250
+const LOCK_STALE_S = 120
+
+const DEFAULT_FILE = "build:queue/queue.txt"
+const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", "added"}
+
+-- Which launch values each command takes, beside `do` and `file`.
+const COMMAND_ARGS = {
+  add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "body"},
+  update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "body"},
+  done = {"id", "force"},
+  link = {"id", "blocked_by"},
+  list = {},
+  next = {},
+  show = {"id"},
+  mode = {"mode", "hours"},
+}
+
+-- ── the format ─────────────────────────────────────────────────────────────
+
+function q_fail(file, n, msg)
+  if n == 0 then fail("queue: " .. msg) end
+  fail("queue: " .. file .. ":" .. n .. ": " .. msg)
+end
+
+function to_seconds(s)
+  return seconds(s)
+end
+
+-- A time as the file writes it (`date`'s form), or a stop at line `n`.
+function parse_time(file, n, s)
+  local r = attempt(to_seconds, s)
+  if not r.ok or date(r.value) ~= s then q_fail(file, n, "`" .. s .. "` is no time like 2026-12-08T06:00:00Z") end
+  return r.value
+end
+
+function time_text(t)
+  if t == 0 then return "none" end
+  return date(t)
+end
+
+function parse_bounded(file, n, s, lo, hi, what)
+  local v = parse_int(s)
+  if v == nil or tostring(v) ~= s or v < lo or v > hi then q_fail(file, n, what .. " is `" .. s .. "`, not a whole number from " .. lo .. " to " .. hi) end
+  return v
+end
+
+function is_id(s)
+  return re_find(s, "^q[1-9][0-9]*$") ~= nil
+end
+
+function id_number(id)
+  return parse_int(sub(id, 2))
+end
+
+-- `none`, or ids parted by one space.
+function parse_ids(file, n, s)
+  if s == "none" then return {} end
+  local out = {}
+  for w in split(s, " ") do
+    if not is_id(w) then q_fail(file, n, "`" .. w .. "` is no id like q12 (ids are parted by one space; none is `none`)") end
+    if has_item(out, w) then q_fail(file, n, w .. " is named twice") end
+    push(out, w)
+  end
+  return out
+end
+
+function ids_text(l)
+  if #l == 0 then return "none" end
+  return join(l, " ")
+end
+
+function parse_header(file, line)
+  local w = split(line, " ")
+  local ok = #w == 5 and w[1] == "#" and w[2] == "queue" and starts_with(w[3], "next=") and starts_with(w[4], "mode=") and starts_with(w[5], "until=")
+  if not ok then q_fail(file, 1, "the header is `" .. line .. "`, not `# queue next=<N> mode=<engaged|sleeping> until=<time|none>`") end
+  local q = {next = parse_bounded(file, 1, sub(w[3], 6), 1, 999999999, "next"), mode = sub(w[4], 6), sleep_until = 0, items = {}}
+  if q.mode ~= "engaged" and q.mode ~= "sleeping" then q_fail(file, 1, "mode is `" .. q.mode .. "`, not engaged or sleeping") end
+  local u = sub(w[5], 7)
+  if q.mode == "engaged" and u ~= "none" then q_fail(file, 1, "an engaged mode has `until=none`") end
+  if q.mode == "sleeping" then q.sleep_until = parse_time(file, 1, u) end
+  return q
+end
+
+-- One field's value at line `i`: the line must be `<name>: <value>`.
+function field_value(file, rows, i, name)
+  if i > #rows or not starts_with(rows[i], name .. ": ") then
+    local got = "the file's end"
+    if i <= #rows then got = "`" .. rows[i] .. "`" end
+    q_fail(file, i, "expected `" .. name .. ": ...`, found " .. got)
+  end
+  local v = sub(rows[i], #name + 3)
+  if v == "" or trim(v) ~= v then q_fail(file, i, name .. "'s value is empty or has spaces at an end") end
+  return v
+end
+
+function parse_expense(file, n, s, it)
+  local w = split(s, " ")
+  if #w ~= 3 or not starts_with(w[1], "attention=") or not starts_with(w[2], "tokens=") or not starts_with(w[3], "box=") then
+    q_fail(file, n, "expense is `" .. s .. "`, not `attention=<0-5> tokens=<0-5> box=<0-5>`")
+  end
+  it.attention = parse_bounded(file, n, sub(w[1], 11), 0, 5, "attention")
+  it.tokens = parse_bounded(file, n, sub(w[2], 8), 0, 5, "tokens")
+  it.box = parse_bounded(file, n, sub(w[3], 5), 0, 5, "box")
+end
+
+-- The item whose `## ` line is line `i`; `{item, after}`, `after` the line
+-- past its body.
+function parse_item(file, rows, i)
+  local h = rows[i]
+  if not starts_with(h, "## ") then q_fail(file, i, "expected an item's `## q<N> <title>` line, found `" .. h .. "`") end
+  local rest = sub(h, 4)
+  local sp = find(rest, " ")
+  if sp == nil then q_fail(file, i, "the item has no title") end
+  local it = {id = sub(rest, 1, sp - 1), title = sub(rest, sp + 1), line = i, body = {}}
+  if not is_id(it.id) then q_fail(file, i, "`" .. it.id .. "` is no id like q12") end
+  if it.title == "" or trim(it.title) ~= it.title then q_fail(file, i, "the title is empty or has spaces at an end") end
+  local n = i + 1
+  it.kind = field_value(file, rows, n, "kind")
+  if not has_item(KINDS, it.kind) then q_fail(file, n, "kind is `" .. it.kind .. "`, not one of " .. join(KINDS, ", ")) end
+  n = n + 1
+  it.value = parse_bounded(file, n, field_value(file, rows, n, "value"), 1, 5, "value")
+  n = n + 1
+  parse_expense(file, n, field_value(file, rows, n, "expense"), it)
+  n = n + 1
+  local d = field_value(file, rows, n, "deadline")
+  it.deadline = 0
+  if d ~= "none" then it.deadline = parse_time(file, n, d) end
+  n = n + 1
+  local p = field_value(file, rows, n, "parent")
+  it.parent = ""
+  it.parent_line = n
+  if p ~= "none" then
+    if not is_id(p) then q_fail(file, n, "parent `" .. p .. "` is no id like q12 (or `none`)") end
+    it.parent = p
+  end
+  n = n + 1
+  it.blocked_by = parse_ids(file, n, field_value(file, rows, n, "blocked-by"))
+  it.blocked_line = n
+  n = n + 1
+  it.added = parse_time(file, n, field_value(file, rows, n, "added"))
+  n = n + 1
+  while n <= #rows and rows[n] ~= "" do
+    push(it.body, rows[n])
+    n = n + 1
+  end
+  return {item = it, after = n}
+end
+
+-- Whether following `field` (`parent` or `blocked_by`) from `from` reaches
+-- `target`.
+function reaches(by_id, from, target, field)
+  local seen = {}
+  local todo = {from}
+  while #todo > 0 do
+    local at = pop(todo)
+    if at == target then return true end
+    if not has_key(seen, at) and has_key(by_id, at) then
+      seen[at] = true
+      local it = by_id[at]
+      if field == "parent" then
+        if it.parent ~= "" then push(todo, it.parent) end
+      else
+        for b in it.blocked_by do push(todo, b) end
+      end
+    end
+  end
+  return false
+end
+
+function index_items(q)
+  local m = {}
+  for it in q.items do m[it.id] = it end
+  return m
+end
+
+-- The checks across items: references name open items, nothing names
+-- itself, no chain loops, ids below `next`.
+function check_links(file, q)
+  local by_id = index_items(q)
+  for it in q.items do
+    if id_number(it.id) >= q.next then q_fail(file, it.line, it.id .. " is not below the header's next=" .. q.next) end
+    if it.parent ~= "" then
+      if it.parent == it.id then q_fail(file, it.parent_line, it.id .. " is its own parent") end
+      if not has_key(by_id, it.parent) then q_fail(file, it.parent_line, "parent " .. it.parent .. " is no open item") end
+      if reaches(by_id, it.parent, it.id, "parent") then q_fail(file, it.parent_line, it.id .. "'s parents loop back to it") end
+    end
+    for b in it.blocked_by do
+      if b == it.id then q_fail(file, it.blocked_line, it.id .. " is blocked by itself") end
+      if not has_key(by_id, b) then q_fail(file, it.blocked_line, "blocker " .. b .. " is no open item") end
+      if reaches(by_id, b, it.id, "blocked_by") then q_fail(file, it.blocked_line, it.id .. "'s blockers loop back to it") end
+    end
+  end
+end
+
+-- The queue in `text`, read from `file` (named in stops).
+function parse_queue(file, text)
+  if text == "" or not ends_with(text, "\n") then q_fail(file, 1, "the file is empty or its last line has no newline") end
+  local rows = split(sub(text, 1, #text - 1), "\n")
+  local q = parse_header(file, rows[1])
+  local seen = {}
+  local i = 2
+  while i <= #rows do
+    if rows[i] ~= "" then q_fail(file, i, "expected one blank line before the next item, found `" .. rows[i] .. "`") end
+    i = i + 1
+    if i > #rows then q_fail(file, i - 1, "the file ends with a blank line") end
+    local r = parse_item(file, rows, i)
+    if has_key(seen, r.item.id) then q_fail(file, i, r.item.id .. " is there twice") end
+    seen[r.item.id] = true
+    push(q.items, r.item)
+    i = r.after
+  end
+  check_links(file, q)
+  return q
+end
+
+function empty_queue()
+  return {next = 1, mode = "engaged", sleep_until = 0, items = {}}
+end
+
+function load_queue(file)
+  local text = read_or(file, "")
+  if text == "" and not exists(file) then return empty_queue() end
+  return parse_queue(file, text)
+end
+
+function item_lines(it)
+  local out = {"## " .. it.id .. " " .. it.title}
+  push(out, "kind: " .. it.kind)
+  push(out, "value: " .. it.value)
+  push(out, "expense: attention=" .. it.attention .. " tokens=" .. it.tokens .. " box=" .. it.box)
+  push(out, "deadline: " .. time_text(it.deadline))
+  local p = it.parent
+  if p == "" then p = "none" end
+  push(out, "parent: " .. p)
+  push(out, "blocked-by: " .. ids_text(it.blocked_by))
+  push(out, "added: " .. date(it.added))
+  for b in it.body do push(out, b) end
+  return out
+end
+
+function render_queue(q)
+  local out = {"# queue next=" .. q.next .. " mode=" .. q.mode .. " until=" .. time_text(q.sleep_until)}
+  for it in q.items do
+    push(out, "")
+    for l in item_lines(it) do push(out, l) end
+  end
+  return join(out, "\n") .. "\n"
+end
+
+-- ── ranking ────────────────────────────────────────────────────────────────
+
+-- `engaged` unless a sleeping mode has not yet expired at `t`.
+function effective_mode(q, t)
+  if q.mode == "sleeping" and q.sleep_until > t then return "sleeping" end
+  return "engaged"
+end
+
+-- The item's score at `t`, in thousandths.
+function score_of(q, it, t)
+  local m = effective_mode(q, t)
+  local w = WEIGHTS[m]
+  local w10 = w.base + w.attention * it.attention + w.tokens * it.tokens + w.box * it.box
+  local f10 = 10
+  local near = NEAR_HOURS * 3600
+  if it.deadline ~= 0 then
+    local left = it.deadline - t
+    if left <= 0 then
+      f10 = NEAR_MOST
+    elseif left < near then
+      f10 = 10 + (NEAR_MOST - 10) * (near - left) // near
+    end
+  end
+  if m == "sleeping" and it.kind == "owed" and (it.deadline == 0 or it.deadline > q.sleep_until) then f10 = f10 * OWED_LATER_WHILE_SLEEPING // 10 end
+  return it.value * 1000 * f10 // w10
+end
+
+function score_text(s)
+  local frac = tostring(1000 + s % 1000)
+  return tostring(s // 1000) .. "." .. sub(frac, 2)
+end
+
+function is_expired(it, t)
+  return it.deadline ~= 0 and it.deadline <= t
+end
+
+-- The ids of the items that name `id` as parent or blocker.
+function dependents(q, id)
+  local out = {}
+  for it in q.items do
+    if it.parent == id or has_item(it.blocked_by, id) then push(out, it.id) end
+  end
+  return out
+end
+
+-- Every item with its score, best first (ties by id).
+function ranked(q, t)
+  local rows = {}
+  for it in q.items do
+    local s = score_of(q, it, t)
+    push(rows, {item = it, score = s, neg = 0 - s, n = id_number(it.id)})
+  end
+  sort(rows, {"neg", "n"})
+  return rows
+end
+
+-- The best unblocked item's row, or nil.
+function next_row(q, t)
+  for r in ranked(q, t) do
+    if #r.item.blocked_by == 0 then return r end
+  end
+  return nil
+end
+
+function flags(it, t)
+  local f = {}
+  if #it.blocked_by > 0 then push(f, "BLOCKED") end
+  if is_expired(it, t) then push(f, "EXPIRED") end
+  return join(f, ",")
+end
+
+function mode_line(q, t)
+  local m = effective_mode(q, t)
+  if m == "sleeping" then return "mode: sleeping until " .. date(q.sleep_until) end
+  if q.mode == "sleeping" then return "mode: engaged (sleeping expired at " .. date(q.sleep_until) .. ")" end
+  return "mode: engaged"
+end
+
+function warn_if_full(q)
+  if #q.items > WARN_OVER then print("queue: WARNING: " .. #q.items .. " items open, over " .. WARN_OVER .. " of the cap of " .. CAP .. ": consolidate") end
+end
+
+function print_list(q, t)
+  local rows = {}
+  local by_kind = {}
+  for r in ranked(q, t) do
+    local it = r.item
+    push(rows, {id = it.id, score = score_text(r.score), kind = it.kind, deadline = time_text(it.deadline), flags = flags(it, t), title = it.title})
+    incr(by_kind, it.kind)
+  end
+  if #rows > 0 then print(table(rows, {"id", "score", "kind", "deadline", "flags", "title"})) end
+  local counts = {}
+  for k in KINDS do push(counts, k .. " " .. get(by_kind, k, 0)) end
+  print("queue: " .. #rows .. " open of " .. CAP .. " (" .. join(counts, ", ") .. "); " .. mode_line(q, t))
+end
+
+function print_item(q, it, t)
+  for l in item_lines(it) do print(l) end
+  local extra = ""
+  local f = flags(it, t)
+  if f ~= "" then extra = "  " .. f end
+  local d = dependents(q, it.id)
+  if #d > 0 then extra = extra .. "  dependents: " .. join(d, " ") end
+  print("score: " .. score_text(score_of(q, it, t)) .. " (" .. effective_mode(q, t) .. ")" .. extra)
+end
+
+function find_item(q, id)
+  for it in q.items do
+    if it.id == id then return it end
+  end
+  fail("queue: no open item " .. id)
+end
+
+-- ── changes, in memory ────────────────────────────────────────────────────
+
+-- A launch value as a bounded integer, or a stop naming it.
+function arg_int(A, name, lo, hi)
+  local s = get(A, name, "")
+  local v = parse_int(s)
+  if v == nil or tostring(v) ~= s or v < lo or v > hi then fail("queue: " .. name .. "=" .. s .. ": give a whole number from " .. lo .. " to " .. hi) end
+  return v
+end
+
+function arg_deadline(A, t)
+  local s = get(A, "deadline_hours", "")
+  if s == "none" then return 0 end
+  return t + arg_int(A, "deadline_hours", 0, 100000) * 3600
+end
+
+-- `a,b` or `none` as ids, each an open item other than `self`.
+function arg_ids(q, A, name, self)
+  local s = get(A, name, "")
+  if s == "none" then return {} end
+  local by_id = index_items(q)
+  local out = {}
+  for w in split(s, ",") do
+    if not is_id(w) then fail("queue: " .. name .. "=" .. s .. ": `" .. w .. "` is no id like q12 (ids parted by commas; `none` for none)") end
+    if w == self then fail("queue: " .. name .. "=" .. s .. ": " .. self .. " can't name itself") end
+    if not has_key(by_id, w) then fail("queue: " .. name .. "=" .. s .. ": " .. w .. " is no open item") end
+    if not has_item(out, w) then push(out, w) end
+  end
+  return out
+end
+
+function arg_body(A)
+  local s = get(A, "body", "")
+  if s == "" then return {} end
+  local out = {}
+  for l in split(s, "\\n") do
+    local line = trim_end(l)
+    if trim(line) == "" then fail("queue: body=: a body has no blank lines") end
+    if starts_with(line, "## ") then fail("queue: body=: a body line can't start with `## `") end
+    push(out, line)
+  end
+  return out
+end
+
+function arg_title(A)
+  local s = trim(get(A, "title", ""))
+  if s == "" then fail("queue: title= is empty") end
+  return s
+end
+
+function arg_kind(A)
+  local k = get(A, "kind", "")
+  if not has_item(KINDS, k) then fail("queue: kind=" .. k .. ": give one of " .. join(KINDS, ", ")) end
+  return k
+end
+
+-- The text of the cap's refusal: what to do first, in order.
+function cap_remedies(q, t)
+  local out = {"queue: REFUSED: " .. #q.items .. " items are open, the cap of " .. CAP .. "; nothing added. Make room first, in this order:"}
+  push(out, "  (1) knock out cheap items that block nothing (expense total <= 2, no dependents):")
+  local any = false
+  for it in q.items do
+    if it.attention + it.tokens + it.box <= 2 and #dependents(q, it.id) == 0 then
+      push(out, "      " .. it.id .. "  attention=" .. it.attention .. " tokens=" .. it.tokens .. " box=" .. it.box .. "  " .. it.title)
+      any = true
+    end
+  end
+  if not any then push(out, "      (none)") end
+  push(out, "  (2) close expired items (past their deadline):")
+  any = false
+  for it in q.items do
+    if is_expired(it, t) then
+      push(out, "      " .. it.id .. "  deadline " .. date(it.deadline) .. "  " .. it.title)
+      any = true
+    end
+  end
+  if not any then push(out, "      (none)") end
+  push(out, "  (3) consolidate related items: fold them into one with do=update, and close the rest with do=done.")
+  return join(out, "\n")
+end
+
+-- The new item's id; stops past the cap with the remedies.
+function add_item(q, A, t)
+  for need in {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours"} do
+    if get(A, need, "") == "" then fail("queue: add needs " .. need .. "= (title, kind, value, attention, tokens, box, deadline_hours; parent, blocked_by and body optional)") end
+  end
+  if #q.items >= CAP then
+    print(cap_remedies(q, t))
+    fail("queue: the cap of " .. CAP .. " open items is reached; the remedies are above")
+  end
+  local id = "q" .. q.next
+  local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
+  if get(A, "parent", "none") ~= "none" then
+    local p = arg_ids(q, A, "parent", id)
+    if #p ~= 1 then fail("queue: parent= names one item") end
+    it.parent = p[1]
+  end
+  if get(A, "blocked_by", "") ~= "" then it.blocked_by = arg_ids(q, A, "blocked_by", id) end
+  push(q.items, it)
+  q.next = q.next + 1
+  return id
+end
+
+-- The names of the fields changed.
+function update_item(q, A, t)
+  local it = find_item(q, get(A, "id", ""))
+  local changed = {}
+  if has_key(A, "title") then it.title = arg_title(A) end
+  if has_key(A, "kind") then it.kind = arg_kind(A) end
+  for f in {"value", "attention", "tokens", "box"} do
+    local lo = 0
+    if f == "value" then lo = 1 end
+    if has_key(A, f) then it[f] = arg_int(A, f, lo, 5) end
+  end
+  if has_key(A, "deadline_hours") then it.deadline = arg_deadline(A, t) end
+  if has_key(A, "parent") then
+    it.parent = ""
+    local p = arg_ids(q, A, "parent", it.id)
+    if #p > 1 then fail("queue: parent= names one item") end
+    if #p == 1 then it.parent = p[1] end
+  end
+  if has_key(A, "blocked_by") then it.blocked_by = arg_ids(q, A, "blocked_by", it.id) end
+  if has_key(A, "body") then it.body = arg_body(A) end
+  for k in keys(A) do
+    if k ~= "id" and k ~= "do" and k ~= "file" then push(changed, k) end
+  end
+  if #changed == 0 then fail("queue: update id=" .. it.id .. " changes nothing: give a field") end
+  check_links("", q)
+  sort(changed)
+  return it.id .. " (" .. join(changed, ", ") .. ")"
+end
+
+function link_item(q, A)
+  local it = find_item(q, get(A, "id", ""))
+  if get(A, "blocked_by", "") == "" then fail("queue: link needs blocked_by=") end
+  for b in arg_ids(q, A, "blocked_by", it.id) do
+    if not has_item(it.blocked_by, b) then push(it.blocked_by, b) end
+  end
+  check_links("", q)
+  return it.id .. " blocked by " .. join(it.blocked_by, " ")
+end
+
+-- The commit's words; stops on dependents unless `force`.
+function done_item(q, A)
+  local id = get(A, "id", "")
+  local it = find_item(q, id)
+  local d = dependents(q, id)
+  local said = "done " .. id .. ": " .. it.title
+  if #d > 0 then
+    if get(A, "force", "") ~= "1" then fail("queue: " .. id .. " is named as parent or blocker by " .. join(d, " ") .. ": close or relink those first, or give force=1") end
+    for o in q.items do
+      if o.parent == id then o.parent = "" end
+      local keep = {}
+      for b in o.blocked_by do
+        if b ~= id then push(keep, b) end
+      end
+      o.blocked_by = keep
+    end
+    said = said .. " (forced; dropped from " .. join(d, " ") .. ")"
+  end
+  local left = {}
+  for o in q.items do
+    if o.id ~= id then push(left, o) end
+  end
+  q.items = left
+  return said
+end
+
+function set_mode(q, A, t)
+  local m = get(A, "mode", "")
+  if m == "engaged" then
+    if has_key(A, "hours") then fail("queue: mode=engaged takes no hours=") end
+    q.mode = "engaged"
+    q.sleep_until = 0
+    return "mode engaged"
+  end
+  if m ~= "sleeping" then fail("queue: mode=" .. m .. ": give engaged, or sleeping with hours=") end
+  q.mode = "sleeping"
+  q.sleep_until = t + arg_int(A, "hours", 1, 72) * 3600
+  return "mode sleeping until " .. date(q.sleep_until)
+end
+
+-- ── the lock and the write ────────────────────────────────────────────────
+
+-- The fields of /proc/<pid>/stat after its `(comm)`, or nil when there is
+-- no such process.
+function proc_fields(pid)
+  local r = run({"dd", "if=/proc/" .. pid .. "/stat", "status=none"}, {timeout_ms = 10000, whole = 4096})
+  if r.code ~= 0 then return nil end
+  local m = re_find(r.out, "\\) (.*)")
+  if m == nil then fail("queue: /proc/" .. pid .. "/stat has no `) `") end
+  return words(m.group)
+end
+
+-- This run's `{pid, start}`: dd's parent is this run.
+function self_proc()
+  local r = must(run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096}))
+  local m = re_find(r.out, "\\) (.*)")
+  local pid = words(m.group)[2]
+  local f = proc_fields(pid)
+  if f == nil then fail("queue: this run's /proc/" .. pid .. "/stat is missing") end
+  return {pid = pid, start = f[20]}
+end
+
+-- The lock's holder `{pid, start, at}`, or nil.
+function lock_holder(lock)
+  local text = read_or(path_under(lock, "holder"), "")
+  local parts = split(trim(text), "\t")
+  if #parts ~= 3 or parse_int(parts[3]) == nil then return nil end
+  return {pid = parts[1], start = parts[2], at = parse_int(parts[3])}
+end
+
+function lock_dir_of(file)
+  return file .. ".lock"
+end
+
+-- The lock taken: `{lock, pid, start}`.
+function lock_take(file, t)
+  local lock = lock_dir_of(file)
+  local dir = dirname(file)
+  if dir ~= "" and not exists(dir) then mkdir(dir) end
+  local where = real(dir) .. "/" .. basename(lock)
+  local me = self_proc()
+  local waited = 0
+  while true do
+    local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
+    if r.code == 0 then
+      replace(path_under(lock, "holder"), me.pid .. "\t" .. me.start .. "\t" .. t .. "\n")
+      return {lock = lock, pid = me.pid, start = me.start}
+    end
+    local h = lock_holder(lock)
+    local stale = ""
+    if h == nil then
+      if t - stat(lock).modified > LOCK_STALE_S then stale = "it has no holder and is older than " .. LOCK_STALE_S .. " s" end
+    else
+      local f = proc_fields(h.pid)
+      if f == nil or f[20] ~= h.start then
+        stale = "its holder, pid " .. h.pid .. ", is gone"
+      elseif t - h.at > LOCK_STALE_S then
+        stale = "pid " .. h.pid .. " has held it since " .. date(h.at) .. ", over " .. LOCK_STALE_S .. " s"
+      end
+    end
+    if stale ~= "" then
+      print("queue: taking over the lock " .. lock .. ": " .. stale)
+      remove_tree(lock)
+    else
+      if waited >= LOCK_WAIT_MS then
+        local by = "a run between its mkdir and its holder"
+        if h ~= nil then by = "pid " .. h.pid .. " since " .. date(h.at) end
+        fail("queue: " .. lock .. " is held by " .. by .. "; waited " .. (LOCK_WAIT_MS // 1000) .. " s; nothing changed")
+      end
+      sleep(LOCK_POLL_MS)
+      waited = waited + LOCK_POLL_MS
+    end
+  end
+end
+
+function lock_release(held)
+  local h = lock_holder(held.lock)
+  if h == nil or h.pid ~= held.pid or h.start ~= held.start then
+    fail("queue: " .. held.lock .. " no longer names this run (pid " .. held.pid .. "): another run took it over; check the file's git log")
+  end
+  remove_tree(held.lock)
+end
+
+-- The file written whole (`replace` is atomic) and committed in its folder,
+-- a repo made there on the first write.
+function write_queue(file, q, msg)
+  replace(file, render_queue(q))
+  local dir = dirname(file)
+  if not exists(path_under(dir, ".git")) then
+    must(run({"git", "init", "-q", real(dir)}, {timeout_ms = 30000, whole = 10000}))
+    print("queue: made a git repo (no remote) for " .. file)
+  end
+  git_commit(dir, "queue: " .. msg, {add = {basename(file)}})
+end
+
+-- One changing command, under the lock: what it says.
+function change(file, cmd, A, t)
+  local q = load_queue(file)
+  local msg = ""
+  if cmd == "add" then
+    local id = add_item(q, A, t)
+    msg = "add " .. id .. ": " .. find_item(q, id).title
+  elseif cmd == "update" then
+    msg = "update " .. update_item(q, A, t)
+  elseif cmd == "link" then
+    msg = "link " .. link_item(q, A)
+  elseif cmd == "done" then
+    msg = done_item(q, A)
+  else
+    msg = set_mode(q, A, t)
+  end
+  write_queue(file, q, msg)
+  print("queue: " .. msg)
+  warn_if_full(q)
+  return msg
+end
+
+function change_locked(file, cmd, A, t)
+  local held = lock_take(file, t)
+  local r = attempt(change, file, cmd, A, t)
+  lock_release(held)
+  if not r.ok then fail(r.error) end
+  return r.value
+end
+
+-- One command, `A` its launch values.
+function queue_command(file, A, t)
+  local cmd = get(A, "do", "")
+  if not has_key(COMMAND_ARGS, cmd) then fail("queue: do=" .. cmd .. ": give one of add, update, done, link, list, next, show, mode") end
+  for k in keys(A) do
+    if k ~= "do" and k ~= "file" and not has_item(COMMAND_ARGS[cmd], k) then
+      fail("queue: do=" .. cmd .. " takes " .. join(COMMAND_ARGS[cmd], "=, ") .. "=; not " .. k .. "=")
+    end
+  end
+  if cmd == "list" or cmd == "next" or cmd == "show" or (cmd == "mode" and not has_key(A, "mode")) then
+    local q = load_queue(file)
+    if cmd == "list" then print_list(q, t) end
+    if cmd == "show" then print_item(q, find_item(q, get(A, "id", "")), t) end
+    if cmd == "mode" then print(mode_line(q, t)) end
+    if cmd == "next" then
+      local r = next_row(q, t)
+      if r == nil then
+        print("queue: nothing unblocked (" .. #q.items .. " open)")
+      else
+        print_item(q, r.item, t)
+      end
+    end
+    warn_if_full(q)
+    return ""
+  end
+  return change_locked(file, cmd, A, t)
+end
+
+-- The launch's values that were given, by name.
+function launch_args()
+  local all = {
+    file = arg("file", ""), title = arg("title", ""), kind = arg("kind", ""),
+    value = arg("value", ""), attention = arg("attention", ""), tokens = arg("tokens", ""), box = arg("box", ""),
+    deadline_hours = arg("deadline_hours", ""), parent = arg("parent", ""), blocked_by = arg("blocked_by", ""),
+    body = arg("body", ""), id = arg("id", ""), force = arg("force", ""), mode = arg("mode", ""), hours = arg("hours", ""),
+  }
+  all["do"] = arg("do", "")
+  local A = {}
+  for n in arg_names() do
+    if has_key(all, n) then A[n] = all[n] end
+  end
+  return A
+end
+
+-- ── the self-test ──────────────────────────────────────────────────────────
+
+const SELF = "cookbook/queue.shale"
+
+function check(what, ok)
+  if not ok then fail("queue self_test: " .. what) end
+end
+
+-- A child run of this recipe, its values one a line on stdin.
+function child(values)
+  return run({"shale", real(SELF), "--args-stdin"}, {stdin = join(values, "\n") .. "\n", timeout_ms = 60000, whole = 400000})
+end
+
+function child_ok(what, values)
+  local r = child(values)
+  if r.code ~= 0 then
+    print(r.out)
+    fail("queue self_test: " .. what .. " exited " .. r.code)
+  end
+  return r.out
+end
+
+function child_refused(what, values, needles)
+  local r = child(values)
+  if r.code == 0 then
+    print(r.out)
+    fail("queue self_test: " .. what .. " passed; it should be refused")
+  end
+  for n in needles do
+    if not contains(r.out, n) then
+      print(r.out)
+      fail("queue self_test: " .. what .. "'s refusal lacks `" .. n .. "`")
+    end
+  end
+  return r.out
+end
+
+function stops_with(what, file, text, needle)
+  local r = attempt(parse_queue, file, text)
+  check(what .. " parses; it should stop", not r.ok)
+  if not contains(r.error, needle) then fail("queue self_test: " .. what .. " stopped with `" .. r.error .. "`, not naming `" .. needle .. "`") end
+end
+
+function item_args(title, kind, value, a, tk, b, hours)
+  local A = {title = title, kind = kind, value = tostring(value), attention = tostring(a), tokens = tostring(tk), box = tostring(b), deadline_hours = hours}
+  A["do"] = "add"
+  return A
+end
+
+function test_format(t)
+  local sample = [=[# queue next=13 mode=sleeping until=2026-12-07T13:40:00Z
+
+## q3 Land the parser rewrite
+kind: owed
+value: 4
+expense: attention=2 tokens=3 box=1
+deadline: none
+parent: none
+blocked-by: none
+added: 2026-12-07T07:00:00Z
+Tell the maintainer the rewrite is ready to merge.
+
+## q12 Rebase the feature branch onto main
+kind: housekeeping
+value: 3
+expense: attention=1 tokens=3 box=2
+deadline: 2026-12-08T06:00:00Z
+parent: q3
+blocked-by: q3
+added: 2026-12-07T07:40:00Z
+What, where (paths, branches), what done means.
+A second line of body.
+
+## q7 Read the lane's report
+kind: reconcile
+value: 2
+expense: attention=0 tokens=1 box=0
+deadline: none
+parent: none
+blocked-by: none
+added: 2026-12-07T07:41:00Z
+]=]
+  local q = parse_queue("sample.txt", sample)
+  check("the sample round-trips byte for byte", render_queue(q) == sample)
+  check("the sample holds 3 items", #q.items == 3)
+  check("q12 has its body of 2 lines", #q.items[2].body == 2)
+  local again = parse_queue("again", render_queue(q))
+  check("a parse of a render renders the same", render_queue(again) == sample)
+  -- Malformed files stop naming the file and line.
+  stops_with("a value of 9", "bad.txt", substitute(sample, "value: 4", "value: 9"), "bad.txt:5:")
+  stops_with("a bad header", "bad.txt", substitute(sample, "next=13", "nxt=13"), "bad.txt:1:")
+  stops_with("a missing field", "bad.txt", substitute(sample, "deadline: none\nparent: none\nblocked-by: none\nadded: 2026-12-07T07:00:00Z", "deadline: none\nblocked-by: none\nadded: 2026-12-07T07:00:00Z"), "bad.txt:8:")
+  stops_with("a blocker that is no item", "bad.txt", substitute(sample, "blocked-by: q3", "blocked-by: q3 q9"), "bad.txt:19:")
+  stops_with("an unreadable deadline", "bad.txt", substitute(sample, "deadline: 2026-12-08T06:00:00Z", "deadline: tomorrow"), "bad.txt:17:")
+  stops_with("an id past next", "bad.txt", substitute(sample, "## q12 ", "## q14 "), "bad.txt:13:")
+  stops_with("two blank lines", "bad.txt", substitute(sample, "merge.\n\n", "merge.\n\n\n"), "bad.txt:13:")
+  stops_with("an unknown kind", "bad.txt", substitute(sample, "kind: reconcile", "kind: chore"), "bad.txt:25:")
+  -- An expired sleeping mode reads as engaged.
+  check("the sample sleeps before its until", effective_mode(q, seconds("2026-12-07T13:00:00Z")) == "sleeping")
+  check("the sample's mode, past its until, reads engaged", effective_mode(q, seconds("2026-12-07T14:00:00Z")) == "engaged")
+  check("a missing file's mode reads engaged", effective_mode(empty_queue(), t) == "engaged")
+  print("queue self_test: format: the sample round-trips; 8 malformed files stop at their lines; an expired mode reads engaged")
+end
+
+function test_ranking(t)
+  local q = empty_queue()
+  add_item(q, item_args("Expensive", "housekeeping", 4, 3, 3, 3, "none"), t)
+  add_item(q, item_args("Cheap", "housekeeping", 4, 0, 1, 0, "none"), t)
+  add_item(q, item_args("Box heavy", "housekeeping", 3, 0, 0, 5, "none"), t)
+  add_item(q, item_args("Token middling", "housekeeping", 2, 0, 2, 0, "none"), t)
+  local r = ranked(q, t)
+  check("the cheap valuable item ranks first", r[1].item.id == "q2")
+  check("the expensive item ranks last", r[4].item.id == "q1")
+  local box = score_of(q, q.items[3], t)
+  local tok = score_of(q, q.items[4], t)
+  check("engaged, the box-heavy item ranks below the token one (" .. box .. " vs " .. tok .. ")", box < tok)
+  q.mode = "sleeping"
+  q.sleep_until = t + 6 * 3600
+  box = score_of(q, q.items[3], t)
+  tok = score_of(q, q.items[4], t)
+  check("sleeping, the box-heavy item ranks above the token one (" .. box .. " vs " .. tok .. ")", box > tok)
+  q.sleep_until = t - 1
+  check("an expired sleep ranks as engaged", score_of(q, q.items[3], t) < score_of(q, q.items[4], t))
+  -- A near deadline pulls; a blocked item is never next.
+  local d = empty_queue()
+  add_item(d, item_args("Later", "housekeeping", 3, 1, 1, 1, "none"), t)
+  add_item(d, item_args("Soon", "housekeeping", 3, 1, 1, 1, "1"), t)
+  add_item(d, item_args("Past", "housekeeping", 3, 1, 1, 1, "0"), t)
+  check("a deadline in an hour outranks none", score_of(d, d.items[2], t) > score_of(d, d.items[1], t))
+  check("a past deadline scores 3 times", score_of(d, d.items[3], t) == 3 * score_of(d, d.items[1], t))
+  check("a past deadline is EXPIRED", flags(d.items[3], t) == "EXPIRED")
+  d.items[3].blocked_by = {"q1"}
+  check("a blocked item is skipped by next", next_row(d, t).item.id == "q2")
+  -- Sleeping, an owed item due after the sleep drops.
+  local o = empty_queue()
+  add_item(o, item_args("Owed", "owed", 3, 1, 1, 0, "none"), t)
+  local engaged = score_of(o, o.items[1], t)
+  o.mode = "sleeping"
+  o.sleep_until = t + 6 * 3600
+  local asleep = score_of(o, o.items[1], t)
+  check("sleeping, an owed item with no deadline drops (" .. asleep .. " vs " .. engaged .. ")", asleep < engaged)
+  print("queue self_test: ranking: cheap and valuable first; a box-heavy item flips between modes; deadlines pull; blocked items skipped; owed items wait while sleeping")
+end
+
+function test_commands(T, t)
+  -- The cap: 98 items written, then the 99th and 100th added, the 101st refused.
+  local capf = path_under(T, "cap.txt")
+  local q = empty_queue()
+  add_item(q, item_args("Cheap and alone", "housekeeping", 2, 0, 1, 1, "none"), t)
+  add_item(q, item_args("Already late", "owed", 2, 2, 2, 2, "0"), t)
+  for i = 3, 98 do add_item(q, item_args("Filler " .. i, "housekeeping", 2, 2, 2, 2, "none"), t) end
+  replace(capf, render_queue(q))
+  local add = {"do=add", "file=" .. capf, "title=One more", "kind=housekeeping", "value=1", "attention=1", "tokens=1", "box=1", "deadline_hours=none"}
+  child_ok("the 99th add", add)
+  local out = child_ok("the 100th add", add)
+  check("the 100th add warns past 80", contains(out, "WARNING: 100 items open"))
+  child_refused("the 101st add", add, {"REFUSED", "(1) knock out", "q1  attention=0 tokens=1 box=1  Cheap and alone", "(2) close expired", "q2  deadline", "(3) consolidate"})
+  check("the cap file holds 100 items", #load_queue(capf).items == 100)
+  check("the cap file is committed", #git_log(T, {n = 5}) == 2)
+  print("queue self_test: cap: the 100th add passes with a warning; the 101st is refused with its remedies")
+  -- Links, a long body, done refused with dependents and passed with force.
+  local f = path_under(T, "deps.txt")
+  local base = {"file=" .. f, "kind=housekeeping", "value=3", "attention=1", "tokens=1", "box=1", "deadline_hours=24"}
+  local a1 = {"do=add", "title=The parent task"}
+  for x in base do push(a1, x) end
+  child_ok("add q1", a1)
+  local a2 = {"do=add", "title=Blocked by the parent", "blocked_by=q1", "body=A long body with spaces, commas, and | pipes.\\nIts second line."}
+  for x in base do push(a2, x) end
+  child_ok("add q2", a2)
+  local a3 = {"do=add", "title=A child of the parent", "parent=q1"}
+  for x in base do push(a3, x) end
+  child_ok("add q3", a3)
+  child_refused("add naming a missing blocker", {"do=add", "file=" .. f, "title=x", "kind=owed", "value=1", "attention=0", "tokens=0", "box=0", "deadline_hours=none", "blocked_by=q9"}, {"q9 is no open item"})
+  child_refused("a blocker loop", {"do=link", "file=" .. f, "id=q1", "blocked_by=q2"}, {"loop back"})
+  local shown = child_ok("show q2", {"do=show", "file=" .. f, "id=q2"})
+  check("show prints the long body", contains(shown, "A long body with spaces, commas, and | pipes.\nIts second line.\n"))
+  check("show says blocked", contains(shown, "BLOCKED"))
+  local nx = child_ok("next", {"do=next", "file=" .. f})
+  check("next is not the blocked q2", not contains(nx, "## q2 "))
+  child_ok("update q3", {"do=update", "file=" .. f, "id=q3", "value=5", "deadline_hours=none"})
+  check("update set q3's value", find_item(load_queue(f), "q3").value == 5)
+  child_ok("link q3", {"do=link", "file=" .. f, "id=q3", "blocked_by=q2"})
+  child_refused("done q1 with dependents", {"do=done", "file=" .. f, "id=q1"}, {"q2 q3", "force=1"})
+  child_ok("done q1 forced", {"do=done", "file=" .. f, "id=q1", "force=1"})
+  local left = load_queue(f)
+  check("done q1 left 2 items", #left.items == 2)
+  check("done q1 dropped it from q2's blockers", #find_item(left, "q2").blocked_by == 0)
+  check("done q1 dropped it as q3's parent", find_item(left, "q3").parent == "")
+  child_ok("done q3", {"do=done", "file=" .. f, "id=q3"})
+  local listed = child_ok("list", {"do=list", "file=" .. f})
+  check("list counts 1 open", contains(listed, "queue: 1 open of 100 (owed 0, housekeeping 1, reconcile 0)"))
+  child_ok("mode sleeping", {"do=mode", "file=" .. f, "mode=sleeping", "hours=6"})
+  check("mode sleeping is stored", load_queue(f).mode == "sleeping")
+  check("mode sleeping says so", contains(child_ok("mode", {"do=mode", "file=" .. f}), "mode: sleeping until"))
+  local log = git_log(T, {n = 20})
+  check("each deps change is committed (" .. #log .. " commits in all)", #log == 10)
+  check("a commit names the action and id", contains(log[1].subject, "queue: mode sleeping") and contains(log[2].subject, "queue: done q3"))
+  print("queue self_test: commands: add, link, update, show, next, list and mode work; a long body survives; done with dependents is refused and passes with force")
+  -- The lock: a gone holder and an old one are taken over; a live one waits, then stops.
+  local lf = path_under(T, "lock.txt")
+  local gone = must(run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096}))
+  local gone_dd = trim(sub(gone.out, 1, find(gone.out, " ") - 1))
+  check("the dd's pid is gone", proc_fields(gone_dd) == nil)
+  local add_l = {"do=add", "file=" .. lf, "title=Locked out", "kind=owed", "value=1", "attention=0", "tokens=0", "box=0", "deadline_hours=none"}
+  replace(path_under(lock_dir_of(lf), "holder"), gone_dd .. "\t1\t" .. t .. "\n")
+  check("a gone holder's lock is taken over", contains(child_ok("add under a gone holder's lock", add_l), "is gone"))
+  check("the lock is let go", not exists(lock_dir_of(lf)))
+  local init = proc_fields("1")
+  replace(path_under(lock_dir_of(lf), "holder"), "1\t" .. init[20] .. "\t" .. (t - 600) .. "\n")
+  check("an old lock is taken over", contains(child_ok("add under an old lock", add_l), "over 120 s"))
+  replace(path_under(lock_dir_of(lf), "holder"), "1\t" .. init[20] .. "\t" .. (t + 600) .. "\n")
+  child_refused("add under a live, fresh lock", add_l, {"is held by pid 1", "waited 10 s"})
+  check("a live lock is left alone", exists(lock_dir_of(lf)))
+  check("the refused add changed nothing", #load_queue(lf).items == 2)
+  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops")
+end
+
+function self_test(t)
+  if not exists(SELF) then fail("queue self_test: run it from Shale's root, where " .. SELF .. " is") end
+  test_format(t)
+  test_ranking(t)
+  -- C's full tier runs self-tests with a `scratch` mount and no `build`.
+  local parent = "build:scratch/shale-queue"
+  if not attempt(real, "build:.").ok then parent = "scratch:shale-queue" end
+  local T = fresh_dir(parent, "self_test")
+  test_commands(T, t)
+  remove_tree(T)
+  print("queue self_test: PASS")
+end
+
+if arg("self_test", "") ~= "" then
+  self_test(now())
+else
+  local A = launch_args()
+  queue_command(get(A, "file", DEFAULT_FILE), A, now())
+end
