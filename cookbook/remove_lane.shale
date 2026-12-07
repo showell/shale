@@ -123,6 +123,8 @@ const DIRS = arg("dirs", "")
 const SELF_TEST = arg("self_test", 0)
 -- Where another clone of a submodule's project is looked for (step 3).
 const CLONES = {".", "repos:"}
+-- The self-test's lanes of its two-submodule superproject.
+const MULTI_LANES = {"multi-deinit"}
 
 function git(dir_os, args)
   local argv = {"git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", dir_os}
@@ -245,9 +247,9 @@ function has_remote_branch(dir_os, branch)
   return git(dir_os, {"rev-parse", "-q", "--verify", "refs/remotes/origin/" .. branch}).code == 0
 end
 
-function submodules(n)
-  if n == 1 then return "submodule" end
-  return "submodules"
+function repositories(n)
+  if n == 1 then return "repository" end
+  return "repositories"
 end
 
 function there(p)
@@ -283,27 +285,47 @@ function url_project(url)
   return lower(host) .. "/" .. rest
 end
 
--- The URL `.gitmodules` gives the submodule `s` of the lane at `lane_os`
--- (`subs` all its submodules, so a nested one is read from its parent's
--- `.gitmodules`); "" when none is given.
-function gitmodules_url(lane_os, subs, s)
-  local parent = ""
-  for o in subs do
-    if starts_with(s.path, o.path .. "/") and #o.path > #parent then parent = o.path end
+-- The URL its parent's `.gitmodules` (at the parent's HEAD) gives the
+-- submodule named `name`; "" when none is given. `parent_os` is the lane,
+-- or the parent submodule's repository.
+function gitmodules_url(parent_os, name)
+  return trim(git(parent_os, {"config", "--blob", "HEAD:.gitmodules", "--get", "submodule." .. name .. ".url"}).out)
+end
+
+-- A folder's entries, folders ending in `/` (`ls -A -p`).
+function entries(dir_os)
+  local r = run({"ls", "-A", "-p", dir_os}, {timeout_ms = 10000, whole = 1000000, want = "nonzero: said by the caller"})
+  if r.code ~= 0 then fail("remove_lane: `ls " .. dir_os .. "` exited " .. r.code .. ": " .. trim(r.out) .. "; nothing removed") end
+  local es = {}
+  for l in lines(r.out) do
+    if l ~= "" then push(es, l) end
   end
-  local parent_os = lane_os
-  local rel = s.path
-  if parent ~= "" then
-    parent_os = lane_os .. "/" .. parent
-    rel = sub(s.path, #parent + 2, #s.path)
+  return es
+end
+
+-- Every repository under the admin folder `modules/` at `dir_os`, nested
+-- ones too, each `{gitdir, name, label, parent}`: `name` its submodule's
+-- name in its parent's `.gitmodules` (a name may hold `/`), `label` its
+-- names from the lane down, `parent` the lane or the repository holding
+-- it. Initialized or not (`git submodule deinit` keeps the repository, and
+-- `git submodule status` marks it `-`), each goes with the worktree.
+-- `prefix` is the labels above this level (`""`, or `rocco-engine/`).
+function module_repos(dir_os, name, prefix, parent, found)
+  local es = entries(dir_os)
+  if name ~= "" and has_item(es, "HEAD") and has_item(es, "objects/") then
+    push(found, {gitdir = dir_os, name = name, label = prefix .. name, parent = parent})
+    if has_item(es, "modules/") then module_repos(dir_os .. "/modules", "", prefix .. name .. "/", dir_os, found) end
+    return found
   end
-  local name = ""
-  for l in lines(git(parent_os, {"config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"}).out) do
-    local sp = find(l, " ")
-    if sp ~= nil and sub(l, sp + 1, #l) == rel then name = sub(l, #"submodule." + 1, sp - 1 - #".path") end
+  for e in es do
+    if ends_with(e, "/") then
+      local child = sub(e, 1, #e - 1)
+      local n = child
+      if name ~= "" then n = name .. "/" .. child end
+      module_repos(dir_os .. "/" .. child, n, prefix, parent, found)
+    end
   end
-  if name == "" then return "" end
-  return trim(git(parent_os, {"config", "-f", ".gitmodules", "--get", "submodule." .. name .. ".url"}).out)
+  return found
 end
 
 -- The checkouts in `places` (each a folder of checkouts, looked at one
@@ -371,8 +393,11 @@ function submodule_check(lane_os, repo_os, branch, base, places)
       push(subs, {mark = m.groups[1], path = m.groups[2]})
     end
   end
-  if #subs == 0 then return {count = 0, said = ""} end
-  local why = "it holds " .. #subs .. " initialized " .. submodules(#subs) .. ", which git removes only by `--force`, and "
+  local admin = trim(git_ok(lane_os, {"rev-parse", "--path-format=absolute", "--git-dir"}).out)
+  local repos = {}
+  if has_item(entries(admin), "modules/") then repos = module_repos(admin .. "/modules", "", "", lane_os, {}) end
+  if #subs == 0 and #repos == 0 then return {count = 0, said = ""} end
+  local why = "it holds " .. #repos .. " submodule " .. repositories(#repos) .. " (" .. #subs .. " initialized), which git removes only by `--force`, and "
   local stop = "; nothing removed"
   if base.name == "" then fail("remove_lane: " .. lane_os .. ": " .. why .. base.why .. stop) end
   local ref = branch
@@ -393,17 +418,22 @@ function submodule_check(lane_os, repo_os, branch, base, places)
     local dirty = trim(git_ok(sub_os, {"status", "--porcelain"}).out)
     if dirty ~= "" then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. s.path .. " has changes: " .. sub(dirty, 1, 200) .. stop) end
     if trim(git_ok(sub_os, {"stash", "list"}).out) ~= "" then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. s.path .. " has a stash" .. stop) end
-    if #git_remotes(sub_os) == 0 then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. s.path .. " has no remote, so its commits may be nowhere else" .. stop) end
-    local alone = parse_int(trim(git_ok(sub_os, {"rev-list", "--count", "HEAD", "--branches", "--not", "--remotes"}).out))
+  end
+  -- Every repository in the admin folder, initialized or not: what goes
+  -- with the worktree.
+  for rp in repos do
+    local g = rp.gitdir
+    if #git_remotes(g) == 0 then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has no remote, so its commits may be nowhere else" .. stop) end
+    local alone = parse_int(trim(git_ok(g, {"rev-list", "--count", "HEAD", "--branches", "--not", "--remotes"}).out))
     if alone > 0 then
-      local e = sub_alone_elsewhere(sub_os, gitmodules_url(lane_os, subs, s), places)
-      if not e.ok then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. s.path .. " has " .. commits(alone) .. " on no remote of its own, " .. e.said .. stop) end
-      push(elsewhere, s.path .. "'s " .. commits(alone) .. " on a remote of " .. e.said)
+      local e = sub_alone_elsewhere(g, gitmodules_url(rp.parent, rp.name), places)
+      if not e.ok then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has " .. commits(alone) .. " on no remote of its own, " .. e.said .. stop) end
+      push(elsewhere, rp.label .. "'s " .. commits(alone) .. " on a remote of " .. e.said)
     end
   end
   local held = ""
   if #elsewhere > 0 then held = " (" .. join(elsewhere, "; ") .. ")" end
-  return {count = #subs, said = " by `--force`, its " .. #subs .. " " .. submodules(#subs) .. " clean, each commit on a remote" .. held .. ", its " .. named .. " " .. merged_said}
+  return {count = #repos, said = " by `--force`, its " .. #repos .. " submodule " .. repositories(#repos) .. " clean, each commit on a remote" .. held .. ", its " .. named .. " " .. merged_said}
 end
 
 -- The removal of the lane `dir` in the root `cfg.root`, `cfg.env` the
@@ -512,7 +542,7 @@ function self_test()
   -- `main` holds the main checkout, whose .git the lanes' git reads: a
   -- program runs confined to the root and the mounts, as the box's lanes
   -- reach theirs through the `repos` mount.
-  create(T .. "/mounts", "cookbook = " .. real("cookbook:") .. " ro\nbuild = " .. Tos .. "/build\ntools = " .. Tos .. "/tools ro\nmemory = " .. Tos .. "/memory ro\nmain = " .. Tos .. "/main ro\nsolo = " .. Tos .. "/solo ro\nsuper = " .. Tos .. "/super ro\nforked = " .. Tos .. "/forked ro\n")
+  create(T .. "/mounts", "cookbook = " .. real("cookbook:") .. " ro\nbuild = " .. Tos .. "/build\ntools = " .. Tos .. "/tools ro\nmemory = " .. Tos .. "/memory ro\nmain = " .. Tos .. "/main ro\nsolo = " .. Tos .. "/solo ro\nsuper = " .. Tos .. "/super ro\nforked = " .. Tos .. "/forked ro\nmulti = " .. Tos .. "/multi ro\n")
   local env = {SHALE_MOUNTS = Tos .. "/mounts"}
   local L = T .. "/lanes"
   local Los = real(L)
@@ -648,6 +678,28 @@ function self_test()
   git_ok(sibling, {"remote", "add", "fork", F})
   git_ok(sibling, {"fetch", "-q", "fork"})
   local clones = {L, T .. "/repos"}
+  -- A superproject with two submodules of the project, `lib` and `lib2`,
+  -- and lanes of it at its main, each initialized, then left as the
+  -- reviews of this recipe found work lost.
+  local W = Tos .. "/multi"
+  must(run({"git", "init", "-q", "--bare", "-b", "main", Tos .. "/multi.git"}, {timeout_ms = 30000, whole = 10000}))
+  must(run({"git", "clone", "-q", Tos .. "/multi.git", W}, {timeout_ms = 30000, whole = 10000}))
+  git_ok(W, {"-c", "protocol.file.allow=always", "submodule", "add", "-q", U, "lib"})
+  git_ok(W, {"-c", "protocol.file.allow=always", "submodule", "add", "-q", U, "lib2"})
+  git_ok(W, {"commit", "-q", "-m", "two submodules"})
+  git_push(T .. "/multi", {to = "main"})
+  git_ok(W, {"remote", "set-head", "origin", "--auto"})
+  for name in MULTI_LANES do
+    git_ok(W, {"worktree", "add", "-q", "-b", name, Los .. "/" .. name})
+    git_ok(Los .. "/" .. name, {"-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q"})
+  end
+  -- multi-deinit: lib2 holds a commit on a local branch alone, and is
+  -- then deinitialized, so `git submodule status` passes it by.
+  local lib2 = Los .. "/multi-deinit/lib2"
+  git_ok(lib2, {"checkout", "-q", "-b", "work"})
+  commit_file(lib2, "deinit.txt", "on a branch alone")
+  git_ok(lib2, {"checkout", "-q", "-"})
+  git_ok(Los .. "/multi-deinit", {"submodule", "deinit", "-q", "lib2"})
 
   local a = attempt(remove_lane, {root = L, dir = "unpushed", env = env, clones = clones})
   expect("unpushed: refused", a.ok, false)
@@ -707,7 +759,7 @@ function self_test()
   expect("subs-unmerged: gone", exists(L .. "/subs-unmerged"), false)
   expect("subs-unmerged: its local branch kept", branch_there(P, "refs/heads/subs-unmerged"), true)
   expect("subs-unmerged: its branch on origin kept", git(Tos .. "/super.git", {"rev-parse", "-q", "--verify", "refs/heads/subs-unmerged"}).code == 0, true)
-  expect("subs-unmerged: the outcome says how", contains(unmerged, " by `--force`, its 1 submodule clean, each commit on a remote, its subs-unmerged not merged (1 commit not in origin/main) but each of its commits on a remote branch; kept local subs-unmerged: 1 commit not in origin/main; kept remote subs-unmerged"), true)
+  expect("subs-unmerged: the outcome says how", contains(unmerged, " by `--force`, its 1 submodule repository clean, each commit on a remote, its subs-unmerged not merged (1 commit not in origin/main) but each of its commits on a remote branch; kept local subs-unmerged: 1 commit not in origin/main; kept remote subs-unmerged"), true)
   print(unmerged)
 
   local parked_subs = attempt(remove_lane, {root = L, dir = "subs-parked", env = env, clones = clones})
@@ -736,12 +788,22 @@ function self_test()
   expect("subs-alone: its branch on origin kept", git(Tos .. "/super.git", {"rev-parse", "-q", "--verify", "refs/heads/subs-alone"}).code == 0, true)
   print("refused as it should be: " .. alone.error)
 
+  local multi = {}
+  for name in MULTI_LANES do
+    local r = attempt(remove_lane, {root = L, dir = name, env = env, clones = clones})
+    expect(name .. ": refused", r.ok, false)
+    expect(name .. ": still there", exists(L .. "/" .. name .. "/lib"), true)
+    print("refused as it should be: " .. r.error)
+    push(multi, r.error)
+  end
+  expect("multi-deinit: the refusal names lib2", contains(multi[1], "it holds 2 submodule repositories (1 initialized), which git removes only by `--force`, and its submodule lib2 has 1 commit on no remote of its own"), true)
+
   local subs = remove_lane({root = L, dir = "subs-merged", env = env, clones = clones})
   expect("subs-merged: gone", exists(L .. "/subs-merged"), false)
   expect("subs-merged: unregistered", contains(git_ok(P, {"worktree", "list"}).out, "subs-merged"), false)
   expect("subs-merged: its local branch gone", branch_there(P, "refs/heads/subs-merged"), false)
   expect("subs-merged: its branch on origin gone", git(Tos .. "/super.git", {"rev-parse", "-q", "--verify", "refs/heads/subs-merged"}).code == 0, false)
-  expect("subs-merged: the outcome says how", contains(subs, " by `--force`, its 1 submodule clean, each commit on a remote, its subs-merged merged into origin/main"), true)
+  expect("subs-merged: the outcome says how", contains(subs, " by `--force`, its 1 submodule repository clean, each commit on a remote, its subs-merged merged into origin/main"), true)
   print(subs)
 
   local ahead = attempt(remove_lane, {root = L, dir = "solo-ahead", env = env, clones = clones})
