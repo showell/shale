@@ -686,7 +686,18 @@ function lock_dir_of(file)
   return file .. ".lock"
 end
 
--- The lock taken: `{lock, pid, start}`.
+-- The lock's folder's time, or nil when it is gone (its holder let it go
+-- between a look and the next).
+function lock_stat(lock)
+  return stat(lock).modified
+end
+
+function lock_remove(lock)
+  remove_tree(lock)
+end
+
+-- The lock taken: `{lock, pid, start}`. A lock that goes away between two
+-- looks is never an error: the next mkdir decides.
 function lock_take(file, t)
   local lock = lock_dir_of(file)
   local dir = dirname(file)
@@ -702,8 +713,14 @@ function lock_take(file, t)
     end
     local h = lock_holder(lock)
     local stale = ""
+    local gone = false
     if h == nil then
-      if t - stat(lock).modified > LOCK_STALE_S then stale = "it has no holder and is older than " .. LOCK_STALE_S .. " s" end
+      local s = attempt(lock_stat, lock)
+      if not s.ok then
+        gone = true
+      elseif t - s.value > LOCK_STALE_S then
+        stale = "it has no holder and is older than " .. LOCK_STALE_S .. " s"
+      end
     else
       local f = proc_fields(h.pid)
       if f == nil or f[20] ~= h.start then
@@ -714,8 +731,8 @@ function lock_take(file, t)
     end
     if stale ~= "" then
       print("queue: taking over the lock " .. lock .. ": " .. stale)
-      remove_tree(lock)
-    else
+      attempt(lock_remove, lock)
+    elseif not gone then
       if waited >= LOCK_WAIT_MS then
         local by = "a run between its mkdir and its holder"
         if h ~= nil then by = "pid " .. h.pid .. " since " .. date(h.at) end
