@@ -896,6 +896,10 @@ end
 -- a repo made there on the first write.
 function write_queue(file, q, msg)
   ensure_repo(file)
+  -- A git run stopped in the repo leaves its index.lock, and every commit
+  -- after it fails: refuse before writing, so the file and git agree.
+  local index_lock = path_under(dirname(file), ".git/index.lock")
+  if exists(index_lock) then fail("queue: " .. index_lock .. " is there: a git command in that repo stopped (or still runs); once none runs, remove it; nothing written") end
   replace(file, render_queue(q))
   git_commit(dirname(file), "queue: " .. msg, {add = {basename(file)}})
 end
@@ -1205,6 +1209,12 @@ function test_commands(T, t)
   check("done q1 dropped it from q2's blockers", #find_item(left, "q2").blocked_by == 0)
   check("done q1 dropped it as q3's parent", find_item(left, "q3").parent == "")
   child_ok("done q3", {"do=done", "file=" .. f, "id=q3"})
+  local index_lock = path_under(T, ".git/index.lock")
+  replace(index_lock, "")
+  local was = read(f)
+  child_refused("an update under a stale index.lock", {"do=update", "file=" .. f, "id=q2", "value=1"}, {".git/index.lock is there", "nothing written"})
+  check("the refused update wrote nothing", read(f) == was)
+  remove(index_lock)
   local listed = child_ok("list", {"do=list", "file=" .. f})
   check("list counts 1 open", contains(listed, "queue: 1 open of 100 (owed 0, housekeeping 1, reconcile 0)"))
   child_ok("mode sleeping", {"do=mode", "file=" .. f, "mode=sleeping", "hours=6"})
