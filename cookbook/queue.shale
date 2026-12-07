@@ -17,6 +17,9 @@
 --       parent=q3                  (optional)
 --       blocked_by=q7,q9           (optional)
 --       body=What, where, what done means.\nA second line.
+--   shale cookbook:queue.shale --args-stdin      (an owed ack, one step)
+--       do=owe
+--       what=Ack: the latest benchmark numbers
 --   shale cookbook:queue.shale do=update id=q12 value=4 deadline_hours=none
 --   shale cookbook:queue.shale do=link id=q12 blocked_by=q7,q9
 --   shale cookbook:queue.shale do=done id=q12          (force=1 past open children)
@@ -68,7 +71,14 @@
 -- finishing it is how they unblock. Done of a parent with open children
 -- is refused, naming them; `force=1` closes it and leaves them parentless.
 --
--- **Ranking** (`list`, `next`): score = value / weighted expense, weighted
+-- **Owing** (`do=owe what=...`) adds an owed ack in one short launch, so
+-- one is never skipped for the cost of an `add`: kind `owed`, value
+-- OWE_VALUE, expense attention=1 tokens=0 box=0, a deadline OWE_HOURS
+-- away, the title `what`.
+--
+-- **Ranking** (`list`, `next`): while engaged, owed items come first, so
+-- an ack is answered before other work; within that, by score.
+-- Score = value / weighted expense, weighted
 -- expense = 1 + the WEIGHTS of the mode times attention, tokens and box.
 -- A deadline within NEAR_HOURS multiplies the score, up to NEAR_MOST at the
 -- deadline; past it, the item is EXPIRED (and keeps NEAR_MOST). While
@@ -124,6 +134,7 @@ const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", 
 -- Which launch values each command takes, beside `do` and `file`.
 const COMMAND_ARGS = {
   add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "body"},
+  owe = {"what"},
   update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "body"},
   done = {"id", "force"},
   link = {"id", "blocked_by"},
@@ -378,6 +389,9 @@ function change(file, cmd, A, t, held)
   if cmd == "add" then
     local id = add_item(q, A, t)
     msg = "add " .. id .. ": " .. find_item(q, id).title
+  elseif cmd == "owe" then
+    local id = owe_item(q, A, t)
+    msg = "owe " .. id .. ": " .. find_item(q, id).title
   elseif cmd == "update" then
     msg = "update " .. update_item(file, q, A, t)
   elseif cmd == "link" then
@@ -431,7 +445,7 @@ end
 -- One command, `A` its launch values.
 function queue_command(file, A, t)
   local cmd = get(A, "do", "")
-  if not has_key(COMMAND_ARGS, cmd) then fail("queue: do=" .. cmd .. ": give one of add, update, done, link, list, next, show, mode") end
+  if not has_key(COMMAND_ARGS, cmd) then fail("queue: do=" .. cmd .. ": give one of add, owe, update, done, link, list, next, show, mode") end
   for k in keys(A) do
     if k ~= "do" and k ~= "file" and not has_item(COMMAND_ARGS[cmd], k) then
       fail("queue: do=" .. cmd .. " takes " .. join(COMMAND_ARGS[cmd], "=, ") .. "=; not " .. k .. "=")
@@ -465,6 +479,7 @@ function launch_args()
     value = arg("value", ""), attention = arg("attention", ""), tokens = arg("tokens", ""), box = arg("box", ""),
     deadline_hours = arg("deadline_hours", ""), parent = arg("parent", ""), blocked_by = arg("blocked_by", ""),
     body = arg("body", ""), id = arg("id", ""), force = arg("force", ""), mode = arg("mode", ""), hours = arg("hours", ""),
+    what = arg("what", ""),
   }
   all["do"] = arg("do", "")
   local A = {}
@@ -617,6 +632,14 @@ function test_ranking(t)
   o.sleep_until = t + 6 * 3600
   local asleep = score_of(o, o.items[1], t)
   check("sleeping, an owed item with no deadline drops (" .. asleep .. " vs " .. engaged .. ")", asleep < engaged)
+  -- Engaged, an owed item comes first however low its score; sleeping, not.
+  local ow = empty_queue()
+  add_item(ow, item_args("Cheap and valuable", "housekeeping", 5, 0, 0, 0, "none"), t)
+  add_item(ow, item_args("A dear ack", "owed", 1, 5, 5, 5, "none"), t)
+  check("engaged, a low-scoring owed item ranks first", ranked(ow, t)[1].item.id == "q2" and next_row(ow, t).item.id == "q2")
+  ow.mode = "sleeping"
+  ow.sleep_until = t + 6 * 3600
+  check("sleeping, the owed item ranks by score", ranked(ow, t)[1].item.id == "q1")
   -- The last id is given; past it, an add is refused, and the file still parses.
   local last_id = empty_queue()
   last_id.next = MAX_NEXT - 1
@@ -699,6 +722,17 @@ function test_commands(T, t)
   check("done of a blocker says what it unblocks", contains(child_ok("done the blocker", {"do=done", "file=" .. bf, "id=q1"}), "unblocks q2"))
   check("done of a blocker unblocks it", #find_item(load_queue(bf), "q2").blocked_by == 0)
   print("queue self_test: done of a blocker unblocks what it blocked, with no force")
+  -- Owe: one step adds an owed ack, cheap and due soon, first in next.
+  child_ok("done the unblocked", {"do=done", "file=" .. bf, "id=q2"})
+  check("owe says what it added", contains(child_ok("owe", {"do=owe", "file=" .. bf, "what=Ack: the numbers, with spaces"}), "queue: owe q3: Ack: the numbers, with spaces"))
+  local owed = find_item(load_queue(bf), "q3")
+  check("owe's item is owed, value 3, expense 1 0 0, due in 12 h", owed.kind == "owed" and owed.value == OWE_VALUE and owed.attention == 1 and owed.tokens == 0 and owed.box == 0 and owed.deadline == owed.added + OWE_HOURS * 3600)
+  child_ok("add a cheaper item", {"do=add", "file=" .. bf, "title=Cheaper", "kind=housekeeping", "value=5", "attention=0", "tokens=0", "box=0", "deadline_hours=none"})
+  check("next, engaged, is the owed ack", contains(child_ok("next after owe", {"do=next", "file=" .. bf}), "## q3 "))
+  child_refused("owe with an empty what=", {"do=owe", "file=" .. bf, "what="}, {"owe needs what="})
+  child_refused("owe with a title=", {"do=owe", "file=" .. bf, "title=x"}, {"do=owe takes what=", "not title="})
+  child_ok("done the cheaper item", {"do=done", "file=" .. bf, "id=q4"})
+  print("queue self_test: owe: one launch adds an owed ack, first in next while engaged; an empty what= and a title= are refused")
   -- The lock: a gone holder and an old one are taken over; a live one waits, then stops.
   local lf = path_under(T, "lock.txt")
   local gone = must(run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096}))

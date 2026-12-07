@@ -179,8 +179,9 @@ A door launched at the top level is the one that reads its secret: a nested
 - `queue.shale`: keeps an orchestrating agent's outstanding work, at most
   100 open items, in one plain-text file committed on every change
   (`build:queue/queue.txt`), and answers "what next?" by value over expense,
-  weighed by whether the maintainer is engaged or sleeping: `add`, `update`,
-  `link`, `done`, `list`, `next`, `show` and `mode`, one launch each.
+  weighed by whether the maintainer is engaged or sleeping: `add`, `owe` (an
+  owed ack, first in `next` while engaged), `update`, `link`, `done`, `list`,
+  `next`, `show` and `mode`, one launch each.
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `queue_format.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test. `use("./queue_format.shale")`

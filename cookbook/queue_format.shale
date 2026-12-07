@@ -18,6 +18,10 @@ const NEAR_HOURS = 12
 const NEAR_MOST = 30
 const OWED_LATER_WHILE_SLEEPING = 5
 
+-- What `do=owe` gives an owed ack.
+const OWE_VALUE = 3
+const OWE_HOURS = 12
+
 -- The highest `next=` the header may hold: the last id is one below it.
 const MAX_NEXT = 999999999
 
@@ -300,14 +304,21 @@ function dependents(q, id)
   return out
 end
 
--- Every item with its score, best first (ties by id).
+-- The item's band at `t`, lower first: while engaged, an owed item is 0
+-- and the rest 1; while sleeping, every item is 1.
+function band_of(q, it, t)
+  if effective_mode(q, t) == "engaged" and it.kind == "owed" then return 0 end
+  return 1
+end
+
+-- Every item with its score, best first: by band, then score, then id.
 function ranked(q, t)
   local rows = {}
   for it in q.items do
     local s = score_of(q, it, t)
-    push(rows, {item = it, score = s, neg = 0 - s, n = id_number(it.id)})
+    push(rows, {item = it, score = s, band = band_of(q, it, t), neg = 0 - s, n = id_number(it.id)})
   end
-  sort(rows, {"neg", "n"})
+  sort(rows, {"band", "neg", "n"})
   return rows
 end
 
@@ -470,6 +481,14 @@ function add_item(q, A, t)
   push(q.items, it)
   q.next = q.next + 1
   return id
+end
+
+-- An owed ack added in one step: the new id.
+function owe_item(q, A, t)
+  local what = trim(get(A, "what", ""))
+  if what == "" then fail("queue: owe needs what= (the ack owed, a short line)") end
+  local B = {title = what, kind = "owed", value = tostring(OWE_VALUE), attention = "1", tokens = "0", box = "0", deadline_hours = tostring(OWE_HOURS)}
+  return add_item(q, B, t)
 end
 
 -- The names of the fields changed.
