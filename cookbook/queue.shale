@@ -76,13 +76,18 @@
 -- skips blocked items. An expired or missing mode reads as `engaged`. Scores
 -- are integers in thousandths (Shale has no fractions), printed as `1.250`.
 --
--- **The lock**: a writer takes `<file>.lock`, a folder made by the `mkdir`
--- program (one taker alone can make it), holding `holder`: its pid, the
--- pid's start (field 22 of /proc/<pid>/stat, so a reused pid is not taken
--- for it) and the time, as x86/heavy_lock.shale in roc-js-interpreter does.
--- It waits up to LOCK_WAIT_MS, takes over a lock whose process is gone or
--- that is older than LOCK_STALE_S, and lets it go even when the command
--- stops. Readers (`list`, `next`, `show`) take no lock.
+-- **The lock**: a writer takes `<file>.lock`, a folder holding `holder`:
+-- its pid, the pid's start (field 22 of /proc/<pid>/stat, so a reused pid
+-- is not taken for it) and the time, as x86/heavy_lock.shale in
+-- roc-js-interpreter does. A taker renames a folder of its own onto the
+-- lock (`mv -T`, which only one taker wins), and a holder lets go by
+-- renaming the lock aside. It waits up to LOCK_WAIT_MS, takes over a lock
+-- whose process is gone or that is older than LOCK_STALE_S, and lets it go
+-- even when the command stops; a problem letting go is a warning, never
+-- the run's outcome. A lock whose holder is gone is taken over with no
+-- race; a live holder past LOCK_STALE_S can, in a rare three-run race, end
+-- up writing beside another run (`lock_take` says exactly when). Readers
+-- (`list`, `next`, `show`) take no lock.
 --
 -- **Two limits of a run.** `now()` is the run's start, fixed for the whole
 -- run: deadlines, the mode's expiry and the lock's times all read it. And a
