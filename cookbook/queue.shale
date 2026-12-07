@@ -119,6 +119,8 @@ const LOCK_WAIT_MS = 10000
 const LOCK_POLL_MS = 250
 const LOCK_STALE_S = 120
 const TAKEOVER_STALE_S = 30
+-- Looks at most, sleeping or not, before a taker gives up.
+const LOCK_TRIES = 400
 
 const DEFAULT_FILE = "build:queue/queue.txt"
 const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", "added"}
@@ -721,82 +723,127 @@ function same_holder(a, b)
   return a.pid == b.pid and a.start == b.start and a.at == b.at
 end
 
--- The lock taken: `{lock, pid, start, at}`. A taker writes its holder file
--- in a folder of its own (`<lock>.new.<pid>`) and renames that folder to
--- the lock, so a lock is never seen without its holder. A stale lock is
--- renamed aside to a name of this run's (`<lock>.stale.<pid>.<n>`) and its
--- holder read again there: when it is still the stale holder, it is
--- removed; when another run took the lock between the look and the rename,
--- it is renamed back. Takeovers go one at a time, under `<lock>.takeover`
--- (a folder made by `mkdir`; one older than TAKEOVER_STALE_S is a stopped
--- taker's, removed), and each reads the holder again under it first: a
--- holder changed since the look is no longer stale. So a lock whose holder
--- is dead is removed with no race (only a takeover removes another's lock),
--- and only a live holder past LOCK_STALE_S can lose its lock to a renaming
--- that can't put it back. A lock that goes away between two looks is never
--- an error: the next rename decides.
+-- **A slot** is a folder `name` in `dir` that one run holds at a time: the
+-- lock, and the takeover guard. A taker writes its holder file (pid, the
+-- pid's start, the time) in a folder of its own, `<name>.new.<pid>`, and
+-- renames that to `name`, so a slot is never seen without its holder.
+-- Whether this run took it.
+function slot_take(dir, name, me, clock)
+  local fresh = name .. ".new." .. me.pid
+  replace(path_under(path_under(dir, fresh), "holder"), me.pid .. "\t" .. me.start .. "\t" .. clock .. "\n")
+  return lock_move(dir, fresh, name)
+end
+
+-- What a slot held by another is, at `clock`: `{state, why, holder}`,
+-- `state` "gone" (let go since), "stale" (its holder's process is gone,
+-- or it is older than `stale_s`) or "live".
+function slot_state(dir, name, clock, stale_s)
+  local where = path_under(dir, name)
+  local h = lock_holder(where)
+  if h == nil then
+    local s = attempt(lock_stat, where)
+    if not s.ok then return {state = "gone"} end
+    if clock - s.value > stale_s then return {state = "stale", why = "it has no holder and is older than " .. stale_s .. " s"} end
+    return {state = "live"}
+  end
+  local f = proc_fields(h.pid)
+  if f == nil or f[20] ~= h.start then return {state = "stale", why = "its holder, pid " .. h.pid .. ", is gone", holder = h} end
+  if clock - h.at > stale_s then return {state = "stale", why = "pid " .. h.pid .. " has held it since " .. date(h.at) .. ", over " .. stale_s .. " s", holder = h} end
+  return {state = "live", holder = h}
+end
+
+-- A stale slot cleared: renamed aside to a name of this run's
+-- (`<name>.stale.<pid>.<n>`), its holder read again there, and removed
+-- when it is still `h`; renamed back when another run took the slot
+-- between the look and the rename. Whether it was cleared.
+function slot_clear(dir, name, h, me, n)
+  local grave = name .. ".stale." .. me.pid .. "." .. n
+  if not lock_move(dir, name, grave) then return false end
+  local cleared = same_holder(lock_holder(path_under(dir, grave)), h)
+  if not cleared and not lock_move(dir, grave, name) then
+    print("queue: WARNING: a takeover moved a live holder's " .. name .. " aside and another run took it meanwhile: two runs may hold it at once; check the file's git log")
+  end
+  if exists(path_under(dir, grave)) then attempt(lock_remove, path_under(dir, grave)) end
+  return cleared
+end
+
+-- A slot this run holds let go: renamed to a name of this run's
+-- (`<name>.gone.<pid>.<n>`), then removed, so a taker's rename never meets
+-- a half-removed folder. "" or what went wrong; it never stops the run.
+function slot_release(dir, name, me, n)
+  local gone = name .. ".gone." .. me.pid .. "." .. n
+  if not lock_move(dir, name, gone) then return "could not rename " .. name .. " aside to let it go" end
+  local r = attempt(lock_remove, path_under(dir, gone))
+  if not r.ok then return "could not remove " .. gone .. ": " .. r.error end
+  return ""
+end
+
+-- The lock taken: `{lock, dir, name, pid, start, at}`.
+--
+-- **A stale lock** (its holder's process gone, or held past LOCK_STALE_S)
+-- is cleared under the takeover guard, `<lock>.takeover`, a slot itself, so
+-- takeovers go one at a time; under it the holder is read again, and a
+-- holder changed since the look is no longer stale. A guard whose taker
+-- stopped (its process gone, or older than TAKEOVER_STALE_S) is cleared the
+-- same way. Ages are judged against `t` plus the time slept, since `now()`
+-- is the run's start.
+--
+-- **What is guaranteed:** a lock whose holder's process is gone is cleared
+-- with no race, since only a takeover removes another's lock and takeovers
+-- go one at a time. The rare case is a live holder past LOCK_STALE_S that
+-- lets go between a taker's check and its rename while a third run takes the
+-- lock in that moment: the taker can't put the third run's lock back, says
+-- so, and two runs can write at once (the moved-aside one stops at its
+-- check before writing, if it has not yet passed it).
+--
+-- Every wait is capped at LOCK_WAIT_MS; a lock or guard that goes away
+-- between two looks is never an error: the next rename decides.
 function lock_take(file, t)
   local lock = lock_dir_of(file)
   local dir = dirname(file)
   if dir ~= "" and not exists(dir) then mkdir(dir) end
   local me = self_proc()
   local name = basename(lock)
-  local fresh = name .. ".new." .. me.pid
+  local guard = name .. ".takeover"
   local waited = 0
   local n = 0
+  local tries = 0
   while true do
-    replace(path_under(path_under(dir, fresh), "holder"), me.pid .. "\t" .. me.start .. "\t" .. t .. "\n")
-    if lock_move(dir, fresh, name) then
-      return {lock = lock, pid = me.pid, start = me.start, at = t}
+    local clock = t + waited // 1000
+    if slot_take(dir, name, me, clock) then
+      return {lock = lock, dir = dir, name = name, pid = me.pid, start = me.start, at = clock}
     end
-    local h = lock_holder(lock)
-    local stale = ""
-    local gone = false
-    if h == nil then
-      local s = attempt(lock_stat, lock)
-      if not s.ok then
-        gone = true
-      elseif t - s.value > LOCK_STALE_S then
-        stale = "it has no holder and is older than " .. LOCK_STALE_S .. " s"
-      end
-    else
-      local f = proc_fields(h.pid)
-      if f == nil or f[20] ~= h.start then
-        stale = "its holder, pid " .. h.pid .. ", is gone"
-      elseif t - h.at > LOCK_STALE_S then
-        stale = "pid " .. h.pid .. " has held it since " .. date(h.at) .. ", over " .. LOCK_STALE_S .. " s"
-      end
-    end
-    if stale ~= "" then
-      local guard = path_under(dir, name .. ".takeover")
-      local gr = run({"mkdir", real(dir) .. "/" .. name .. ".takeover"}, {timeout_ms = 10000, tail = 3})
-      if gr.code == 0 then
-        if same_holder(lock_holder(lock), h) then
-          n = n + 1
-          local grave = name .. ".stale." .. me.pid .. "." .. n
-          if lock_move(dir, name, grave) then
-            if same_holder(lock_holder(path_under(dir, grave)), h) then
-              print("queue: took over the lock " .. lock .. ": " .. stale)
-            elseif not lock_move(dir, grave, name) then
-              print("queue: WARNING: a takeover moved a live holder's lock aside and another run took the lock meanwhile; that holder stops before it writes")
-            end
-            if exists(path_under(dir, grave)) then attempt(lock_remove, path_under(dir, grave)) end
-          end
+    tries = tries + 1
+    local moved = false
+    local st = slot_state(dir, name, clock, LOCK_STALE_S)
+    if st.state == "gone" then moved = true end
+    if st.state == "stale" then
+      n = n + 1
+      if slot_take(dir, guard, me, clock) then
+        if same_holder(lock_holder(lock), get(st, "holder")) and slot_clear(dir, name, get(st, "holder"), me, n) then
+          print("queue: took over the lock " .. lock .. ": " .. st.why)
         end
-        attempt(lock_remove, guard)
+        moved = true
+        local why = slot_release(dir, guard, me, n)
+        if why ~= "" then print("queue: WARNING: the takeover guard: " .. why) end
       else
-        local s = attempt(lock_stat, guard)
-        if s.ok and t - s.value > TAKEOVER_STALE_S then attempt(lock_remove, guard) end
-        sleep(20)
-        waited = waited + 20
+        local gs = slot_state(dir, guard, clock, TAKEOVER_STALE_S)
+        if gs.state == "gone" then moved = true end
+        if gs.state == "stale" and slot_clear(dir, guard, get(gs, "holder"), me, n) then
+          print("queue: cleared the takeover guard " .. path_under(dir, guard) .. ": " .. gs.why)
+          moved = true
+        end
       end
-    elseif not gone then
-      if waited >= LOCK_WAIT_MS then
-        local by = "a run between its mkdir and its holder"
-        if h ~= nil then by = "pid " .. h.pid .. " since " .. date(h.at) end
-        remove_tree(path_under(dir, fresh))
-        fail("queue: " .. lock .. " is held by " .. by .. "; waited " .. (LOCK_WAIT_MS // 1000) .. " s; nothing changed")
+    end
+    if waited >= LOCK_WAIT_MS or tries > LOCK_TRIES then
+      local by = "a run taking over a stale lock"
+      if st.state == "live" then by = "pid " .. st.holder.pid .. " since " .. date(st.holder.at) end
+      for f in {name .. ".new." .. me.pid, guard .. ".new." .. me.pid} do
+        if exists(path_under(dir, f)) then attempt(lock_remove, path_under(dir, f)) end
       end
+      fail("queue: " .. lock .. " is held by " .. by .. "; waited " .. (waited // 1000) .. " s; nothing changed")
+    end
+    if not moved then
       sleep(LOCK_POLL_MS)
       waited = waited + LOCK_POLL_MS
     end
@@ -1153,7 +1200,28 @@ function test_commands(T, t)
   child_refused("add under a live, fresh lock", add_l, {"is held by pid 1", "waited 10 s"})
   check("a live lock is left alone", exists(lock_dir_of(lf)))
   check("the refused add changed nothing", #load_queue(lf).items == 2)
-  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops")
+  remove_tree(lock_dir_of(lf))
+  -- A stopped taker's guard: one with a gone holder is cleared; a bare
+  -- (empty) one, as older copies made it, is taken by the rename itself;
+  -- one a live run holds makes the add give up at LOCK_WAIT_MS, plainly,
+  -- not spin to a budget.
+  local guard = lock_dir_of(lf) .. ".takeover"
+  replace(path_under(lock_dir_of(lf), "holder"), gone_dd .. "\t1\t" .. t .. "\n")
+  replace(path_under(guard, "holder"), gone_dd .. "\t1\t" .. t .. "\n")
+  local gout = child_ok("add under a gone holder's lock and guard", add_l)
+  check("a gone taker's guard is cleared, then the lock", contains(gout, "cleared the takeover guard") and contains(gout, "took over the lock"))
+  replace(path_under(lock_dir_of(lf), "holder"), gone_dd .. "\t1\t" .. t .. "\n")
+  mkdir(guard)
+  gout = child_ok("add under a gone holder's lock and a bare guard", add_l)
+  check("a bare guard is taken and the lock cleared", contains(gout, "took over the lock") and not exists(guard))
+  replace(path_under(lock_dir_of(lf), "holder"), gone_dd .. "\t1\t" .. t .. "\n")
+  replace(path_under(guard, "holder"), "1\t" .. init[20] .. "\t" .. (t + 600) .. "\n")
+  local r = child(add_l)
+  check("a live run's guard makes the add give up plainly in about 10 s (exit " .. r.code .. ", " .. r.ms .. " ms)", r.code ~= 0 and contains(r.out, "a run taking over a stale lock; waited 10 s") and not contains(r.out, ": budget ") and r.ms < 20000)
+  check("the lock and guard adds wrote 2 items", #load_queue(lf).items == 4)
+  remove_tree(guard)
+  remove_tree(lock_dir_of(lf))
+  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops; a stopped taker's guard is cleared, and a live one's wait ends at 10 s")
 end
 
 -- N adds at once, as jobs, on one file: each exits 0, and the file holds N
