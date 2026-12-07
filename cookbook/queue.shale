@@ -866,9 +866,17 @@ function lock_check(held)
   end
 end
 
+-- The lock let go, by `slot_release`'s rename, once it is seen to name
+-- this run: "" or what went wrong. It never stops the run, since the
+-- command's work is done (or refused) by now, and its outcome stands.
 function lock_release(held)
-  lock_check(held)
-  remove_tree(held.lock)
+  local tries = 0
+  while not lock_names(held) do
+    tries = tries + 1
+    if tries > 20 then return held.lock .. " no longer names this run (pid " .. held.pid .. "): another run took it over; check the file's git log" end
+    sleep(50)
+  end
+  return slot_release(held.dir, held.name, held, 1)
 end
 
 -- The file's folder made a repo of its own (`git init`, no remote) when it
@@ -923,7 +931,8 @@ end
 function change_locked(file, cmd, A, t)
   local held = lock_take(file, t)
   local r = attempt(change, file, cmd, A, t, held)
-  lock_release(held)
+  local why = lock_release(held)
+  if why ~= "" then print("queue: WARNING: letting go of the lock: " .. why .. "; the command's own outcome stands") end
   if not r.ok then fail(r.error) end
   return r.value
 end
@@ -1221,7 +1230,18 @@ function test_commands(T, t)
   check("the lock and guard adds wrote 2 items", #load_queue(lf).items == 4)
   remove_tree(guard)
   remove_tree(lock_dir_of(lf))
-  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops; a stopped taker's guard is cleared, and a live one's wait ends at 10 s")
+  -- A release renames the lock aside and leaves nothing; one that finds
+  -- its lock gone warns, never stops.
+  local held = lock_take(lf, t)
+  check("an in-process take holds the lock", lock_names(held))
+  check("a release says nothing went wrong", lock_release(held) == "")
+  local lock_left = {}
+  for e in ls(T) do
+    if starts_with(e, "lock.txt.lock") then push(lock_left, e) end
+  end
+  check("a release leaves no lock folder (" .. join(lock_left, " ") .. ")", #lock_left == 0)
+  check("a release of a lock gone warns, not stops", contains(lock_release(held), "no longer names this run"))
+  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops; a stopped taker's guard is cleared, and a live one's wait ends at 10 s; a release leaves nothing, and one whose lock is gone warns")
 end
 
 -- N adds at once, as jobs, on one file: each exits 0, and the file holds N
