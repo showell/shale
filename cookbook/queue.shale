@@ -19,7 +19,7 @@
 --       body=What, where, what done means.\nA second line.
 --   shale cookbook:queue.shale do=update id=q12 value=4 deadline_hours=none
 --   shale cookbook:queue.shale do=link id=q12 blocked_by=q7,q9
---   shale cookbook:queue.shale do=done id=q12          (force=1 past dependents)
+--   shale cookbook:queue.shale do=done id=q12          (force=1 past open children)
 --   shale cookbook:queue.shale do=mode mode=sleeping hours=6
 --   shale cookbook:queue.shale do=mode                 (prints the mode)
 --   shale cookbook/queue.shale self_test=1             (from Shale's root)
@@ -64,8 +64,9 @@
 -- the remedies, in order: the cheap items that block nothing, the expired
 -- ones, and consolidating. Past WARN_OVER open, every command warns.
 --
--- **Done** refuses an item others name as parent or blocker, naming them;
--- `force=1` closes it and takes its id out of theirs.
+-- **Done** of a blocker unblocks the items it blocks, naming them, since
+-- finishing it is how they unblock. Done of a parent with open children
+-- is refused, naming them; `force=1` closes it and leaves them parentless.
 --
 -- **Ranking** (`list`, `next`): score = value / weighted expense, weighted
 -- expense = 1 + the WEIGHTS of the mode times attention, tokens and box.
@@ -633,24 +634,34 @@ function link_item(file, q, A)
   return it.id .. " blocked by " .. join(it.blocked_by, " ")
 end
 
--- The commit's words; stops on dependents unless `force`.
+-- The commit's words. Finishing a blocker is how its dependents unblock, so
+-- it is dropped from their `blocked-by` and said; a parent with open
+-- children stops unless `force`, since its children's work isn't done.
 function done_item(q, A)
   local id = get(A, "id", "")
   local it = find_item(q, id)
-  local d = dependents(q, id)
+  local children = {}
+  local unblocked = {}
+  for o in q.items do
+    if o.parent == id then push(children, o.id) end
+    if has_item(o.blocked_by, id) then push(unblocked, o.id) end
+  end
   local said = "done " .. id .. ": " .. it.title
-  if #d > 0 then
-    if get(A, "force", "") ~= "1" then fail("queue: " .. id .. " is named as parent or blocker by " .. join(d, " ") .. ": close or relink those first, or give force=1") end
+  if #children > 0 then
+    if get(A, "force", "") ~= "1" then fail("queue: " .. id .. " is the parent of " .. join(children, " ") .. ", still open: close those first, or give force=1") end
     for o in q.items do
       if o.parent == id then o.parent = "" end
-      local keep = {}
-      for b in o.blocked_by do
-        if b ~= id then push(keep, b) end
-      end
-      o.blocked_by = keep
     end
-    said = said .. " (forced; dropped from " .. join(d, " ") .. ")"
+    said = said .. " (forced; " .. join(children, " ") .. " lose their parent)"
   end
+  for o in q.items do
+    local keep = {}
+    for b in o.blocked_by do
+      if b ~= id then push(keep, b) end
+    end
+    o.blocked_by = keep
+  end
+  if #unblocked > 0 then said = said .. " (unblocks " .. join(unblocked, " ") .. ")" end
   local left = {}
   for o in q.items do
     if o.id ~= id then push(left, o) end
@@ -1208,7 +1219,7 @@ function test_commands(T, t)
   check("mode engaged while engaged changes nothing", contains(child_ok("mode engaged", {"do=mode", "file=" .. f, "mode=engaged"}), "nothing changed"))
   child_refused("link blocked_by=none", {"do=link", "file=" .. f, "id=q3", "blocked_by=none"}, {"link only adds blockers", "do=update id=q3 blocked_by=none"})
   child_ok("link q3", {"do=link", "file=" .. f, "id=q3", "blocked_by=q2"})
-  child_refused("done q1 with dependents", {"do=done", "file=" .. f, "id=q1"}, {"q2 q3", "force=1"})
+  child_refused("done q1 with an open child", {"do=done", "file=" .. f, "id=q1"}, {"the parent of q3", "force=1"})
   child_ok("done q1 forced", {"do=done", "file=" .. f, "id=q1", "force=1"})
   local left = load_queue(f)
   check("done q1 left 2 items", #left.items == 2)
@@ -1229,7 +1240,16 @@ function test_commands(T, t)
   local log = git_log(T, {n = 20})
   check("each deps change is committed (" .. #log .. " commits in all)", #log == 10)
   check("a commit names the action and id", contains(log[1].subject, "queue: mode sleeping") and contains(log[2].subject, "queue: done q3"))
-  print("queue self_test: commands: add, link, update, show, next, list and mode work; a long body survives; done with dependents is refused and passes with force")
+  print("queue self_test: commands: add, link, update, show, next, list and mode work; a long body survives; done with an open child is refused and passes with force")
+  -- Done of a pure blocker needs no force: it unblocks what it blocked.
+  local bf = path_under(T, "blocker.txt")
+  local b1 = {"do=add", "file=" .. bf, "title=The blocker", "kind=owed", "value=3", "attention=1", "tokens=0", "box=0", "deadline_hours=none"}
+  child_ok("add the blocker", b1)
+  local b2 = {"do=add", "file=" .. bf, "title=Waits on it", "kind=owed", "value=3", "attention=1", "tokens=0", "box=0", "deadline_hours=none", "blocked_by=q1"}
+  child_ok("add the blocked", b2)
+  check("done of a blocker says what it unblocks", contains(child_ok("done the blocker", {"do=done", "file=" .. bf, "id=q1"}), "unblocks q2"))
+  check("done of a blocker unblocks it", #find_item(load_queue(bf), "q2").blocked_by == 0)
+  print("queue self_test: done of a blocker unblocks what it blocked, with no force")
   -- The lock: a gone holder and an old one are taken over; a live one waits, then stops.
   local lf = path_under(T, "lock.txt")
   local gone = must(run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096}))
