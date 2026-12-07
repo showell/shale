@@ -73,12 +73,21 @@ end
 
 -- Asks `remote` for each local tag that holds one of `ref`'s commits on no
 -- remote branch, and records what it has (above). `repo` is the checkout's
--- Shale path, `dir_os` its OS path. Gives a line a tag, `parked/x: origin
+-- Shale path, `dir_os` its OS path; `repo` nil for a repository no Shale
+-- path names (a submodule's, in a worktree's admin folder), whose remote's
+-- URL is then read here to say whether it goes over ssh. Gives a line a tag, `parked/x: origin
 -- has it` or `parked/x: not on origin` (or git's words, for a fetch that
 -- failed for another reason).
 function tags_record(repo, dir_os, remote, ref)
   local said = {}
-  local over_ssh = git_remote_over_ssh(repo, remote, false)
+  local over_ssh = false
+  if repo == nil then
+    for u in lines(tags_git(dir_os, {"remote", "get-url", "--all", remote}).out) do
+      if starts_with(u, "ssh://") or re_find(u, "^[^/:]+@[^/:]+:") ~= nil then over_ssh = true end
+    end
+  else
+    over_ssh = git_remote_over_ssh(repo, remote, false)
+  end
   for t in tags_unpushed(dir_os, ref).tags do
     local record = TAGS_RECORDS .. remote .. "/" .. t
     tags_git_ok(dir_os, {"update-ref", "-d", record})

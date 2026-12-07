@@ -47,7 +47,10 @@
 --    deinitialized ones too, which `git submodule status` passes by) has
 --    every commit its HEAD and its refs reach (`git rev-list --all`:
 --    branches, tags, stash and the rest, but its remote-tracking refs)
---    on a remote, and no linked worktree of its own (`<repo>/worktrees/`,
+--    on a remote (a remote's branch, or a remote's tag by
+--    `remote_tags.shale`'s rule: each of its remotes asked for the local
+--    tags that hold such a commit, as an upstream release tag on a commit
+--    no branch holds is; a tag only local still blocks), and no linked worktree of its own (`<repo>/worktrees/`,
 --    which would be stranded), so nothing that goes with the admin folder
 --    is anywhere alone. A commit only a reflog holds is not looked for: one amended
 --    or reset away is taken as dropped. **A submodule commit on none of its own remotes** is
@@ -375,7 +378,7 @@ end
 -- its own remotes is on a remote of another clone of its project, by the
 -- rule of the header's step 3: `{ok, said}`, `said` the clones that hold
 -- them, or why none does.
-function sub_alone_elsewhere(sub_os, url, places)
+function sub_alone_elsewhere(sub_os, url, places, tips)
   if url == "" then return {ok = false, said = "`.gitmodules` gives it no URL, so no other clone of it is known"} end
   local clones = project_clones(places, url_project(url))
   if #clones == 0 then return {ok = false, said = "no other clone of " .. url .. " (one borrowing no objects) is in " .. join(places, " or ")} end
@@ -396,28 +399,59 @@ function sub_alone_elsewhere(sub_os, url, places)
     end
     c.nots = nots
   end
-  local tips = {trim(git_ok(sub_os, {"rev-parse", "HEAD"}).out)}
-  for l in lines(git_ok(sub_os, {"for-each-ref", "--format=%(refname) %(objectname)"}).out) do
-    local ws = words(l)
-    if #ws == 2 and not starts_with(ws[1], "refs/remotes/") then push(tips, ws[2]) end
-  end
   local by = {}
-  for tip in unique(tips) do
-    if parse_int(trim(git_ok(sub_os, {"rev-list", "--count", tip, "--not", "--remotes"}).out)) > 0 then
-      local held = ""
-      for c in clones do
-        if held == "" and #c.nots > 0 then
-          local argv = {"rev-list", "--count", tip, "--not"}
-          for n in c.nots do push(argv, n) end
-          local r = git(c.os, argv)
-          if r.code == 0 and parse_int(trim(r.out)) == 0 then held = join(c.remotes, ", ") .. " of " .. c.os end
+  for tip in tips do
+    local held = ""
+    for c in clones do
+      -- The tip must be in the clone; then each remote of the project is
+      -- asked for the tags that hold its commits (`remote_tags.shale`),
+      -- and its branches and recorded tags alone count.
+      if held == "" and #c.nots > 0 and git(c.os, {"cat-file", "-e", tip .. "^{commit}"}).code == 0 then
+        local argv = {"rev-list", "--count", tip, "--not"}
+        for n in c.nots do push(argv, n) end
+        for r in c.remotes do
+          tags_record(c.path, c.os, r, tip)
+          push(argv, "--glob=" .. TAGS_RECORDS .. r .. "/*")
         end
+        local r = git(c.os, argv)
+        if r.code == 0 and parse_int(trim(r.out)) == 0 then held = join(c.remotes, ", ") .. " of " .. c.os end
       end
-      if held == "" then return {ok = false, said = "nor on a remote of the other clones of " .. url .. " (" .. join(judged, ", ") .. ")"} end
-      push(by, held)
     end
+    if held == "" then return {ok = false, said = "nor on a remote of the other clones of " .. url .. " (" .. join(judged, ", ") .. ")"} end
+    push(by, held)
   end
   return {ok = true, said = join(unique(by), ", ")}
+end
+
+-- The tips of the repository at `g` with commits on none of its remotes'
+-- branches: its HEAD and each ref not a remote's (nor a record of one's
+-- tag), by object name.
+function alone_tips(g)
+  local tips = {trim(git_ok(g, {"rev-parse", "HEAD"}).out)}
+  for l in lines(git_ok(g, {"for-each-ref", "--format=%(refname) %(objectname)"}).out) do
+    local ws = words(l)
+    if #ws == 2 and not starts_with(ws[1], "refs/remotes/") and not starts_with(ws[1], TAGS_RECORDS) then push(tips, ws[2]) end
+  end
+  local alone = {}
+  for tip in unique(tips) do
+    if parse_int(trim(git_ok(g, {"rev-list", "--count", tip, "--not", "--remotes"}).out)) > 0 then push(alone, tip) end
+  end
+  return alone
+end
+
+-- Which of `tips` in the repository `g` a tag of one of its own remotes
+-- holds wholly, by `remote_tags.shale`'s rule (each remote asked, its
+-- tags recorded, `tags_cover` read): `{left, said}`, `left` the tips
+-- still alone, `said` the tags that hold the rest.
+function own_tags_cover(g, tips)
+  local left = {}
+  local said = {}
+  for tip in tips do
+    for r in git_remotes(g) do tags_record(nil, g, r, tip) end
+    local c = tags_cover(g, tip)
+    if c.alone == 0 then push(said, c.said) else push(left, tip) end
+  end
+  return {left = left, said = join(unique(said), ", ")}
 end
 
 -- The lane's initialized submodules, when it holds any, checked as the
@@ -469,11 +503,17 @@ function submodule_check(lane_os, repo_os, branch, base, places)
       local wts = entries(g .. "/worktrees")
       if #wts > 0 then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has " .. #wts .. " linked worktree(s) of its own (" .. join(wts, ", ") .. "), whose repository would go with it" .. stop) end
     end
-    local alone = parse_int(trim(git_ok(g, {"rev-list", "--count", "--all", "--not", "--remotes"}).out))
+    local alone = parse_int(trim(git_ok(g, {"rev-list", "--count", "--exclude=" .. TAGS_RECORDS .. "*", "--all", "--not", "--remotes"}).out))
     if alone > 0 then
-      local e = sub_alone_elsewhere(g, gitmodules_url(rp.parent, rp.name), places)
-      if not e.ok then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has " .. commits(alone) .. " on no remote of its own, " .. e.said .. stop) end
-      push(elsewhere, rp.label .. "'s " .. commits(alone) .. " on " .. e.said)
+      local own = own_tags_cover(g, alone_tips(g))
+      local on = {}
+      if own.said ~= "" then push(on, own.said) end
+      if #own.left > 0 then
+        local e = sub_alone_elsewhere(g, gitmodules_url(rp.parent, rp.name), places, own.left)
+        if not e.ok then fail("remove_lane: " .. lane_os .. ": " .. why .. "its submodule " .. rp.label .. " has " .. commits(alone) .. " on no remote branch of its own nor a tag of one, " .. e.said .. stop) end
+        push(on, e.said)
+      end
+      push(elsewhere, rp.label .. "'s " .. commits(alone) .. " on " .. join(on, " and "))
     end
   end
   local held = ""
@@ -774,6 +814,16 @@ function self_test()
   git_ok(sibling, {"fetch", "-q", "origin"})
   git_ok(stale, {"push", "-q", "origin", "--delete", "stale"})
   git_ok(stale, {"checkout", "-q", "-"})
+  -- multi-reltag: the project has a release tag on a commit no branch of
+  -- it holds, and lib has fetched it.
+  git_ok(U, {"checkout", "-q", "-b", "release"})
+  commit_file(U, "release.txt", "a release")
+  git_ok(U, {"tag", "-a", "-m", "release", "v-rel"})
+  git_ok(U, {"checkout", "-q", "main"})
+  git_ok(U, {"branch", "-q", "-D", "release"})
+  git_ok(W, {"worktree", "add", "-q", "-b", "multi-reltag", Los .. "/multi-reltag"})
+  git_ok(Los .. "/multi-reltag", {"-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q", "lib"})
+  git_ok(Los .. "/multi-reltag/lib", {"fetch", "-q", "--tags", "origin"})
 
   local a = attempt(remove_lane, {root = L, dir = "unpushed", env = env, clones = clones})
   expect("unpushed: refused", a.ok, false)
@@ -851,13 +901,13 @@ function self_test()
 
   local ahead_fork = attempt(remove_lane, {root = L, dir = "subs-fork-ahead", env = env, clones = clones})
   expect("subs-fork-ahead: refused", ahead_fork.ok, false)
-  expect("subs-fork-ahead: the refusal names the clones looked in", contains(ahead_fork.error, "its submodule lib has 2 commits on no remote of its own, nor on a remote of the other clones of " .. F .. " (" .. sibling .. "'s fork); nothing removed"), true)
+  expect("subs-fork-ahead: the refusal names the clones looked in", contains(ahead_fork.error, "its submodule lib has 2 commits on no remote branch of its own nor a tag of one, nor on a remote of the other clones of " .. F .. " (" .. sibling .. "'s fork); nothing removed"), true)
   expect("subs-fork-ahead: still there", exists(L .. "/subs-fork-ahead/lib/subs-fork-ahead-lib-2.txt"), true)
   print("refused as it should be: " .. ahead_fork.error)
 
   local alone = attempt(remove_lane, {root = L, dir = "subs-alone", env = env, clones = clones})
   expect("subs-alone: refused", alone.ok, false)
-  expect("subs-alone: the refusal names the submodule's commit", contains(alone.error, "its submodule lib has 1 commit on no remote of its own, nor on a remote of the other clones of " .. U .. " (" .. sibling .. "'s origin); nothing removed"), true)
+  expect("subs-alone: the refusal names the submodule's commit", contains(alone.error, "its submodule lib has 1 commit on no remote branch of its own nor a tag of one, nor on a remote of the other clones of " .. U .. " (" .. sibling .. "'s origin); nothing removed"), true)
   expect("subs-alone: still there", exists(L .. "/subs-alone/lib/lib.txt"), true)
   expect("subs-alone: its branch on origin kept", git(Tos .. "/super.git", {"rev-parse", "-q", "--verify", "refs/heads/subs-alone"}).code == 0, true)
   print("refused as it should be: " .. alone.error)
@@ -870,11 +920,16 @@ function self_test()
     print("refused as it should be: " .. r.error)
     push(multi, r.error)
   end
-  expect("multi-deinit: the refusal names lib2", contains(multi[1], "it holds 2 submodule repositories (1 initialized), which git removes only by `--force`, and its submodule lib2 has 1 commit on no remote of its own"), true)
-  expect("multi-tag: the refusal names lib", contains(multi[2], "and its submodule lib has 1 commit on no remote of its own"), true)
+  expect("multi-deinit: the refusal names lib2", contains(multi[1], "it holds 2 submodule repositories (1 initialized), which git removes only by `--force`, and its submodule lib2 has 1 commit on no remote branch of its own nor a tag of one"), true)
+  expect("multi-tag: the refusal names lib", contains(multi[2], "and its submodule lib has 1 commit on no remote branch of its own nor a tag of one"), true)
   expect("multi-subwt: the refusal names the worktree", contains(multi[3], "and its submodule lib has 1 linked worktree(s) of its own (subwt/)"), true)
-  expect("multi-shared: sib-shared not counted", contains(multi[4], "and its submodule lib has 1 commit on no remote of its own, nor on a remote of the other clones of " .. U .. " (" .. sibling .. "'s origin)"), true)
-  expect("multi-stale: the stale ref not counted", contains(multi[5], "and its submodule lib has 1 commit on no remote of its own, nor on a remote of the other clones of " .. U .. " (" .. sibling .. "'s origin)"), true)
+  expect("multi-shared: sib-shared not counted", contains(multi[4], "and its submodule lib has 1 commit on no remote branch of its own nor a tag of one, nor on a remote of the other clones of " .. U .. " (" .. sibling .. "'s origin)"), true)
+  expect("multi-stale: the stale ref not counted", contains(multi[5], "and its submodule lib has 1 commit on no remote branch of its own nor a tag of one, nor on a remote of the other clones of " .. U .. " (" .. sibling .. "'s origin)"), true)
+
+  local reltag = remove_lane({root = L, dir = "multi-reltag", env = env, clones = clones})
+  expect("multi-reltag: gone", exists(L .. "/multi-reltag"), false)
+  expect("multi-reltag: the outcome names the tag", contains(reltag, "each commit on a remote (lib's 1 commit on origin's tag v-rel)"), true)
+  print(reltag)
 
   local subs = remove_lane({root = L, dir = "subs-merged", env = env, clones = clones})
   expect("subs-merged: gone", exists(L .. "/subs-merged"), false)
@@ -898,7 +953,7 @@ function self_test()
   print(solo)
 
   remove_tree(T)
-  print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a tag alone holds, one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane removed with its branch here and on origin; a pushed, unmerged lane removed and its branch kept; a rebased lane removed with its branch on both sides; a partly picked lane's branch kept; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
+  print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a local tag alone holds (and one whose commit its remote's tag holds removed), one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane removed with its branch here and on origin; a pushed, unmerged lane removed and its branch kept; a rebased lane removed with its branch on both sides; a partly picked lane's branch kept; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
   return nil
 end
 
