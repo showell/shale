@@ -17,6 +17,7 @@
 --       parent=q3                  (optional)
 --       blocked_by=q7,q9           (optional)
 --       priority=high              (optional: high or normal, the default)
+--       holder=agent:i64-items     (optional: me, maintainer, agent:<lane>, none)
 --       body=What, where, what done means.\nA second line.
 --   shale cookbook:queue.shale --args-stdin      (an owed ack, one step)
 --       do=owe
@@ -52,6 +53,7 @@
 --   parent: q3
 --   blocked-by: q7 q9
 --   priority: high
+--   holder: agent:i64-items
 --   added: 2026-12-07T07:40:00Z
 --   What, where (paths, branches), what done means: body lines to the
 --   next blank line.
@@ -61,12 +63,19 @@
 -- order, each present (`deadline: none`, `parent: none`, `blocked-by:
 -- none`), except the optional ones, written only away from their default
 -- and refused at it, so a file older than them reads and writes back byte
--- for byte: `priority: high` (normal is the default). Then its body, then
--- one blank line before the next item. `kind` is
+-- for byte: `priority: high` (normal is the default) and `holder:` (none
+-- is the default). Then its body, then one blank line before the next
+-- item. `kind` is
 -- `owed` (owed to the maintainer), `housekeeping`, or `reconcile` (an
 -- agent's report to act on); `value` 1-5; each expense 0-5. A parent or
 -- blocker names an open item of the file, never the item itself, and no
 -- chain of them loops.
+--
+-- **The holder** says whom an item waits on: `me` (the orchestrating
+-- agent, at work on it), `maintainer` (it waits on the maintainer), or
+-- `agent:<lane>` (an agent's lane has it); no holder is anyone's to take.
+-- `list` shows it; `next` skips items an agent or the maintainer holds.
+-- When an agent finishes, `do=update id=q12 holder=me` (or `none`).
 --
 -- **The cap**: at most CAP open items. Adding past it stops the run with
 -- the remedies, in order: the cheap items that block nothing, the expired
@@ -91,7 +100,7 @@
 -- deadline; past it, the item is EXPIRED (and keeps NEAR_MOST). While
 -- sleeping, an `owed` item due after the sleep (or never) is scaled by
 -- OWED_LATER_WHILE_SLEEPING: it can wait for the maintainer to wake. `next`
--- skips blocked items. An expired or missing mode reads as `engaged`. Scores
+-- skips blocked items and items held elsewhere. An expired or missing mode reads as `engaged`. Scores
 -- are integers in thousandths (Shale has no fractions), printed as `1.250`.
 --
 -- **The lock**: a writer takes `<file>.lock`, a folder holding `holder`:
@@ -140,9 +149,9 @@ const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", 
 
 -- Which launch values each command takes, beside `do` and `file`.
 const COMMAND_ARGS = {
-  add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "body"},
+  add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "holder", "body"},
   owe = {"what"},
-  update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "body"},
+  update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "holder", "body"},
   done = {"id", "force"},
   link = {"id", "blocked_by"},
   list = {},
@@ -468,7 +477,7 @@ function queue_command(file, A, t)
     if cmd == "next" then
       local r = next_row(q, t)
       if r == nil then
-        print("queue: nothing unblocked (" .. #q.items .. " open)")
+        print("queue: nothing unblocked and not held by an agent or the maintainer (" .. #q.items .. " open)")
       else
         print_item(q, r.item, t)
       end
@@ -486,7 +495,7 @@ function launch_args()
     value = arg("value", ""), attention = arg("attention", ""), tokens = arg("tokens", ""), box = arg("box", ""),
     deadline_hours = arg("deadline_hours", ""), parent = arg("parent", ""), blocked_by = arg("blocked_by", ""),
     body = arg("body", ""), id = arg("id", ""), force = arg("force", ""), mode = arg("mode", ""), hours = arg("hours", ""),
-    what = arg("what", ""), priority = arg("priority", ""),
+    what = arg("what", ""), priority = arg("priority", ""), holder = arg("holder", ""),
   }
   all["do"] = arg("do", "")
   local A = {}
@@ -583,7 +592,8 @@ added: 2026-12-07T07:41:00Z
 
 -- OLD_SAMPLE with every optional field set.
 function new_sample()
-  return substitute(OLD_SAMPLE, "blocked-by: q3\n", "blocked-by: q3\npriority: high\n")
+  local s = substitute(OLD_SAMPLE, "blocked-by: q3\n", "blocked-by: q3\npriority: high\nholder: agent:i64-items\n")
+  return substitute(s, "added: 2026-12-07T07:41:00Z\n", "holder: maintainer\nadded: 2026-12-07T07:41:00Z\n")
 end
 
 function test_format(t)
@@ -612,6 +622,11 @@ function test_format(t)
   check("q12 reads priority high, q3 normal", nq.items[2].priority == "high" and nq.items[1].priority == "normal")
   stops_with("priority: normal written out", "bad.txt", substitute(fresh, "priority: high", "priority: normal"), "bad.txt:20: priority is `normal`, not high (normal is the default")
   stops_with("priority: urgent", "bad.txt", substitute(fresh, "priority: high", "priority: urgent"), "bad.txt:20: priority is `urgent`")
+  check("q12 reads holder agent:i64-items, q7 maintainer, q3 none", nq.items[2].holder == "agent:i64-items" and nq.items[3].holder == "maintainer" and nq.items[1].holder == "")
+  stops_with("holder: none written out", "bad.txt", substitute(fresh, "holder: maintainer", "holder: none"), "bad.txt:33: holder is `none`: none is the default")
+  stops_with("holder: a name", "bad.txt", substitute(fresh, "holder: maintainer", "holder: someone"), "bad.txt:33: holder is `someone`: give me, maintainer, or agent:<lane>")
+  stops_with("holder: agent: with no lane", "bad.txt", substitute(fresh, "holder: agent:i64-items", "holder: agent:"), "bad.txt:21: holder is `agent:`")
+  stops_with("holder before priority", "bad.txt", substitute(fresh, "priority: high\nholder: agent:i64-items\n", "holder: agent:i64-items\npriority: high\n"), "bad.txt:21: expected `added: ...`")
   stops_with("priority before blocked-by", "bad.txt", substitute(fresh, "blocked-by: q3\npriority: high\n", "priority: high\nblocked-by: q3\n"), "bad.txt:19: expected `blocked-by: ...`")
   -- An expired sleeping mode reads as engaged.
   check("the sample sleeps before its until", effective_mode(q, seconds("2026-12-07T13:00:00Z")) == "sleeping")
@@ -895,7 +910,23 @@ function test_fields(T, t)
   child_ok("update priority=normal", {"do=update", "file=" .. f, "id=q2", "priority=normal"})
   check("priority=normal drops the line", not contains(read(f), "priority:"))
   check("next is the cheap item again", contains(child_ok("next, both normal", {"do=next", "file=" .. f}), "## q1 "))
-  print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused")
+  -- The holder: an agent's or the maintainer's item is shown and skipped by next; me is not.
+  child_ok("hold q1 by an agent", {"do=update", "file=" .. f, "id=q1", "holder=agent:i64-items"})
+  check("holder is written", contains(read(f), "holder: agent:i64-items\nadded: "))
+  check("list shows the holder", re_find(child_ok("list with a holder", {"do=list", "file=" .. f}), "\nq1 .*agent:i64-items") ~= nil)
+  check("next skips the agent's item", contains(child_ok("next past an agent's item", {"do=next", "file=" .. f}), "## q2 "))
+  child_ok("hold q2 by the maintainer", {"do=update", "file=" .. f, "id=q2", "holder=maintainer"})
+  check("next with both held says so", contains(child_ok("next, all held", {"do=next", "file=" .. f}), "nothing unblocked and not held by an agent or the maintainer (2 open)"))
+  child_ok("hold q1 by me", {"do=update", "file=" .. f, "id=q1", "holder=me"})
+  check("next takes my own item", contains(child_ok("next, mine", {"do=next", "file=" .. f}), "## q1 "))
+  child_ok("add with a holder", {"do=add", "file=" .. f, "title=Held from the start", "kind=reconcile", "value=1", "attention=0", "tokens=0", "box=0", "deadline_hours=none", "holder=agent:wasm-join-slice"})
+  check("an add takes holder=", find_item(load_queue(f), "q3").holder == "agent:wasm-join-slice")
+  child_refused("holder=a name", {"do=update", "file=" .. f, "id=q1", "holder=someone"}, {"holder=someone: give me, maintainer, or agent:<lane>", "or none"})
+  child_refused("holder=agent:", {"do=update", "file=" .. f, "id=q1", "holder=agent:"}, {"holder=agent:: give me"})
+  child_refused("holder=agent:Upper", {"do=update", "file=" .. f, "id=q1", "holder=agent:Upper"}, {"holder=agent:Upper: give me"})
+  child_ok("holder=none", {"do=update", "file=" .. f, "id=q1", "holder=none"})
+  check("holder=none drops the line", find_item(load_queue(f), "q1").holder == "" and not contains(read(f), "holder: me"))
+  print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused; holder= is written, listed, skipped by next unless me, and cleared; a name, agent: and agent:Upper are refused")
 end
 
 function self_test(t)
