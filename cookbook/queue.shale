@@ -830,6 +830,7 @@ end
 
 -- One changing command, under the lock: what it says.
 function change(file, cmd, A, t, held)
+  local before = read_or(file, "")
   local q = load_queue(file)
   local msg = ""
   if cmd == "add" then
@@ -843,6 +844,10 @@ function change(file, cmd, A, t, held)
     msg = done_item(q, A)
   else
     msg = set_mode(q, A, t)
+  end
+  if render_queue(q) == before then
+    print("queue: nothing changed (" .. msg .. "): nothing written or committed")
+    return msg
   end
   lock_check(held)
   write_queue(file, q, msg)
@@ -1092,6 +1097,9 @@ function test_commands(T, t)
   check("next is not the blocked q2", not contains(nx, "## q2 "))
   child_ok("update q3", {"do=update", "file=" .. f, "id=q3", "value=5", "deadline_hours=none"})
   check("update set q3's value", find_item(load_queue(f), "q3").value == 5)
+  check("an update to the same value changes nothing", contains(child_ok("update q3 again", {"do=update", "file=" .. f, "id=q3", "value=5"}), "nothing changed"))
+  check("mode engaged while engaged changes nothing", contains(child_ok("mode engaged", {"do=mode", "file=" .. f, "mode=engaged"}), "nothing changed"))
+  check("link blocked_by=none changes nothing", contains(child_ok("link none", {"do=link", "file=" .. f, "id=q3", "blocked_by=none"}), "nothing changed"))
   child_ok("link q3", {"do=link", "file=" .. f, "id=q3", "blocked_by=q2"})
   child_refused("done q1 with dependents", {"do=done", "file=" .. f, "id=q1"}, {"q2 q3", "force=1"})
   child_ok("done q1 forced", {"do=done", "file=" .. f, "id=q1", "force=1"})
