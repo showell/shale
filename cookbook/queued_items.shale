@@ -1,5 +1,5 @@
 -- The queue's file format, its ranking and its changes in memory, for
--- cookbook/queue.shale (`use("./queue_format.shale")`), whose header
+-- cookbook/queue.shale (`use("./queued_items.shale")`), whose header
 -- documents them; split out because the recipe passed Shale's 64 KiB
 -- source budget. Functions and consts only: the lock, the write, the
 -- commands and the self-test are the recipe's.

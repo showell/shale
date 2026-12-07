@@ -143,10 +143,10 @@
 --
 -- The format, the ranking (CAP, WEIGHTS and the other constants named
 -- above) and the changes in memory live in its library,
--- cookbook/queue_format.shale, since one file passed Shale's 64 KiB source
+-- cookbook/queued_items.shale, since one file passed Shale's 64 KiB source
 -- budget; the lock, the write, the commands and the self-test live here.
 
-use("./queue_format.shale")
+use("./queued_items.shale")
 
 const LOCK_WAIT_MS = 10000
 const LOCK_POLL_MS = 250
