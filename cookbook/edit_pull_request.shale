@@ -15,7 +15,7 @@
 -- pull request up and prints the exact command, changing nothing. Then run
 -- it again without `dry`.
 --
---   shale cookbook:edit_pull_request.shale repo=Pixelsprout/rocco-engine number=95 body=build:lanes/rocco-pr95-body.md dry=1
+--   shale cookbook:edit_pull_request.shale repo=Pixelsprout/rocco-engine number=95 body=build:scratch/pr95/body.md dry=1
 --
 -- A title has spaces, so it goes on stdin:
 --

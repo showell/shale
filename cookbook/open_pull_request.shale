@@ -14,7 +14,7 @@
 --   base=main
 --   head=showell:firefox-wgsl-and-sky-blend
 --   title=Fix the sky blend in Firefox's WebGPU
---   body=build:lanes/rocco-pr1-body.md
+--   body=build:scratch/pr1/body.md
 --   dry=1
 --   ARGS
 --

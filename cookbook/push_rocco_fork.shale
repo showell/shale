@@ -8,7 +8,7 @@
 -- `git_push`'s, so over ssh it runs unconfined, held there to the remotes
 -- file (~/.config/shale/remotes).
 --
---   cd ~/showell_repos && shale cookbook:push_rocco_fork.shale dir=build:lanes/rocco-firefox branch=firefox-fixes
+--   cd ~/showell_repos && shale cookbook:push_rocco_fork.shale dir=build:lanes/<lane> branch=<branch>
 --
 -- `dir` is the checkout, through a mount; `branch` is a local branch, pushed
 -- to the branch of the same name on the fork.
