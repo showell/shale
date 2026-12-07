@@ -928,8 +928,29 @@ function change(file, cmd, A, t, held)
   return msg
 end
 
+-- The folders stopped runs left beside the lock (`<lock>.new.<pid>`,
+-- `.stale.<pid>.<n>`, `.gone.<pid>.<n>`, and the guard's own), removed when
+-- their pid's process is gone; called while holding the lock.
+function clean_leftovers(held)
+  local cleaned = 0
+  local prefix = held.name .. "."
+  for e in ls(held.dir) do
+    if starts_with(e, prefix) and e ~= held.name .. ".takeover" then
+      local rest = sub(e, #prefix + 1)
+      if starts_with(rest, "takeover.") then rest = sub(rest, 10) end
+      local parts = split(rest, ".")
+      local kind_ok = parts[1] == "new" or parts[1] == "stale" or parts[1] == "gone"
+      if kind_ok and #parts >= 2 and parse_int(parts[2]) ~= nil and parts[2] ~= held.pid and proc_fields(parts[2]) == nil then
+        if attempt(lock_remove, path_under(held.dir, e)).ok then cleaned = cleaned + 1 end
+      end
+    end
+  end
+  if cleaned > 0 then print("queue: cleaned " .. cleaned .. " lock folders that stopped runs left") end
+end
+
 function change_locked(file, cmd, A, t)
   local held = lock_take(file, t)
+  clean_leftovers(held)
   local r = attempt(change, file, cmd, A, t, held)
   local why = lock_release(held)
   if why ~= "" then print("queue: WARNING: letting go of the lock: " .. why .. "; the command's own outcome stands") end
@@ -1230,6 +1251,15 @@ function test_commands(T, t)
   check("the lock and guard adds wrote 2 items", #load_queue(lf).items == 4)
   remove_tree(guard)
   remove_tree(lock_dir_of(lf))
+  -- Folders a stopped run left beside the lock are cleaned by the next
+  -- writer; a live run's are left.
+  for e in {"lock.txt.lock.new." .. gone_dd, "lock.txt.lock.stale." .. gone_dd .. ".3", "lock.txt.lock.takeover.gone." .. gone_dd .. ".1", "lock.txt.lock.new.1"} do
+    replace(path_under(path_under(T, e), "holder"), "x\n")
+  end
+  check("a writer cleans 3 stopped runs' lock folders", contains(child_ok("add beside leftovers", add_l), "cleaned 3 lock folders"))
+  check("the stopped runs' folders are gone", not exists(path_under(T, "lock.txt.lock.new." .. gone_dd)) and not exists(path_under(T, "lock.txt.lock.stale." .. gone_dd .. ".3")) and not exists(path_under(T, "lock.txt.lock.takeover.gone." .. gone_dd .. ".1")))
+  check("a live run's folder is left", exists(path_under(T, "lock.txt.lock.new.1")))
+  remove_tree(path_under(T, "lock.txt.lock.new.1"))
   -- A release renames the lock aside and leaves nothing; one that finds
   -- its lock gone warns, never stops.
   local held = lock_take(lf, t)
@@ -1241,7 +1271,7 @@ function test_commands(T, t)
   end
   check("a release leaves no lock folder (" .. join(lock_left, " ") .. ")", #lock_left == 0)
   check("a release of a lock gone warns, not stops", contains(lock_release(held), "no longer names this run"))
-  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops; a stopped taker's guard is cleared, and a live one's wait ends at 10 s; a release leaves nothing, and one whose lock is gone warns")
+  print("queue self_test: lock: a gone holder and an old lock are taken over; a live fresh one waits 10 s and stops; a stopped taker's guard is cleared, and a live one's wait ends at 10 s; a writer cleans stopped runs' leftovers; a release leaves nothing, and one whose lock is gone warns")
 end
 
 -- N adds at once, as jobs, on one file: each exits 0, and the file holds N
