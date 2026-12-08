@@ -1,0 +1,40 @@
+-- This recipe inventories every closure passed to a named Roc function and
+-- classes each by how hard it is to turn into a tag, the first two passes of
+-- defunctionalization (Reynolds 1972): each closure becomes a tag, its
+-- captured variables the tag's payload (a record whose fields are named
+-- after them, so the body moves byte for byte), and one function matches on
+-- the tag and runs the old body. It writes nothing to the code it reads. It
+-- is written in Roc, the app
+-- cookbook/roc/turn_closures_into_tags/turn_closures_into_tags.roc and the
+-- modules beside it, with the cookbook's Roc library (cookbook/roc/lib/),
+-- on Shale's Roc platform (roc_platform/README.md); this file is its
+-- launcher.
+--
+--   cd <repo> && shale <shale>/cookbook/roc/turn_closures_into_tags.shale glob=x86/roc/*Lowering*.roc function=site_items root=x86/roc/JsToX86.roc out=build:scratch/decide-emit
+--   shale cookbook:roc/turn_closures_into_tags.shale self_test=1
+--
+-- The arguments:
+--   glob      the files to read, `**/*.roc` by default; several globs may be
+--             given, separated by commas.
+--   function  the function whose calls are read, `site_items` by default,
+--             called by its bare name or qualified (`Module.site_items`).
+--             The closure is the call's last argument.
+-- budget: programs=10 output_bytes=8000000
+
+const SCRIPT = "cookbook/roc/turn_closures_into_tags/turn_closures_into_tags.roc"
+const CHECKOUT = dirname(dirname(real("cookbook:README.md")))
+const HERE = real(".")
+
+-- `self_test` is read here by name, as the cookbook's full tier finds the
+-- recipes it runs `self_test=1` of. `arg_names()` is every value given; the
+-- rest are read by a name made as the run goes, so Shale's own check cannot
+-- see them: run.shale holds them to the script's reads.
+const SELF_TEST = arg("self_test", "")
+local values = {"script=" .. SCRIPT, "in=" .. HERE, "opt=speed"}
+if SELF_TEST ~= "" then push(values, "self_test=" .. SELF_TEST) end
+for name in arg_names() do
+  if name ~= "self_test" then push(values, name .. "=" .. arg(name, "")) end
+end
+local r = run({"shale", "--root", CHECKOUT, CHECKOUT .. "/roc_platform/run.shale", "--args-stdin"}, {stdin = join(values, "\n") .. "\n", timeout_ms = 1800000, whole = 8000000})
+print(trim_end(r.out))
+if r.code ~= 0 then fail("turn_closures_into_tags: the Roc program stopped (exit " .. r.code .. ")") end
