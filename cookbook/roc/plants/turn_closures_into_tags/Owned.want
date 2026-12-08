@@ -12,7 +12,18 @@ Owned :: [].{
 		bare = Lower.site_items(site, |_| Owned.owned_items(site, Lowered2))
 		block = Lower.site_items(site, |_| Owned.owned_items(site, Lowered3({ name, depth })))
 		member = Lower.site_items(site, |_| Owned.owned_items(site, Lowered4({ depth: depth })))
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth)].join()
+	}
+
+	## Destructuring definitions holding code: one whose other name is used
+	## after the closure stays (`size`), and one the closure alone uses moves
+	## whole.
+	paired : Lower.Site, U64 -> List(Lower.Statement)
+	paired = |site, depth| {
+		(_, size) = ([Mov(depth)], depth + 1)
+		kept = Lower.site_items(site, |_| Owned.owned_items(site, Paired({ depth: depth }))).concat([Mov(size)])
+		whole = Lower.site_items(site, |_| Owned.owned_items(site, Paired2({ depth: depth })))
+		[kept, whole].join()
 	}
 
 	## Captures whose types the checker names in its own spelling: a record
@@ -44,6 +55,8 @@ Owned :: [].{
 		Lowered2,
 		Lowered3({ name : Str, depth : U64 }),
 		Lowered4({ depth : U64 }),
+		Paired({ depth : U64 }),
+		Paired2({ depth : U64 }),
 		Traced({ bounds : Lower.Bounds, span : { first : U64, last : U64 } }),
 		Traced2({ depth : U64 }),
 		Traced4({ wide : Shapes.Wide, narrow : { down : U64, up : U64 } }),
@@ -67,6 +80,14 @@ top = |down| depth - down
 			[Mov(top(count))]
 		}
 			Lowered4({ depth }) => [Mov(bumped(depth))]
+			Paired({ depth }) => {
+(head, _) = ([Mov(depth)], depth + 1)
+head
+}
+			Paired2({ depth }) => {
+(lead, rest) = ([Ret], [Mov(depth)])
+lead.concat(rest)
+}
 			Traced({ bounds, span }) => [Mov(bounds.low), Mov(span.first)]
 			Traced2({ depth }) => {
 made = Lower.lowered_of(depth)

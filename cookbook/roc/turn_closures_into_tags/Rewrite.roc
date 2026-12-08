@@ -115,7 +115,16 @@ Rewrite := [].{
 				$candidates = $candidates.concat(row.named_decls).concat(row.moved_decls)
 				body = Tree.last_kid(Tree.node_at(nodes, row.lambda))
 				body_text = text_of(body)
-				moved = row.moved_decls.map(text_of)
+				# A destructuring definition moves with the names the closure (or
+				# another moved definition) doesn't use made `_`.
+				moved = row.moved_decls.map(
+					|decl| {
+						users = [row.lambda].concat(row.moved_decls.drop_if(|other| other == decl))
+						blanked = unused_names(nodes, decl, { inside: users, gone: [] })
+						start = from_of(decl)
+						applied(bytes.sublist({ start: start - 1, len: to_of(decl) - start }), blanked.map(|place| { from: from_of(place) - start + 1, to: to_of(place) - start + 1, text: "_" }))
+					},
+				)
 				arm = if moved.is_empty() {
 					"${pattern} => ${body_text}"
 				} else if Tree.node_at(nodes, body).kind == "e-block" {
@@ -173,7 +182,15 @@ Rewrite := [].{
 				Err(_) => starts.get(Tree.node_at(nodes, $last_top).end_line) ?? 0
 			}
 			insertion = { from: at, to: at, text: plan_text }
-			all = $edits.concat(deleted.map(line_span)).append(insertion)
+			# A destructuring definition that stays (a name of it used outside
+			# the closures) has the names only the closures used made `_`.
+			gone = $regions.concat(deleted)
+			kept = $candidates.drop_if(|decl| deleted.contains(decl))
+			blanks = kept
+				.fold([], |seen, decl| if seen.contains(decl) { seen } else { seen.append(decl) })
+				.join_map(|decl| unused_names(nodes, decl, { inside: [1], gone }))
+				.map(|place| { from: from_of(place), to: to_of(place), text: "_" })
+			all = $edits.concat(deleted.map(line_span)).concat(blanks).append(insertion)
 			{ text: applied(bytes, all), left: $left }
 		}
 	}
@@ -267,14 +284,50 @@ deletions = |nodes, { candidates, regions }| {
 	$kept
 }
 
-## Whether the name a definition binds is used outside the places `gone`.
+## Whether a name the definition binds, any of them in a destructuring
+## pattern, is used outside the places `gone`.
 is_used : List(Tree.Node), U64, List(U64) -> Bool
-is_used = |nodes, decl, gone| {
-	name = Scope.bound_name(nodes, Tree.first_kid(Tree.node_at(nodes, decl))) ?? ""
+is_used = |nodes, decl, gone|
+	bound_places(nodes, Tree.first_kid(Tree.node_at(nodes, decl)))
+		.any(|place| name_used(nodes, { decl, name: Scope.bound_name(nodes, place) ?? "", inside: [1], gone }))
+
+## The places a pattern binds a name at.
+bound_places : List(Tree.Node), U64 -> List(U64)
+bound_places = |nodes, pattern| {
+	last = Scope.last_below(nodes, pattern)
+	var $found = []
+	var $place = pattern
+	while $place <= last {
+		if Scope.bound_name(nodes, $place).is_ok() {
+			$found = $found.append($place)
+		}
+		$place = $place + 1
+	}
+	$found
+}
+
+## The names of a destructuring definition that no place `inside` (and
+## not `gone`) uses, to be made `_`: none for a definition of one name,
+## nor for a record pattern, whose fields can't be `_`.
+unused_names : List(Tree.Node), U64, { inside : List(U64), gone : List(U64) } -> List(U64)
+unused_names = |nodes, decl, { inside, gone }| {
+	pattern = Tree.first_kid(Tree.node_at(nodes, decl))
+	places = bound_places(nodes, pattern)
+	if places.len() < 2 or Tree.node_at(nodes, pattern).kind == "p-record" {
+		[]
+	} else {
+		places.drop_if(|place| name_used(nodes, { decl, name: Scope.bound_name(nodes, place) ?? "", inside, gone }))
+	}
+}
+
+## Whether `name`, which `decl` binds, is used at a place within one of
+## `inside` and none of `gone`.
+name_used : List(Tree.Node), { decl : U64, name : Str, inside : List(U64), gone : List(U64) } -> Bool
+name_used = |nodes, { decl, name, inside, gone }| {
 	var $place = 1
 	while $place <= nodes.len() {
 		match Scope.used_name(nodes, $place) {
-			Ok(used) if used == name and !(gone.any(|root| Scope.is_within(nodes, $place, root))) =>
+			Ok(used) if used == name and inside.any(|root| Scope.is_within(nodes, $place, root)) and !(gone.any(|root| Scope.is_within(nodes, $place, root))) =>
 				match Scope.binder_of(nodes, $place, name) {
 					Ok({ how: Definition(found), .. }) if found == decl => {
 						return Bool.True

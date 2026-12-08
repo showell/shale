@@ -17,7 +17,19 @@ Owned :: [].{
 			[Mov(top(count))]
 		})
 		member = Lower.site_items(site, |_| [Mov(bumped(depth))])
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth)].join()
+	}
+
+	## Destructuring definitions holding code: one whose other name is used
+	## after the closure stays (`size`), and one the closure alone uses moves
+	## whole.
+	paired : Lower.Site, U64 -> List(Lower.Statement)
+	paired = |site, depth| {
+		(head, size) = ([Mov(depth)], depth + 1)
+		(lead, rest) = ([Ret], [Mov(depth)])
+		kept = Lower.site_items(site, |_| head).concat([Mov(size)])
+		whole = Lower.site_items(site, |_| lead.concat(rest))
+		[kept, whole].join()
 	}
 
 	## Captures whose types the checker names in its own spelling: a record
