@@ -10,31 +10,43 @@ import lib.Tree
 
 Aliases := [].{
 
-	## A declared type: as its definition writes it, and whether it is
-	## nominal (`:=`, `::`), which no other spelling of it matches.
-	Alias : { text : Str, nominal : Bool }
+	## A declared type: as its definition writes it, whether it is nominal
+	## (`:=`, `::`), which no other spelling of it matches, and whether it is
+	## private: declared outside its module's block, so only that module
+	## can write it.
+	Alias : { text : Str, nominal : Bool, private : Bool }
 
 	## The aliases known, by `Module.Name`, and the file's own module (its
 	## home) and the modules it imports, by the name it writes them by.
 	Table : { defs : Dict(Str, Aliases.Alias), home : Str, imported : List(Str) }
 
 	## The aliases declared in a file's tree, by `Module.Name`; its text
-	## says which are nominal.
+	## says which are nominal, and in a module with a block, one outside the
+	## block is private.
 	declared_in : { path : Str, text : Str, nodes : List(Tree.Node) } -> List((Str, Aliases.Alias))
 	declared_in = |file| {
 		home = Tree.module_name(file.path)
 		source = Text.lines(file.text)
 		nodes = file.nodes
-		nodes
-			.keep_if(|node| node.kind == "s-type-decl" and node.kids.len() >= 2)
-			.keep_if(|node| Tree.kid_kind(nodes, node, 2) != "associated")
+		places = nodes.map_with_index(|_, index| index + 1)
+		is_block = |place| {
+			node = Tree.node_at(nodes, place)
+			node.kind == "s-type-decl" and node.kids.any(|kid| Tree.node_at(nodes, kid).kind == "associated") and Tree.attribute(Tree.node_at(nodes, Tree.first_kid(node)), "name") == home
+		}
+		block = places.find_first(is_block) ?? 0
+		places
+			.keep_if(|place| !(is_block(place)))
+			.keep_if(|place| Tree.node_at(nodes, place).kind == "s-type-decl" and Tree.node_at(nodes, place).kids.len() >= 2)
+			.keep_if(|place| Tree.kid_kind(nodes, Tree.node_at(nodes, place), 2) != "associated")
 			.map(
-				|node| {
+				|place| {
+					node = Tree.node_at(nodes, place)
 					name_node = Tree.node_at(nodes, Tree.first_kid(node))
 					name = Tree.attribute(name_node, "name")
 					line = Text.line_at(source, name_node.end_line)
 					after = Text.bytes_of(line, { start: name_node.end_column - 1, count: 4 })
-					("${home}.${name}", { text: Tree.written_type(nodes, Tree.kid_at(node, 2)), nominal: after.contains(":=") or after.contains("::") })
+					private = block != 0 and !(is_below(nodes, place, block))
+					("${home}.${name}", { text: Tree.written_type(nodes, Tree.kid_at(node, 2)), nominal: after.contains(":=") or after.contains("::"), private })
 				},
 			)
 			.keep_if(|(key, _)| !(key.ends_with(".")))
@@ -53,7 +65,14 @@ Aliases := [].{
 	## a record's fields and a union's tags sorted, so two spellings of one
 	## type read alike.
 	spelled : Aliases.Table, Str, Bool -> Str
-	spelled = |table, type, through_nominal| spelled_down(table, type, { through_nominal, depth: 6, opening: Bool.True })
+	spelled = |table, type, through_nominal| spelled_down(table, type, { through_nominal, depth: 6, opening: Bool.True, keep: [] })
+
+	## The type spelled as `spelled` spells it, every alias opened, nominal
+	## ones too, but the types `kept` (by their last parts) left named: the
+	## code type, which the holds-code test looks for by its name
+	## (`LoweringBasics.Lowered` holds `List(Assembly.Statement)`).
+	spelled_keeping : Aliases.Table, Str, List(Str) -> Str
+	spelled_keeping = |table, type, kept| spelled_down(table, type, { through_nominal: Bool.True, depth: 6, opening: Bool.True, keep: kept.map(Tree.last_part) })
 
 	## How the file can write `type`, the checker's spelling of a capture's
 	## type: by the alias in scope that spells it alike, when it is a record
@@ -95,10 +114,9 @@ builtins = ["Str", "Bool", "U8", "U16", "U32", "U64", "U128", "I8", "I16", "I32"
 alias_spelling : Aliases.Table, Str -> Try(Str, [NoAlias])
 alias_spelling = |table, type| {
 	wanted = Aliases.spelled(table, type, Bool.False)
-	scope = [table.home].concat(table.imported)
 	found = table.defs
 		.to_list()
-		.keep_if(|(key, alias)| !(alias.nominal) and scope.contains(Text.before_first(key, ".")))
+		.keep_if(|(key, alias)| !(alias.nominal) and name_in_scope(table, key))
 		.keep_if(|(key, alias)| key != type and Aliases.spelled(table, alias.text, Bool.False) == wanted)
 		.map(|(key, _)| key)
 	match Text.sort_bytewise(found).first() {
@@ -107,12 +125,33 @@ alias_spelling = |table, type| {
 	}
 }
 
-## Whether every qualified name in `type` is of the file's module or an
-## import.
+## Whether every qualified name in `type` is in scope (name_in_scope).
 is_in_scope : Aliases.Table, Str -> Bool
-is_in_scope = |table, type| {
-	scope = [table.home].concat(table.imported)
-	names_in(type).all(|name| !(name.contains(".")) or scope.contains(Text.before_first(name, ".")))
+is_in_scope = |table, type| names_in(type).all(|name| name_in_scope(table, name))
+
+## Whether the file can write a name: a bare one, or one of the file's
+## module or an import, and not another module's private alias.
+name_in_scope : Aliases.Table, Str -> Bool
+name_in_scope = |table, name| {
+	owner = Text.before_first(name, ".")
+	private = match table.defs.get(name) {
+		Ok(alias) => alias.private and owner != table.home
+		Err(_) => Bool.False
+	}
+	!(name.contains(".")) or ([table.home].concat(table.imported).contains(owner) and !(private))
+}
+
+## Whether `place` is in the subtree at `root`, by its parents.
+is_below : List(Tree.Node), U64, U64 -> Bool
+is_below = |nodes, place, root| {
+	var $at = place
+	while $at != 0 {
+		if $at == root {
+			return Bool.True
+		}
+		$at = Tree.node_at(nodes, $at).parent
+	}
+	Bool.False
 }
 
 ## The names in a type's text: each run of name bytes and dots.
@@ -139,8 +178,7 @@ opened_out = |table, type, depth|
 	if depth == 0 or is_in_scope(table, type) {
 		type
 	} else {
-		scope = [table.home].concat(table.imported)
-		out = names_in(type).keep_if(|name| name.contains(".") and !(scope.contains(Text.before_first(name, "."))))
+		out = names_in(type).keep_if(|name| !(name_in_scope(table, name)))
 		replaced = out.fold(
 			type,
 			|text, name|
@@ -220,11 +258,11 @@ key_of = |table, head|
 ## `type` with each bare name of a module's alias qualified (key_of), so
 ## its scope can be judged; nothing else changes.
 qualified : Aliases.Table, Str -> Str
-qualified = |table, type| spelled_down(table, type, { through_nominal: Bool.False, depth: 0, opening: Bool.False })
+qualified = |table, type| spelled_down(table, type, { through_nominal: Bool.False, depth: 0, opening: Bool.False, keep: [] })
 
 ## The type spelled (Aliases.spelled), `depth` levels of aliases down; or,
 ## not `opening`, with its names qualified only (`qualified`).
-spelled_down : Aliases.Table, Str, { through_nominal : Bool, depth : U64, opening : Bool } -> Str
+spelled_down : Aliases.Table, Str, { through_nominal : Bool, depth : U64, opening : Bool, keep : List(Str) } -> Str
 spelled_down = |table, type, how| {
 	text = Text.trim(type.replace_each("->", "\u(1)").replace_each("=>", "\u(1)"))
 	inner = |{}| Str.from_utf8_lossy(text.to_utf8().drop_first(1).drop_last(1))
@@ -277,7 +315,7 @@ spelled_down = |table, type, how| {
 		}
 		key = key_of(table, head)
 		opened = match table.defs.get(key) {
-			Ok(alias) if how.opening and how.depth > 0 and (how.through_nominal or !(alias.nominal)) => Ok(alias.text)
+			Ok(alias) if how.opening and how.depth > 0 and (how.through_nominal or !(alias.nominal)) and !(how.keep.contains(Tree.last_part(head))) => Ok(alias.text)
 			_ => Err(Closed)
 		}
 		match opened {

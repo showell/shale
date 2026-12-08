@@ -1,6 +1,7 @@
 ## The rewrite's plant: its sites rewritten must give Owned.want, byte for
 ## byte, before `roc fmt`.
 import Lower
+import Shapes
 
 Owned :: [].{
 
@@ -26,7 +27,10 @@ Owned :: [].{
 		bounded = Lower.site_items(site, |_| Owned.owned_items(site, Traced({ bounds, span })))
 		held = Lower.site_items(site, |_| Owned.owned_items(site, Traced2({ depth: depth })))
 		marked = Lower.site_items(site, |_| if Lower.is_marked(mark) { [Ret] } else { [] })
-		[bounded, held, marked].join()
+		wide = Shapes.wide_of(depth)
+		narrow = Shapes.narrow_of(depth)
+		shaped = Lower.site_items(site, |_| Owned.owned_items(site, Traced4({ wide, narrow })))
+		[bounded, held, marked, shaped].join()
 	}
 
 	bumped : U64 -> U64
@@ -42,6 +46,7 @@ Owned :: [].{
 		Lowered4({ depth : U64 }),
 		Traced({ bounds : Lower.Bounds, span : { first : U64, last : U64 } }),
 		Traced2({ depth : U64 }),
+		Traced4({ wide : Shapes.Wide, narrow : { down : U64, up : U64 } }),
 		Below({ depth : U64 }),
 	]
 
@@ -67,6 +72,7 @@ top = |down| depth - down
 made = Lower.lowered_of(depth)
 made.statements
 }
+			Traced4({ wide, narrow }) => [Mov(wide.left), Mov(narrow.up)]
 			Below({ depth }) => [Mov(doubled(depth))]
 		}
 }

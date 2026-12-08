@@ -212,7 +212,7 @@ capture_of = |look, use| {
 ## so a record holding statements (`LoweringBasics.Lowered`) holds code.
 kind_of : Aliases.Table, Str, List(Str) -> [Data, Code, Function, Untyped]
 kind_of = |aliases, type, code_types| {
-	opened = Aliases.spelled(aliases, type, Bool.True)
+	opened = Aliases.spelled_keeping(aliases, type, code_types)
 	if type.contains("->") or type.contains("=>") {
 		Function
 	} else if code_types.any(|code_type| holds_name(type, code_type) or holds_name(opened, code_type)) {
