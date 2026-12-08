@@ -1,19 +1,22 @@
 ## The rewrite, pass 3: each site that is not hard becomes a tag of the
-## module's `<Module>Plan` (each module's its own name, so no two modules
-## declare one name in two shapes), and one function, `plan_items`, matches
+## module's `<Stem>Plan` (each module's its own name, so no two modules
+## declare one name in two shapes), and one function, `<stem>_items`,
+## matches
 ## on it and runs the
 ## old closure's body. On spans of the text, so each body moves byte for
 ## byte:
-##   - the closure argument becomes `|_| <Module>.plan_items(site, <Tag>({ a, b }))`
+##   - the closure argument becomes `|_| <Module>.<stem>_items(site, <Tag>({ a, b }))`
 ##     (bare in a module with no block),
 ##     the payload the closure's data captures and those of the definitions
-##     that move (`site` is never payload: `plan_items` takes it);
+##     that move (`site` is never payload: `<stem>_items` takes it). The stem is
+##     the module's name without a closing `Lowering` (plan_names): TypedLowering
+##     gives TypedPlan and typed_items, Owned OwnedPlan and owned_items;
 ##   - the arm destructures the payload, then holds each definition that moves
 ##     (a local helper, or a definition holding code), in the text's order,
 ##     then the body;
 ##   - a named closure's definition, and a moved definition, is deleted when
 ##     nothing else uses it;
-##   - the plan type and `plan_items` go at the end of the module's block
+##   - the plan type and its emitter go at the end of the module's block
 ##     (`Module :: [].{ ... }`), called by the module's name, wherever the
 ##     sites are, so a moved body keeps its bare calls: of the module's
 ##     functions, from a function below the block, and of the block's
@@ -56,6 +59,7 @@ Rewrite := [].{
 		} else {
 			""
 		}
+		naming = plan_names(module_name)
 		indent = if block.is_ok() {
 			"\t"
 		} else {
@@ -106,7 +110,7 @@ Rewrite := [].{
 						"${tag}({ ${Str.join_with(payload.map(|capture| "${capture.name} : ${capture.type}"), ", ")} })"
 					},
 				)
-				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${qualifier}plan_items(${site_name}, ${constructor})" })
+				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${qualifier}${naming.runner}(${site_name}, ${constructor})" })
 				$regions = $regions.append(argument)
 				$candidates = $candidates.concat(row.named_decls).concat(row.moved_decls)
 				body = Tree.last_kid(Tree.node_at(nodes, row.lambda))
@@ -142,16 +146,16 @@ Rewrite := [].{
 					"",
 					"${indent}## The plans of this module's `site_items` closures, a tag each, its",
 					"${indent}## payload the closure's captures (cookbook's turn_closures_into_tags).",
-					"${indent}${module_name}Plan : [",
+					"${indent}${naming.plan} : [",
 					Str.join_with($tags.map(|text| "${indent}\t${text},"), "\n"),
 					"${indent}]",
 					"",
 					"${indent}## The statements a plan emits at a site: each arm a closure's old body.",
-					"${indent}plan_items : ${$site_type}, ${qualifier}${module_name}Plan -> List(${$code_type})",
+					"${indent}${naming.runner} : ${$site_type}, ${qualifier}${naming.plan} -> List(${$code_type})",
 					if $uses_site {
-						"${indent}plan_items = |${$site_name}, plan|"
+						"${indent}${naming.runner} = |${$site_name}, plan|"
 					} else {
-						"${indent}plan_items = |_${$site_name}, plan|"
+						"${indent}${naming.runner} = |_${$site_name}, plan|"
 					},
 					"${indent}\tmatch plan {",
 					Str.join_with($arms.map(|arm| "${indent}\t\t${arm}"), "\n"),
@@ -191,6 +195,31 @@ refusal = |nodes, row, site_place|
 			"the closure's parameter is not `_`"
 		}
 	}
+
+## A module's plan type and its emitter, named as the hand-made plans
+## are (OwnedPlan and owned_items): the module's name without a closing
+## `Lowering`, then `Plan`, and in snake case, then `_items`.
+plan_names : Str -> { plan : Str, runner : Str }
+plan_names = |module_name| {
+	cut = module_name.drop_suffix("Lowering")
+	stem = if cut == "" {
+		module_name
+	} else {
+		cut
+	}
+	var $snake = []
+	for byte in stem.to_utf8() {
+		if byte >= 'A' and byte <= 'Z' {
+			if !($snake.is_empty()) {
+				$snake = $snake.append('_')
+			}
+			$snake = $snake.append(byte + 32)
+		} else {
+			$snake = $snake.append(byte)
+		}
+	}
+	{ plan: "${stem}Plan", runner: "${Str.from_utf8_lossy($snake)}_items" }
+}
 
 ## The module's own block, `Module :: [].{ ... }`: the place of its
 ## `s-type-decl`, when the file has one.

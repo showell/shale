@@ -6,11 +6,11 @@ Owned :: [].{
 
 	lowered : Lower.Site, U64, Str -> List(Lower.Statement)
 	lowered = |site, depth, name| {
-		named = Lower.site_items(site, |_| Owned.plan_items(site, Items({ depth: depth })))
-		placed = Lower.site_items(site, |_| Owned.plan_items(site, Lowered({ depth: depth })))
-		bare = Lower.site_items(site, |_| Owned.plan_items(site, Lowered2))
-		block = Lower.site_items(site, |_| Owned.plan_items(site, Lowered3({ name, depth })))
-		member = Lower.site_items(site, |_| Owned.plan_items(site, Lowered4({ depth: depth })))
+		named = Lower.site_items(site, |_| Owned.owned_items(site, Items({ depth: depth })))
+		placed = Lower.site_items(site, |_| Owned.owned_items(site, Lowered({ depth: depth })))
+		bare = Lower.site_items(site, |_| Owned.owned_items(site, Lowered2))
+		block = Lower.site_items(site, |_| Owned.owned_items(site, Lowered3({ name, depth })))
+		member = Lower.site_items(site, |_| Owned.owned_items(site, Lowered4({ depth: depth })))
 		[named, placed, bare, block, member, below(site, depth), traced(site, depth)].join()
 	}
 
@@ -23,8 +23,8 @@ Owned :: [].{
 		bounds = Lower.bounds_of(depth)
 		span = Lower.span_of(depth)
 		mark = Lower.mark_of(depth)
-		bounded = Lower.site_items(site, |_| Owned.plan_items(site, Traced({ bounds, span })))
-		held = Lower.site_items(site, |_| Owned.plan_items(site, Traced2({ depth: depth })))
+		bounded = Lower.site_items(site, |_| Owned.owned_items(site, Traced({ bounds, span })))
+		held = Lower.site_items(site, |_| Owned.owned_items(site, Traced2({ depth: depth })))
 		marked = Lower.site_items(site, |_| if Lower.is_marked(mark) { [Ret] } else { [] })
 		[bounded, held, marked].join()
 	}
@@ -46,8 +46,8 @@ Owned :: [].{
 	]
 
 	## The statements a plan emits at a site: each arm a closure's old body.
-	plan_items : Lower.Site, Owned.OwnedPlan -> List(Lower.Statement)
-	plan_items = |_site, plan|
+	owned_items : Lower.Site, Owned.OwnedPlan -> List(Lower.Statement)
+	owned_items = |_site, plan|
 		match plan {
 			Items({ depth }) => {
 top = |down| depth - down
@@ -74,7 +74,7 @@ made.statements
 ## A function below the block, its site's body calling another one bare:
 ## its plan goes into the block all the same, beside the block's own.
 below : Lower.Site, U64 -> List(Lower.Statement)
-below = |site, depth| Lower.site_items(site, |_| Owned.plan_items(site, Below({ depth: depth })))
+below = |site, depth| Lower.site_items(site, |_| Owned.owned_items(site, Below({ depth: depth })))
 
 doubled : U64 -> U64
 doubled = |n| n * 2
