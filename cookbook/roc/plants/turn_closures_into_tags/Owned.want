@@ -11,7 +11,22 @@ Owned :: [].{
 		bare = Lower.site_items(site, |_| Owned.plan_items(site, Lowered2))
 		block = Lower.site_items(site, |_| Owned.plan_items(site, Lowered3({ name, depth })))
 		member = Lower.site_items(site, |_| Owned.plan_items(site, Lowered4({ depth: depth })))
-		[named, placed, bare, block, member, below(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth)].join()
+	}
+
+	## Captures whose types the checker names in its own spelling: a record
+	## an alias in scope spells (`bounds`), an alias of a module not imported
+	## (`span`, written out; `mark`, nominal, so the site is left), and a
+	## record holding statements (`made`, code, which moves).
+	traced : Lower.Site, U64 -> List(Lower.Statement)
+	traced = |site, depth| {
+		bounds = Lower.bounds_of(depth)
+		span = Lower.span_of(depth)
+		mark = Lower.mark_of(depth)
+		bounded = Lower.site_items(site, |_| Owned.plan_items(site, Traced({ bounds, span })))
+		held = Lower.site_items(site, |_| Owned.plan_items(site, Traced2({ depth: depth })))
+		marked = Lower.site_items(site, |_| if Lower.is_marked(mark) { [Ret] } else { [] })
+		[bounded, held, marked].join()
 	}
 
 	bumped : U64 -> U64
@@ -25,6 +40,8 @@ Owned :: [].{
 		Lowered2,
 		Lowered3({ name : Str, depth : U64 }),
 		Lowered4({ depth : U64 }),
+		Traced({ bounds : Lower.Bounds, span : { first : U64, last : U64 } }),
+		Traced2({ depth : U64 }),
 		Below({ depth : U64 }),
 	]
 
@@ -45,6 +62,11 @@ top = |down| depth - down
 			[Mov(top(count))]
 		}
 			Lowered4({ depth }) => [Mov(bumped(depth))]
+			Traced({ bounds, span }) => [Mov(bounds.low), Mov(span.first)]
+			Traced2({ depth }) => {
+made = Lower.lowered_of(depth)
+made.statements
+}
 			Below({ depth }) => [Mov(doubled(depth))]
 		}
 }

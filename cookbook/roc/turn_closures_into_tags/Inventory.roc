@@ -13,6 +13,7 @@
 ## A moving definition's own captures are followed down: each must be plain
 ## data or another local definition that moves. A closure inside a helper
 ## closure (`arithmetic = |operation| ...`) is said in a note, not classed.
+import Aliases
 import Declared
 import Scope
 import Sites
@@ -52,8 +53,11 @@ Inventory := [].{
 	## The row of a site of the file at `path`.
 	## `declared_code` is the code type the called function's signature
 	## gives, `""` for none.
-	row_of : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, Sites.Site, Str -> Inventory.Row
-	row_of = |file, site, declared_code| {
+	## `aliases` are the types the file can see (Aliases), by which a
+	## capture's type is looked through for code and written as the file
+	## can write it.
+	row_of : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, Aliases.Table, Sites.Site, Str -> Inventory.Row
+	row_of = |file, aliases, site, declared_code| {
 		closure_text = match site.closure {
 			InPlace(_) => "in place"
 			Named({ names, place, .. }) => "named ${Str.join_with(names, " -> ")} (line ${Tree.node_at(file.nodes, place).line.to_str()})"
@@ -101,7 +105,7 @@ Inventory := [].{
 				} else {
 					checked_code
 				}
-				look = { file, top: site.top, code_types: [declared_code, checked_code].keep_if(|text| text != "") }
+				look = { file, aliases, top: site.top, code_types: [declared_code, checked_code].keep_if(|text| text != "") }
 				uses = Scope.free_in(file.nodes, { inside: lambda, top: site.top })
 				var $captures = []
 				var $reasons = []
@@ -116,7 +120,7 @@ Inventory := [].{
 					if capture.kind == Data {
 						$payload = with_capture($payload, capture)
 					} else if capture.kind == Untyped {
-						$reasons = $reasons.append("`${use.name}` has no type")
+						$reasons = $reasons.append(untyped_words(use.name, capture.type))
 					} else if capture.kind != Data {
 						followed = moved_of(look, use, [])
 						if !(followed.movable) {
@@ -149,7 +153,7 @@ Inventory := [].{
 
 ## What a lookup needs: the file, the top-level function's lambda, and the
 ## code type.
-Look : { file : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, top : U64, code_types : List(Str) }
+Look : { file : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, aliases : Aliases.Table, top : U64, code_types : List(Str) }
 
 ## The code type: the element of the list the call returns, as the checker
 ## writes the call's type (`List(Assembly.Statement)` gives
@@ -178,14 +182,22 @@ capture_of = |look, use| {
 	at_use = |{}| Typing.type_of(types, look.file.path, Tree.node_at(nodes, use.place), Expression)
 	at_binder = |{}| Typing.type_of(types, look.file.path, Tree.node_at(nodes, use.binder.place), Pattern)
 	match Declared.type_of(nodes, use.binder, use.name) {
-		Ok(type) => { name: use.name, type, declared: Bool.True, kind: kind_of(type, look.code_types) }
+		Ok(type) => { name: use.name, type, declared: Bool.True, kind: kind_of(look.aliases, type, look.code_types) }
 		Err(_) => {
 			written = match at_use({}) {
 				Ok(found) => Ok(found)
 				Err(_) => at_binder({})
 			}
 			match written {
-				Ok(type) => { name: use.name, type, declared: Bool.False, kind: kind_of(type, look.code_types) }
+				Ok(type) => {
+					kind = kind_of(look.aliases, type, look.code_types)
+					# The checker's spelling, written as the file can write it.
+					match Aliases.written(look.aliases, type) {
+						Ok(named) => { name: use.name, type: named, declared: Bool.False, kind }
+						Err(_) if kind == Data => { name: use.name, type: "${type}, which names a type out of the file's scope", declared: Bool.False, kind: Untyped }
+						Err(_) => { name: use.name, type, declared: Bool.False, kind }
+					}
+				}
 				Err(_) => { name: use.name, type: "?", declared: Bool.False, kind: Untyped }
 			}
 		}
@@ -195,15 +207,28 @@ capture_of = |look, use| {
 ## What kind of value a type is: a function's (an arrow anywhere in it), one
 ## holding the code type, or plain data. The code type is given as the
 ## signature names it and as the checker writes it, since the checker spells
-## out an alias of the same module (`[Mov(U64), Ret]` for `Statement`).
-kind_of : Str, List(Str) -> [Data, Code, Function, Untyped]
-kind_of = |type, code_types|
+## out an alias of the same module (`[Mov(U64), Ret]` for `Statement`). The
+## type is looked through its aliases, records and unions (Aliases.spelled),
+## so a record holding statements (`LoweringBasics.Lowered`) holds code.
+kind_of : Aliases.Table, Str, List(Str) -> [Data, Code, Function, Untyped]
+kind_of = |aliases, type, code_types| {
+	opened = Aliases.spelled(aliases, type, Bool.True)
 	if type.contains("->") or type.contains("=>") {
 		Function
-	} else if code_types.any(|code_type| holds_name(type, code_type)) {
+	} else if code_types.any(|code_type| holds_name(type, code_type) or holds_name(opened, code_type)) {
 		Code
 	} else {
 		Data
+	}
+}
+
+## Why a capture with no type the file can write is hard.
+untyped_words : Str, Str -> Str
+untyped_words = |name, type|
+	if type == "?" {
+		"`${name}` has no type"
+	} else {
+		"`${name}`'s type is ${type}"
 	}
 
 ## Whether `type` names the type `name` whole, by its last part, so a

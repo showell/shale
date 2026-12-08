@@ -8,12 +8,14 @@
 ##   shale cookbook:roc/turn_closures_into_tags.shale self_test=1
 ##
 ## Scope resolves names in a tree; Sites finds the calls and their closures;
-## Typing reads roc-types; Inventory makes each site's row; Report writes the
+## Typing reads roc-types; Aliases knows the types a file can see and
+## writes the checker's spelling as the file can; Inventory makes each site's row; Report writes the
 ## table and the summary; SelfTest judges the plants.
 ## budget: steps=2000000000 output_bytes=4000000 arena_bytes=3000000000 kept_bytes=256000000 changes=100 change_bytes=50000000 programs=10 roc_cpu_ms=900000
 app [main!] { lib: "../lib/main.roc", pf: platform "../../../roc_platform/platform/main.roc" }
 
 import pf.Shale
+import Aliases
 import Inventory
 import Report
 import Rewrite
@@ -72,13 +74,50 @@ inventory! = |{ paths, function, root, types_from }| {
 				}
 			},
 	)
+	defs = aliases_of!(paths)
 	var $rows = []
 	for file in trees {
+		text = match Shale.read!(file.path) {
+			Found(found) => found
+			Missing => ""
+		}
+		aliases = { defs, home: Tree.module_name(file.path), imported: Aliases.imports_of(text) }
 		for site in Sites.sites_in(file.nodes, function) {
-			$rows = $rows.append(Inventory.row_of({ path: file.path, nodes: file.nodes, types }, site, declared_code))
+			$rows = $rows.append(Inventory.row_of({ path: file.path, nodes: file.nodes, types }, aliases, site, declared_code))
 		}
 	}
 	$rows
+}
+
+## The types declared in the folders of the files `paths` (Aliases), by
+## `Module.Name`; a file Roc's parser refuses is passed over.
+aliases_of! : List(Str) => Dict(Str, Aliases.Alias)
+aliases_of! = |paths| {
+	folders = paths.fold([], |seen, path| if seen.contains(Text.dirname(path)) { seen } else { seen.append(Text.dirname(path)) })
+	var $files = []
+	for folder in folders {
+		pattern = if folder == "" {
+			"*.roc"
+		} else {
+			"${folder}/*.roc"
+		}
+		for path in Shale.glob!(pattern) {
+			if !($files.contains(path)) {
+				$files = $files.append(path)
+			}
+		}
+	}
+	var $defs = Dict.empty()
+	for tree in Shale.roc_tree!($files) {
+		if tree.err == "" {
+			text = match Shale.read!(tree.path) {
+				Found(found) => found
+				Missing => ""
+			}
+			$defs = Aliases.declared_in({ path: tree.path, text, nodes: tree.nodes }).fold($defs, |kept, (key, alias)| kept.insert(key, alias))
+		}
+	}
+	$defs
 }
 
 ## Each file with a site, rewritten (Rewrite), and the sites it left.

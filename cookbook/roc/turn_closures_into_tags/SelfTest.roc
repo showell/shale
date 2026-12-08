@@ -72,6 +72,10 @@ SelfTest := [].{
 		if !(rows.any(|row| row.helpers == ["arithmetic"])) {
 			$faults = $faults.append("the site inside `arithmetic` should carry it as a note")
 		}
+		out_of_scope = all_rows.keep_if(|row| row.path == owned and row.class == "hard")
+		if out_of_scope.map(|row| row.reasons.any(|said| said.contains("`mark`'s type is Slots.Mark, which names a type out of the file's scope"))) != [Bool.True] {
+			$faults = $faults.append("Owned.roc's one hard site should be `mark`'s, its type out of scope")
+		}
 		for file in rewrite!(all_rows.keep_if(|row| row.path == owned)) {
 			want = match Shale.read!("${plants}Owned.want") {
 				Found(found) => found

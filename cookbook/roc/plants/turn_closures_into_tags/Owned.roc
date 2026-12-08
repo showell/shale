@@ -16,7 +16,23 @@ Owned :: [].{
 			[Mov(top(count))]
 		})
 		member = Lower.site_items(site, |_| [Mov(bumped(depth))])
-		[named, placed, bare, block, member, below(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth)].join()
+	}
+
+	## Captures whose types the checker names in its own spelling: a record
+	## an alias in scope spells (`bounds`), an alias of a module not imported
+	## (`span`, written out; `mark`, nominal, so the site is left), and a
+	## record holding statements (`made`, code, which moves).
+	traced : Lower.Site, U64 -> List(Lower.Statement)
+	traced = |site, depth| {
+		bounds = Lower.bounds_of(depth)
+		span = Lower.span_of(depth)
+		mark = Lower.mark_of(depth)
+		made = Lower.lowered_of(depth)
+		bounded = Lower.site_items(site, |_| [Mov(bounds.low), Mov(span.first)])
+		held = Lower.site_items(site, |_| made.statements)
+		marked = Lower.site_items(site, |_| if Lower.is_marked(mark) { [Ret] } else { [] })
+		[bounded, held, marked].join()
 	}
 
 	bumped : U64 -> U64

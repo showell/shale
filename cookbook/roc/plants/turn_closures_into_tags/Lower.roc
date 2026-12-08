@@ -2,7 +2,9 @@
 ## with the class it must get, `# easy`, `# medium`, `# helper` or `# hard`, and a
 ## reason after a colon that the row's reasons must hold. The near misses
 ## sit beside each refused case.
-module [Statement, Site, site_items, run, ret]
+module [Statement, Site, Bounds, Lowered, site_items, run, ret, bounds_of, span_of, lowered_of, mark_of, is_marked]
+
+import Slots
 
 Statement : [Mov(U64), Ret]
 
@@ -10,6 +12,25 @@ Site : { emitting : Bool }
 
 ret : Statement
 ret = Ret
+
+Bounds : { low : U64, high : U64 }
+
+Lowered : { statements : List(Statement), depth : U64 }
+
+bounds_of : U64 -> { low : U64, high : U64 }
+bounds_of = |n| { low: n, high: n + 1 }
+
+span_of : U64 -> Slots.Span
+span_of = |n| { first: n, last: n }
+
+lowered_of : U64 -> Lowered
+lowered_of = |n| { statements: [Mov(n)], depth: n }
+
+mark_of : U64 -> Slots.Mark
+mark_of = |n| Slots.mark(n)
+
+is_marked : Slots.Mark -> Bool
+is_marked = |mark| Slots.is_marked(mark)
 
 site_items : Site, ({} -> List(Statement)) -> List(Statement)
 site_items = |site, items|
