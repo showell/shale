@@ -2,13 +2,15 @@
 ## with the class it must get, `# easy`, `# medium`, `# helper` or `# hard`, and a
 ## reason after a colon that the row's reasons must hold. The near misses
 ## sit beside each refused case.
-module [Statement, Site, Bounds, Lowered, site_items, run, ret, bounds_of, span_of, lowered_of, mark_of, is_marked]
+module [Statement, Site, Bounds, Lowered, site_items, run, ret, bounds_of, span_of, lowered_of, mark_of, is_marked, State, decided, tried]
 
 import Slots
 
 Statement : [Mov(U64), Ret]
 
 Site : { emitting : Bool }
+
+State : { depth : U64, mode : [Fast, Slow] }
 
 ret : Statement
 ret = Ret
@@ -70,4 +72,52 @@ run = |site, n, extra, pass| {
 	arithmetic = |op| site_items(site, |_| [Mov(op)]) # easy
 	outside_helper = |k| site_items(site, made).concat([Mov(k)]) # easy
 	[easy_place, easy_named, module_code, module_function, inner_bound, medium, from_parameter, helper_function, from_function_parameter, helper_of_parameter, arithmetic(m), outside_helper(n), wrap(loaded)].join()
+}
+
+refusal : U64 -> List(Statement)
+refusal = |n| [Mov(n), Ret]
+
+checked : U64 -> Try(List(Statement), [Missing])
+checked = |n| if n > 0 { Ok([Mov(n)]) } else { Err(Missing) }
+
+## Bodies that decide: each hard site sits beside a near miss that moves.
+decided : Site, State, U64 -> List(Statement)
+decided = |site, state, n| {
+	returned = site_items(site, |_| { # hard: `return`
+		if n > 3 {
+			return [Ret]
+		}
+		[Mov(n)]
+	})
+	inner_return = site_items(site, |_| { # easy
+		first = |k| {
+			if k > 3 {
+				return 0
+			}
+			k
+		}
+		[Mov(first(n))]
+	})
+	refused = site_items(site, |_| if n > 9 { refusal(n) } else { [Mov(n)] }) # hard: refuses
+	state_matched = site_items(site, |_| match state.mode { # hard: matches while it captures the state
+		Fast => [Ret]
+		Slow => [Mov(state.depth)]
+	})
+	state_read = site_items(site, |_| [Mov(state.depth)]) # easy
+	data_matched = site_items(site, |_| match n { # easy
+		0 => [Ret]
+		_ => [Mov(n)]
+	})
+	[returned, inner_return, refused, state_matched, state_read, data_matched].join()
+}
+
+## A code definition made with `?` would move with its closure: hard, beside
+## one made plainly, which moves.
+tried : Site, U64 -> Try(List(Statement), [Missing])
+tried = |site, n| {
+	loaded = checked(n)?
+	plain = [Mov(n)]
+	asked = site_items(site, |_| loaded) # hard: `?`
+	moved = site_items(site, |_| plain) # medium
+	Ok(asked.concat(moved))
 }

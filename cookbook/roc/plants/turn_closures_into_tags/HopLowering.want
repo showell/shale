@@ -1,0 +1,25 @@
+## A rewrite plant whose module binds `hop_items` itself: its emitter is
+## hop_plan_items (StepLowering.roc, the near miss, gets step_items).
+import Lower
+
+HopLowering :: [].{
+
+	hopped : Lower.Site, U64 -> List(Lower.Statement)
+	hopped = |site, depth| Lower.site_items(site, |_| HopLowering.hop_plan_items(site, Hopped({ depth: depth }))).concat(hop_items(depth))
+
+	hop_items : U64 -> List(Lower.Statement)
+	hop_items = |depth| [Mov(depth + 1)]
+
+	## The plans of this module's `site_items` closures, a tag each, its
+	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	HopPlan : [
+		Hopped({ depth : U64 }),
+	]
+
+	## The statements a plan emits at a site: each arm a closure's old body.
+	hop_plan_items : Lower.Site, HopLowering.HopPlan -> List(Lower.Statement)
+	hop_plan_items = |_site, plan|
+		match plan {
+			Hopped({ depth }) => [Mov(depth)]
+		}
+}

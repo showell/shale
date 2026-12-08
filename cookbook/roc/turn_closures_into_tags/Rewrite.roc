@@ -59,7 +59,12 @@ Rewrite := [].{
 		} else {
 			""
 		}
-		naming = plan_names(module_name)
+		naming = match plan_names(module_name, module_names(nodes)) {
+			Ok(named) => named
+			Err(Clash(why)) => {
+				return { text: file.text, left: sites.map(|{ row, .. }| "${row.path}:${row.line.to_str()}: left: ${why}") }
+			}
+		}
 		indent = if block.is_ok() {
 			"\t"
 		} else {
@@ -215,9 +220,12 @@ refusal = |nodes, row, site_place|
 
 ## A module's plan type and its emitter, named as the hand-made plans
 ## are (OwnedPlan and owned_items): the module's name without a closing
-## `Lowering`, then `Plan`, and in snake case, then `_items`.
-plan_names : Str -> { plan : Str, runner : Str }
-plan_names = |module_name| {
+## `Lowering`, then `Plan`, and in snake case, then `_items`. A module
+## that binds `<stem>_items` itself gets `<stem>_plan_items` (CallLowering's
+## call_plan_items); one that binds that too, or the plan's name, is a
+## clash, named.
+plan_names : Str, List(Str) -> Try({ plan : Str, runner : Str }, [Clash(Str)])
+plan_names = |module_name, taken| {
 	cut = module_name.drop_suffix("Lowering")
 	stem = if cut == "" {
 		module_name
@@ -235,8 +243,42 @@ plan_names = |module_name| {
 			$snake = $snake.append(byte)
 		}
 	}
-	{ plan: "${stem}Plan", runner: "${Str.from_utf8_lossy($snake)}_items" }
+	snake = Str.from_utf8_lossy($snake)
+	plan = "${stem}Plan"
+	runner = if taken.contains("${snake}_items") {
+		"${snake}_plan_items"
+	} else {
+		"${snake}_items"
+	}
+	if taken.contains(plan) {
+		Err(Clash("the module binds `${plan}`, the plan's name, itself"))
+	} else if taken.contains(runner) {
+		Err(Clash("the module binds `${snake}_items` and `${runner}`, the emitter's names, itself"))
+	} else {
+		Ok({ plan, runner })
+	}
 }
+
+## The names the module binds outside any function: its definitions and
+## its types, in its block or not.
+module_names : List(Tree.Node) -> List(Str)
+module_names = |nodes|
+	nodes
+		.map_with_index(|node, index| (node, index + 1))
+		.keep_if(|(node, place)| (node.kind == "s-decl" or node.kind == "s-type-decl") and !(Scope.ancestors(nodes, place).any(|above| Tree.node_at(nodes, above).kind == "e-lambda" or Tree.node_at(nodes, above).kind == "e-block")))
+		.join_map(
+			|(node, _)| {
+				first = Tree.first_kid(node)
+				if node.kind == "s-type-decl" {
+					[Tree.attribute(Tree.node_at(nodes, first), "name")]
+				} else {
+					match Scope.bound_name(nodes, first) {
+						Ok(name) => [name]
+						Err(_) => []
+					}
+				}
+			},
+		)
 
 ## The module's own block, `Module :: [].{ ... }`: the place of its
 ## `s-type-decl`, when the file has one.

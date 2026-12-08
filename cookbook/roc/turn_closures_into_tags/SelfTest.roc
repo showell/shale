@@ -18,7 +18,8 @@ SelfTest := [].{
 		path = "${plants}Lower.roc"
 		owned = "${plants}Owned.roc"
 		stepped = "${plants}StepLowering.roc"
-		all_rows = inventory!({ paths: [path, owned, stepped], function: "site_items", root: "${plants}App.roc", types_from: "" })
+		hopped = "${plants}HopLowering.roc"
+		all_rows = inventory!({ paths: [path, owned, stepped, hopped], function: "site_items", root: "${plants}App.roc", types_from: "" })
 		rows = all_rows.keep_if(|row| row.path == path)
 		text = match Shale.read!(path) {
 			Found(found) => found
@@ -64,8 +65,8 @@ SelfTest := [].{
 			}
 		}
 		medium = rows.keep_if(|row| row.class == "medium")
-		if medium.map(|row| Str.join_with(row.moved, "; ")) != ["loaded = {n, m}"] {
-			$faults = $faults.append("the medium row's definition should be `loaded = {n, m}`")
+		if medium.map(|row| Str.join_with(row.moved, "; ")) != ["loaded = {n, m}", "plain = {n}"] {
+			$faults = $faults.append("the medium rows' definitions should be `loaded = {n, m}` and `plain = {n}`")
 		}
 		declared = rows.join_map(|row| row.captures).keep_if(|capture| capture.name == "extra" and capture.declared)
 		if declared.is_empty() {
@@ -79,7 +80,7 @@ SelfTest := [].{
 		if out_of_scope.len() != wanted_hard.len() or !(wanted_hard.all(|wanted| out_of_scope.any(|row| row.reasons.any(|said| said.contains(wanted))))) {
 			$faults = $faults.append("Owned.roc's hard sites should be `mark`'s, its type out of scope, and `bumped`'s, a name the block binds")
 		}
-		for file in rewrite!(all_rows.keep_if(|row| row.path == owned or row.path == stepped)) {
+		for file in rewrite!(all_rows.keep_if(|row| row.path == owned or row.path == stepped or row.path == hopped)) {
 			want_path = "${file.path.drop_suffix(".roc")}.want"
 			got_path = "scratch:turn_closures_into_tags_${Tree.module_name(file.path)}.got"
 			want = match Shale.read!(want_path) {
@@ -100,7 +101,7 @@ SelfTest := [].{
 		if !($faults.is_empty()) {
 			Shale.fail!("turn_closures_into_tags self_test: ${$faults.len().to_str()} faults")
 		}
-		Shale.print!("turn_closures_into_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held; Owned.roc and StepLowering.roc rewritten as their .want)")
+		Shale.print!("turn_closures_into_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held; Owned.roc, StepLowering.roc and HopLowering.roc rewritten as their .want)")
 	}
 }
 

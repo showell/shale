@@ -143,6 +143,7 @@ Inventory := [].{
 				for clash in arm_names.keep_if(|name| module_names.contains(name)) {
 					$reasons = $reasons.append("`${clash}` would shadow the module's `${clash}` in the emitter")
 				}
+				$reasons = $reasons.concat(planner_words(file.nodes, [lambda].concat($decls), $captures))
 				class = if !($reasons.is_empty()) {
 					"hard"
 				} else if $has_helper {
@@ -227,6 +228,53 @@ kind_of = |aliases, type, code_types| {
 	} else {
 		Data
 	}
+}
+
+## Why a closure's body, with the definitions that would move with it,
+## belongs to the planner and not to an emitter that returns a list: it
+## uses `return` or `?`, it refuses (`refusal`, `Refused`), or it matches
+## while it captures the lowering state (a type named `State`): each a
+## decision. A closure inside the body keeps its own.
+planner_words : List(Tree.Node), List(U64), List(Inventory.Capture) -> List(Str)
+planner_words = |nodes, roots, captures| {
+	var $found = []
+	for root in roots {
+		last = Scope.last_below(nodes, root)
+		var $place = root
+		while $place <= last {
+			node = Tree.node_at(nodes, $place)
+			nested = Scope.ancestors(nodes, $place).any(|above| above != root and Scope.is_within(nodes, above, root) and Tree.node_at(nodes, above).kind == "e-lambda")
+			raw = Tree.attribute(node, "raw")
+			word = if nested {
+				""
+			} else if node.kind == "s-return" {
+				"return"
+			} else if node.kind == "e-question-suffix" {
+				"?"
+			} else if node.kind == "e-match" {
+				"match"
+			} else if (node.kind == "e-ident" and (raw == "refusal" or raw.ends_with(".refusal"))) or (node.kind == "e-tag" and raw == "Refused") {
+				"refusal"
+			} else {
+				""
+			}
+			if word != "" and !($found.contains(word)) {
+				$found = $found.append(word)
+			}
+			$place = $place + 1
+		}
+	}
+	state = captures.find_first(|capture| holds_name(capture.type, "State"))
+	$found.join_map(
+		|word|
+			match (word, state) {
+				("return", _) => ["the body uses `return`, which an emitter returning a list can't take"]
+				("?", _) => ["the body uses `?`, which an emitter returning a list can't take"]
+				("refusal", _) => ["the body refuses (`refusal`, `Refused`): a decision for the planner"]
+				("match", Ok(capture)) => ["the body matches while it captures the state (`${capture.name}`): a decision for the planner"]
+				_ => []
+			},
+	)
 }
 
 ## The names the module binds at its top level and in its block: each
