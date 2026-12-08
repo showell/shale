@@ -136,6 +136,13 @@ Inventory := [].{
 						}
 					}
 				}
+				# A name the emitter's arm binds (a payload field, a moved
+				# definition's) that the module binds too would shadow it there.
+				module_names = top_names(file.nodes)
+				arm_names = $payload.map(|capture| capture.name).concat($decls.join_map(|decl| names_bound(file.nodes, Tree.first_kid(Tree.node_at(file.nodes, decl)))))
+				for clash in arm_names.keep_if(|name| module_names.contains(name)) {
+					$reasons = $reasons.append("`${clash}` would shadow the module's `${clash}` in the emitter")
+				}
 				class = if !($reasons.is_empty()) {
 					"hard"
 				} else if $has_helper {
@@ -220,6 +227,33 @@ kind_of = |aliases, type, code_types| {
 	} else {
 		Data
 	}
+}
+
+## The names the module binds at its top level and in its block: each
+## definition with no function or block around it.
+top_names : List(Tree.Node) -> List(Str)
+top_names = |nodes|
+	nodes
+		.map_with_index(|node, index| (node, index + 1))
+		.keep_if(|(node, place)| node.kind == "s-decl" and !(Scope.ancestors(nodes, place).any(|above| Tree.node_at(nodes, above).kind == "e-lambda" or Tree.node_at(nodes, above).kind == "e-block")))
+		.join_map(|(node, _)| names_bound(nodes, Tree.first_kid(node)))
+
+## The names a pattern binds.
+names_bound : List(Tree.Node), U64 -> List(Str)
+names_bound = |nodes, pattern| {
+	last = Scope.last_below(nodes, pattern)
+	var $names = []
+	var $place = pattern
+	while $place <= last {
+		match Scope.bound_name(nodes, $place) {
+			Ok(name) => {
+				$names = $names.append(name)
+			}
+			Err(_) => {}
+		}
+		$place = $place + 1
+	}
+	$names
 }
 
 ## Why a capture with no type the file can write is hard.

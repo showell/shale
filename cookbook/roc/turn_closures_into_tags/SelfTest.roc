@@ -73,8 +73,9 @@ SelfTest := [].{
 			$faults = $faults.append("the site inside `arithmetic` should carry it as a note")
 		}
 		out_of_scope = all_rows.keep_if(|row| row.path == owned and row.class == "hard")
-		if out_of_scope.map(|row| row.reasons.any(|said| said.contains("`mark`'s type is Slots.Mark, which names a type out of the file's scope"))) != [Bool.True] {
-			$faults = $faults.append("Owned.roc's one hard site should be `mark`'s, its type out of scope")
+		wanted_hard = ["`mark`'s type is Slots.Mark, which names a type out of the file's scope", "`bumped` would shadow the module's `bumped` in the emitter"]
+		if out_of_scope.len() != wanted_hard.len() or !(wanted_hard.all(|wanted| out_of_scope.any(|row| row.reasons.any(|said| said.contains(wanted))))) {
+			$faults = $faults.append("Owned.roc's hard sites should be `mark`'s, its type out of scope, and `bumped`'s, a name the block binds")
 		}
 		for file in rewrite!(all_rows.keep_if(|row| row.path == owned)) {
 			want = match Shale.read!("${plants}Owned.want") {

@@ -17,7 +17,7 @@ Owned :: [].{
 			[Mov(top(count))]
 		})
 		member = Lower.site_items(site, |_| [Mov(bumped(depth))])
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth)].join()
 	}
 
 	## Destructuring definitions holding code: one whose other name is used
@@ -59,6 +59,15 @@ Owned :: [].{
 ## its plan goes into the block all the same, beside the block's own.
 below : Lower.Site, U64 -> List(Lower.Statement)
 below = |site, depth| Lower.site_items(site, |_| [Mov(doubled(depth))])
+
+## A function below the block whose local shares its name with a block
+## member (`bumped`): moved into the block it would shadow it, so the site
+## is left, beside `below`'s, which moves.
+clashing : Lower.Site, U64 -> List(Lower.Statement)
+clashing = |site, depth| {
+	bumped = [Mov(depth)]
+	Lower.site_items(site, |_| bumped)
+}
 
 doubled : U64 -> U64
 doubled = |n| n * 2
