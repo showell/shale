@@ -274,6 +274,11 @@ A door launched at the top level is the one that reads its secret: a nested
   one function, which makes the write copy; the launcher of a Roc script
   (`roc/find_uses_after_a_consume/`, on `roc_platform/`, its plants roc-apps' copy
   shapes). `shale cookbook:roc/find_uses_after_a_consume.shale glob=basic/roc/*.roc`
+- `roc/turn_closures_into_tags.shale`: inventories every closure passed to a named Roc
+  function (`function=site_items`) and classes each easy, medium or hard to turn into
+  a tag (defunctionalization), with its captures and their types from roc-types; writes
+  `inventory.tsv` and `summary.md` to `out=`. A Roc script (`roc/turn_closures_into_tags/`).
+  `shale cookbook:roc/turn_closures_into_tags.shale self_test=1`
 - `roc/find_calls_nested_three_deep.shale`: finds calls nested three or more deep; the
   launcher of a Roc script (`roc/find_calls_nested_three_deep/`, on `roc_platform/`,
   held to its goldens by that folder's `check_goldens.shale`).

@@ -14,30 +14,57 @@
 app [main!] { lib: "../lib/main.roc", pf: platform "../../../roc_platform/platform/main.roc" }
 
 import pf.Shale
+import Inventory
+import Report
+import SelfTest
 import Sites
+import Typing
 import lib.Text
 
 main! : {} => {}
 main! = |{}| {
-	function = Shale.arg!("function", "site_items")
-	paths = paths_of_globs!(Shale.arg!("glob", "**/*.roc"))
-	$count : U64
-	var $count = 0
+	if Shale.arg!("self_test", "") == "1" {
+		SelfTest.run!(inventory!)
+	} else {
+		function = Shale.arg!("function", "site_items")
+		rows = inventory!({
+			paths: paths_of_globs!(Shale.arg!("glob", "**/*.roc")),
+			function,
+			root: Shale.arg!("root", ""),
+			types_from: Shale.arg!("types_from", ""),
+		})
+		written = write!(rows, { function, out: Shale.arg!("out", "") })
+		Shale.print!(written)
+	}
+}
+
+## Each site's row, in the order of the files and their lines.
+inventory! : { paths : List(Str), function : Str, root : Str, types_from : Str } => List(Inventory.Row)
+inventory! = |{ paths, function, root, types_from }| {
+	types = Typing.of!({ root, types_from, paths })
+	var $rows = []
 	for file in Shale.roc_tree!(paths) {
 		if file.err != "" {
 			Shale.fail!("turn_closures_into_tags: ${file.path}: ${file.err}")
 		}
 		for site in Sites.sites_in(file.nodes, function) {
-			$count = $count + 1
-			closure = match site.closure {
-				InPlace(_) => "in place"
-				Named({ names, .. }) => "named ${Str.join_with(names, " -> ")}"
-				Unresolved(why) => "unresolved: ${why}"
-			}
-			Shale.print!("${file.path}:${site.line.to_str()}\t${site.function}\t${closure}\t${Str.join_with(site.helpers, "/")}")
+			$rows = $rows.append(Inventory.row_of({ path: file.path, nodes: file.nodes, types }, site))
 		}
 	}
-	Shale.print!("sites ${$count.to_str()}")
+	$rows
+}
+
+## The table and the summary written to the folder `out`, when one is
+## given; the summary, as printed.
+write! : List(Inventory.Row), { function : Str, out : Str } => Str
+write! = |rows, { function, out }| {
+	summary = Report.summary(rows, { function: function })
+	if out != "" {
+		Shale.mkdir!(out)
+		Shale.write!("${out}/inventory.tsv", Report.table(rows, Report.tags(rows)))
+		Shale.write!("${out}/summary.md", summary)
+	}
+	summary
 }
 
 ## The files of the globs, comma-separated, each once, in the globs' order.

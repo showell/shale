@@ -1,0 +1,87 @@
+## The recipe's self-test: the plants in
+## cookbook/roc/plants/turn_closures_into_tags/, typed through their app.
+## Each call of `site_items` in Lower.roc ends with `# easy`, `# medium` or
+## `# hard`, and maybe `: <text>` that the row's reasons must hold; each
+## marked line must give one row of that class, and no unmarked line a row.
+import pf.Shale
+import Inventory
+
+SelfTest := [].{
+
+	## The plants judged: every fault said, then a stop, or the PASS line.
+	run! : ({ paths : List(Str), function : Str, root : Str, types_from : Str } => List(Inventory.Row)) => {}
+	run! = |inventory!| {
+		plants = plants!({})
+		path = "${plants}Lower.roc"
+		rows = inventory!({ paths: [path], function: "site_items", root: "${plants}App.roc", types_from: "" })
+		text = match Shale.read!(path) {
+			Found(found) => found
+			Missing => {
+				Shale.fail!("turn_closures_into_tags self_test: no ${path}")
+				""
+			}
+		}
+		var $faults = []
+		$marks : U64
+		var $marks = 0
+		$number : U64
+		var $number = 0
+		for line in text.split_on("\n") {
+			$number = $number + 1
+			here = rows.keep_if(|row| row.line == $number)
+			place = "${path}:${$number.to_str()}"
+			match line.split_on(" # ").last() {
+				Ok(mark) if line.contains(" # ") and line.contains("site_items(") => {
+					$marks = $marks + 1
+					class = mark.split_on(":").first() ?? ""
+					reason = mark.split_on(": ").drop_first(1)
+					match here {
+						[row] => {
+							if row.class != class {
+								$faults = $faults.append("${place}: ${row.class}, want ${class} (${Str.join_with(row.reasons, "; ")})")
+							}
+							for wanted in reason {
+								if !(row.reasons.any(|said| said.contains(wanted))) {
+									$faults = $faults.append("${place}: no reason holds ${wanted}")
+								}
+							}
+						}
+						_ => {
+							$faults = $faults.append("${place}: ${here.len().to_str()} rows, want 1")
+						}
+					}
+				}
+				_ =>
+					if !(here.is_empty()) {
+						$faults = $faults.append("${place}: a row on a line not marked")
+					}
+			}
+		}
+		medium = rows.keep_if(|row| row.class == "medium")
+		if medium.map(|row| Str.join_with(row.moved, "; ")) != ["loaded = {n, m}"] {
+			$faults = $faults.append("the medium row's definition should be `loaded = {n, m}`")
+		}
+		if $marks == 0 {
+			$faults = $faults.append("no plant line holds a mark")
+		}
+		for fault in $faults {
+			Shale.print!("FAIL ${fault}")
+		}
+		if !($faults.is_empty()) {
+			Shale.fail!("turn_closures_into_tags self_test: ${$faults.len().to_str()} faults")
+		}
+		Shale.print!("turn_closures_into_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held)")
+	}
+}
+
+## Where the plants are: the run's own checkout's, when it is run in one
+## (a lane, before the cookbook mount holds it), or else the cookbook's.
+plants! : {} => Str
+plants! = |{}| {
+	own = "cookbook/roc/plants/turn_closures_into_tags/"
+	if Shale.exists!("${own}Lower.roc") {
+		own
+	} else {
+		"cookbook:roc/plants/turn_closures_into_tags/"
+	}
+}
