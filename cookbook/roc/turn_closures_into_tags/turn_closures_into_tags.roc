@@ -42,13 +42,25 @@ main! = |{}| {
 inventory! : { paths : List(Str), function : Str, root : Str, types_from : Str } => List(Inventory.Row)
 inventory! = |{ paths, function, root, types_from }| {
 	types = Typing.of!({ root, types_from, paths })
-	var $rows = []
-	for file in Shale.roc_tree!(paths) {
+	trees = Shale.roc_tree!(paths)
+	for file in trees {
 		if file.err != "" {
 			Shale.fail!("turn_closures_into_tags: ${file.path}: ${file.err}")
 		}
+	}
+	declared_code = trees.fold(
+		"",
+		|found, file|
+			if found != "" {
+				found
+			} else {
+				Sites.declared_code(file.nodes, function) ?? ""
+			},
+	)
+	var $rows = []
+	for file in trees {
 		for site in Sites.sites_in(file.nodes, function) {
-			$rows = $rows.append(Inventory.row_of({ path: file.path, nodes: file.nodes, types }, site))
+			$rows = $rows.append(Inventory.row_of({ path: file.path, nodes: file.nodes, types }, site, declared_code))
 		}
 	}
 	$rows

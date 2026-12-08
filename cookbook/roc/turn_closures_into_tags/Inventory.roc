@@ -1,13 +1,19 @@
 ## A site's row: its closure's captured variables (Scope.free_in), each
-## with its type and what kind of value it is, and the site's class.
+## with its type (the declared one where a signature gives it, Declared, or
+## else the checker's) and what kind of value it is, and the site's class.
 ##   easy:   every capture is plain data.
-##   medium: a capture's type holds the code type (the closure's result's
-##           element, `Assembly.Statement`), and it is a local definition,
-##           which would move into the emitter's arm; its own free variables
-##           are followed, recursively, and said.
-##   hard:   a capture is a function, has no type, or holds code and is a
-##           parameter or a pattern's; or the closure sits inside a helper
-##           closure (`arithmetic = |operation| ...`); or it was not found.
+##   medium: a capture's type holds the code type (the element of the list
+##           the call returns, `Assembly.Statement`), and it is a local
+##           definition, which moves into the emitter's arm with it.
+##   helper: a capture is a local helper function, which moves the same way.
+##   hard:   a capture has no type, or holds code or is a function and is a
+##           parameter or a pattern's (it can't move); or a definition that
+##           would move captures, followed down, one of those; or the
+##           closure was not found.
+## A moving definition's own captures are followed down: each must be plain
+## data or another local definition that moves. A closure inside a helper
+## closure (`arithmetic = |operation| ...`) is said in a note, not classed.
+import Declared
 import Scope
 import Sites
 import Typing
@@ -15,9 +21,9 @@ import lib.Tree
 
 Inventory := [].{
 
-	## A capture: its name, its type as the checker writes it (`?` for
-	## none), and what kind of value that is.
-	Capture : { name : Str, type : Str, kind : [Data, Code, Function, Untyped] }
+	## A capture: its name, its type (`?` for none), whether a signature
+	## declares it, and what kind of value that is.
+	Capture : { name : Str, type : Str, declared : Bool, kind : [Data, Code, Function, Untyped] }
 
 	## One site's row.
 	Row : {
@@ -29,17 +35,17 @@ Inventory := [].{
 		helpers : List(Str),
 		captures : List(Inventory.Capture),
 		moved : List(Str),
-		moved_all_easy : Bool,
 		class : Str,
-		class_by_captures : Str,
 		reasons : List(Str),
 		binding : Str,
 		code_type : Str,
 	}
 
 	## The row of a site of the file at `path`.
-	row_of : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, Sites.Site -> Inventory.Row
-	row_of = |file, site| {
+	## `declared_code` is the code type the called function's signature
+	## gives, `""` for none.
+	row_of : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, Sites.Site, Str -> Inventory.Row
+	row_of = |file, site, declared_code| {
 		closure_text = match site.closure {
 			InPlace(_) => "in place"
 			Named({ names, place }) => "named ${Str.join_with(names, " -> ")} (line ${Tree.node_at(file.nodes, place).line.to_str()})"
@@ -61,9 +67,7 @@ Inventory := [].{
 			helpers: site.helpers,
 			captures: [],
 			moved: [],
-			moved_all_easy: Bool.True,
 			class: "hard",
-			class_by_captures: "hard",
 			reasons: [],
 			binding: if binding.starts_with("<") {
 				""
@@ -75,49 +79,47 @@ Inventory := [].{
 		match Sites.lambda_of(site.closure) {
 			Err(_) => { ..base, reasons: [closure_text] }
 			Ok(lambda) => {
-				code_type = code_type_of(file, site.call)
-				look = { file, top: site.top, code_type }
+				checked_code = code_type_of(file, site.call)
+				code_type = if declared_code != "" {
+					declared_code
+				} else {
+					checked_code
+				}
+				look = { file, top: site.top, code_types: [declared_code, checked_code].keep_if(|text| text != "") }
 				uses = Scope.free_in(file.nodes, { inside: lambda, top: site.top })
-				captures = uses.map(|use| capture_of(look, use))
+				var $captures = []
 				var $reasons = []
 				var $moved = []
-				var $all_easy = Bool.True
-				var $holds_code = Bool.False
-				for capture in captures {
-					when = |kind| capture.kind == kind
-					if when(Function) {
-						$reasons = $reasons.append("`${capture.name}` is a function")
-					} else if when(Untyped) {
-						$reasons = $reasons.append("`${capture.name}` has no type")
-					} else if when(Code) {
-						$holds_code = Bool.True
-					}
-				}
+				var $has_code = Bool.False
+				var $has_helper = Bool.False
 				for use in uses {
-					if capture_of(look, use).kind == Code {
+					capture = capture_of(look, use)
+					$captures = $captures.append(capture)
+					if capture.kind == Untyped {
+						$reasons = $reasons.append("`${use.name}` has no type")
+					} else if capture.kind != Data {
 						followed = moved_of(look, use, [])
-						if followed.movable {
-							$moved = $moved.concat(followed.lines)
-							$all_easy = $all_easy and followed.all_easy
+						if !(followed.movable) {
+							$reasons = $reasons.append("`${use.name}` ${unmovable_words(capture.kind)}")
+						} else if !(followed.blockers.is_empty()) {
+							$reasons = $reasons.append("`${use.name}`'s definition captures ${Str.join_with(followed.blockers, ", ")}")
 						} else {
-							$reasons = $reasons.append("`${use.name}` holds code and is a parameter or a pattern's")
+							$moved = $moved.concat(followed.lines)
+							$has_code = $has_code or capture.kind == Code
+							$has_helper = $has_helper or capture.kind == Function
 						}
 					}
 				}
-				by_captures = if !($reasons.is_empty()) {
+				class = if !($reasons.is_empty()) {
 					"hard"
-				} else if $holds_code {
+				} else if $has_helper {
+					"helper"
+				} else if $has_code {
 					"medium"
 				} else {
 					"easy"
 				}
-				nested = site.helpers.map(|helper| "inside closure `${helper}`")
-				class = if nested.is_empty() {
-					by_captures
-				} else {
-					"hard"
-				}
-				{ ..base, captures, moved: $moved, moved_all_easy: $all_easy, class, class_by_captures: by_captures, reasons: $reasons.concat(nested), code_type }
+				{ ..base, captures: $captures, moved: $moved, class, reasons: $reasons, code_type }
 			}
 		}
 	}
@@ -125,15 +127,15 @@ Inventory := [].{
 
 ## What a lookup needs: the file, the top-level function's lambda, and the
 ## code type.
-Look : { file : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, top : U64, code_type : Str }
+Look : { file : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, top : U64, code_types : List(Str) }
 
 ## The code type: the element of the list the call returns, as the checker
 ## writes the call's type (`List(Assembly.Statement)` gives
 ## `Assembly.Statement`), or `""` when it gave none. The call's, not the
 ## closure's: a closure's own type is often the tag union its body builds.
 code_type_of : { path : Str, nodes : List(Tree.Node), types : Typing.Types }, U64 -> Str
-code_type_of = |file, lambda|
-	match Typing.type_of(file.types, file.path, Tree.node_at(file.nodes, lambda), Expression) {
+code_type_of = |file, call|
+	match Typing.type_of(file.types, file.path, Tree.node_at(file.nodes, call), Expression) {
 		Ok(written) => {
 			result = written.split_on("-> ").last() ?? ""
 			if result.starts_with("List(") and result.ends_with(")") {
@@ -145,51 +147,77 @@ code_type_of = |file, lambda|
 		Err(_) => ""
 	}
 
-## A use's capture: its type at the use, or else at its binder.
+## A use's capture: its declared type, or else the checker's at the use, or
+## else the checker's at its binder.
 capture_of : Look, Scope.Use -> Inventory.Capture
 capture_of = |look, use| {
 	types = look.file.types
-	at_use = Typing.type_of(types, look.file.path, Tree.node_at(look.file.nodes, use.place), Expression)
-	at_binder = |{}| Typing.type_of(types, look.file.path, Tree.node_at(look.file.nodes, use.binder.place), Pattern)
-	written = match at_use {
-		Ok(found) => Ok(found)
-		Err(_) => at_binder({})
-	}
-	match written {
-		Ok(type) => { name: use.name, type, kind: kind_of(type, look.code_type) }
-		Err(_) => { name: use.name, type: "?", kind: Untyped }
+	nodes = look.file.nodes
+	at_use = |{}| Typing.type_of(types, look.file.path, Tree.node_at(nodes, use.place), Expression)
+	at_binder = |{}| Typing.type_of(types, look.file.path, Tree.node_at(nodes, use.binder.place), Pattern)
+	match Declared.type_of(nodes, use.binder, use.name) {
+		Ok(type) => { name: use.name, type, declared: Bool.True, kind: kind_of(type, look.code_types) }
+		Err(_) => {
+			written = match at_use({}) {
+				Ok(found) => Ok(found)
+				Err(_) => at_binder({})
+			}
+			match written {
+				Ok(type) => { name: use.name, type, declared: Bool.False, kind: kind_of(type, look.code_types) }
+				Err(_) => { name: use.name, type: "?", declared: Bool.False, kind: Untyped }
+			}
+		}
 	}
 }
 
 ## What kind of value a type is: a function's (an arrow anywhere in it), one
-## holding the code type, or plain data.
-kind_of : Str, Str -> [Data, Code, Function, Untyped]
-kind_of = |type, code_type|
+## holding the code type, or plain data. The code type is given as the
+## signature names it and as the checker writes it, since the checker spells
+## out an alias of the same module (`[Mov(U64), Ret]` for `Statement`).
+kind_of : Str, List(Str) -> [Data, Code, Function, Untyped]
+kind_of = |type, code_types|
 	if type.contains("->") or type.contains("=>") {
 		Function
-	} else if code_type != "" and holds_name(type, code_type) {
+	} else if code_types.any(|code_type| holds_name(type, code_type)) {
 		Code
 	} else {
 		Data
 	}
 
-## Whether `type` names `name` whole: not as the start of a longer name.
+## Whether `type` names the type `name` whole, by its last part, so a
+## signature's bare `Statement` and the checker's `Assembly.Statement` both
+## count; not inside a longer name (`Statements`, `MyStatement`). A
+## same-named type of another module would count too.
 holds_name : Str, Str -> Bool
 holds_name = |type, name| {
-	pieces = type.split_on(name)
-	pieces.drop_first(1).any(
-		|after| {
-			next = after.to_utf8().first() ?? ' '
-			!((next >= 'a' and next <= 'z') or (next >= 'A' and next <= 'Z') or (next >= '0' and next <= '9') or next == '_')
-		},
-	)
+	last = name.split_on(".").last() ?? name
+	pieces = type.split_on(last)
+	is_word = |byte| (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or byte == '_'
+	pieces
+		.map_with_index(|piece, index| (piece, index))
+		.drop_first(1)
+		.any(
+			|(after, index)| {
+				before = (pieces.get(index - 1) ?? "").to_utf8().last() ?? ' '
+				next = after.to_utf8().first() ?? ' '
+				!(is_word(before)) and !(is_word(next))
+			},
+		)
 }
 
-## A capture holding code followed into its definition: a line for it and
-## for each capture of its own that holds code, whether every capture down
-## the chain is plain data, and whether it can move at all (a definition,
-## not a parameter or a pattern's).
-moved_of : Look, Scope.Use, List(Str) -> { lines : List(Str), all_easy : Bool, movable : Bool }
+## Why a capture of a kind that must move can't: it is no definition.
+unmovable_words : [Data, Code, Function, Untyped] -> Str
+unmovable_words = |kind|
+	match kind {
+		Function => "is a function, and a parameter, a pattern's or a `var`"
+		_ => "holds code, and is a parameter, a pattern's or a `var`"
+	}
+
+## A capture that moves (code or a helper) followed into its definition: a
+## line for it and for each definition it moves in turn; the captures down
+## the chain that can't move (a function or code that is a parameter, one
+## with no type); and whether it can move at all (a definition).
+moved_of : Look, Scope.Use, List(Str) -> { lines : List(Str), blockers : List(Str), movable : Bool }
 moved_of = |look, use, seen|
 	match use.binder.how {
 		Definition(decl) => {
@@ -198,26 +226,31 @@ moved_of = |look, use, seen|
 			inner = Scope.free_in(nodes, { inside: value, top: look.top })
 			var $parts = []
 			var $lines = []
-			var $all_easy = Bool.True
+			var $blockers = []
 			for inner_use in inner {
 				capture = capture_of(look, inner_use)
-				when = |kind| capture.kind == kind
-				if when(Data) {
+				if capture.kind == Data {
 					$parts = $parts.append(inner_use.name)
-				} else if when(Code) and !(seen.contains(inner_use.name)) {
-					$parts = $parts.append("${inner_use.name} (code)")
-					deeper = moved_of(look, inner_use, seen.append(use.name))
-					$lines = $lines.concat(deeper.lines)
-					$all_easy = $all_easy and deeper.all_easy and deeper.movable
+				} else if capture.kind == Untyped {
+					$parts = $parts.append("${inner_use.name} (no type)")
+					$blockers = $blockers.append("`${inner_use.name}` (no type)")
+				} else if seen.contains(inner_use.name) or inner_use.name == use.name {
+					$parts = $parts.append("${inner_use.name} (${kind_word(capture.kind)})")
 				} else {
 					$parts = $parts.append("${inner_use.name} (${kind_word(capture.kind)})")
-					$all_easy = Bool.False
+					deeper = moved_of(look, inner_use, seen.append(use.name))
+					if deeper.movable {
+						$lines = $lines.concat(deeper.lines)
+						$blockers = $blockers.concat(deeper.blockers)
+					} else {
+						$blockers = $blockers.append("`${inner_use.name}` (${kind_word(capture.kind)} parameter)")
+					}
 				}
 			}
 			line = "${use.name} = {${Str.join_with($parts, ", ")}}"
-			{ lines: [line].concat($lines), all_easy: $all_easy, movable: Bool.True }
+			{ lines: [line].concat($lines), blockers: $blockers, movable: Bool.True }
 		}
-		_ => { lines: [], all_easy: Bool.False, movable: Bool.False }
+		_ => { lines: [], blockers: [], movable: Bool.False }
 	}
 
 ## A kind's word in a row.

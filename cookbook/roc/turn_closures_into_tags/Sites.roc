@@ -42,6 +42,25 @@ Sites := [].{
 		$sites
 	}
 
+	## The code type the function's own signature declares, in this file:
+	## the element of the list it returns (`site_items : Site, ({} ->
+	## List(Statement)) -> List(Statement)` gives `Statement`).
+	declared_code : List(Tree.Node), Str -> Try(Str, [Undeclared])
+	declared_code = |nodes, function| {
+		for node in nodes {
+			if node.kind == "s-type-anno" and Tree.attribute(node, "name") == function and !(node.kids.is_empty()) {
+				type = Tree.node_at(nodes, Tree.first_kid(node))
+				if type.kind == "ty-fn" {
+					result = Tree.written_type(nodes, Tree.last_kid(type))
+					if result.starts_with("List(") and result.ends_with(")") {
+						return Ok(result.drop_prefix("List(").drop_suffix(")"))
+					}
+				}
+			}
+		}
+		Err(Undeclared)
+	}
+
 	## The place of the closure's lambda, when it was found.
 	lambda_of : Sites.Closure -> Try(U64, [NoLambda])
 	lambda_of = |closure|

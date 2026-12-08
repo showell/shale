@@ -42,31 +42,31 @@ Report := [].{
 		$out
 	}
 
-	## The table, a header line and a line a row.
+	## The table, a header line and a line a row. A capture's type is marked
+	## `(declared)` when a signature gives it.
 	table : List(Inventory.Row), List(Str) -> Str
 	table = |rows, tag_names| {
-		header = "site\tmodule\tfunction\tclosure\thelpers\tcaptures\tclass\tclass_by_captures\treasons\tmoved\tmoved_all_easy\ttag"
+		header = "site\tmodule\tfunction\tclosure\tnote\tcaptures\tclass\treasons\tmoved\ttag"
 		lines = rows.map_with_index(
 			|row, index| {
-				captures = row.captures.map(|capture| "${capture.name} : ${capture.type}")
+				captures = row.captures.map(
+					|capture|
+						if capture.declared {
+							"${capture.name} : ${capture.type} (declared)"
+						} else {
+							"${capture.name} : ${capture.type}"
+						},
+				)
 				fields = [
 					"${row.path}:${row.line.to_str()}",
 					Tree.module_name(row.path),
 					row.function,
 					row.closure,
-					Str.join_with(row.helpers, " / "),
+					Str.join_with(row.helpers.map(|helper| "inside closure `${helper}`"), "; "),
 					Str.join_with(captures, "; "),
 					row.class,
-					row.class_by_captures,
 					Str.join_with(row.reasons, "; "),
 					Str.join_with(row.moved, "; "),
-					if row.moved.is_empty() {
-						""
-					} else if row.moved_all_easy {
-						"yes"
-					} else {
-						"no"
-					},
 					tag_names.get(index) ?? "",
 				]
 				Str.join_with(fields.map(|field| field.replace_each("\t", " ")), "\t")
@@ -76,54 +76,92 @@ Report := [].{
 	}
 
 	## The summary: the counts by module and class, the closures in place and
-	## named, and the rules of the classes and the tags.
+	## named, the hard sites in groups by why, and the rules of the classes
+	## and the tags.
 	summary : List(Inventory.Row), { function : Str } -> Str
 	summary = |rows, { function }| {
 		modules = rows.fold([], |seen, row| if seen.contains(Tree.module_name(row.path)) { seen } else { seen.append(Tree.module_name(row.path)) })
 		count = |keep| rows.count_if(keep).to_str()
 		of_class = |row, class| row.class == class
 		line_of = |name, keep|
-			"| ${name} | ${count(|row| keep(row) and of_class(row, "easy"))} | ${count(|row| keep(row) and of_class(row, "medium"))} | ${count(|row| keep(row) and of_class(row, "hard"))} | ${count(keep)} |"
+			"| ${name} | ${count(|row| keep(row) and of_class(row, "easy"))} | ${count(|row| keep(row) and of_class(row, "medium"))} | ${count(|row| keep(row) and of_class(row, "helper"))} | ${count(|row| keep(row) and of_class(row, "hard"))} | ${count(keep)} |"
 		module_lines = modules.map(|named| line_of(named, |row| Tree.module_name(row.path) == named))
-		by_captures = |class| count(|row| row.class_by_captures == class)
 		nested = count(|row| !(row.helpers.is_empty()))
 		code_types = rows.fold([], |seen, row| if row.code_type == "" or seen.contains(row.code_type) { seen } else { seen.append(row.code_type) })
-		medium_all_easy = count(|row| of_class(row, "medium") and row.moved_all_easy)
+		all_captures = rows.join_map(|row| row.captures)
+		declared = all_captures.count_if(|capture| capture.declared).to_str()
 		Str.join_with(
 			[
 				"# The closures passed to `${function}`",
 				"",
 				"${rows.len().to_str()} sites: ${count(|row| row.in_place)} closures written in place, ${count(|row| !(row.in_place))} named.",
 				"",
-				"| module | easy | medium | hard | sites |",
-				"|---|---|---|---|---|",
+				"| module | easy | medium | helper | hard | sites |",
+				"|---|---|---|---|---|---|",
 			]
 				.concat(module_lines)
 				.concat(
 					[
 						line_of("all", |_| Bool.True),
 						"",
-						"By the captures alone, the helper-closure rule aside: easy ${by_captures("easy")}, medium ${by_captures("medium")}, hard ${by_captures("hard")}; ${nested} sites sit inside a helper closure.",
-						"Of the medium sites, ${medium_all_easy} have definitions whose own captures are all plain data, followed down.",
+						"${nested} sites sit inside a helper closure (the `note` column); that is said, not classed. Of ${all_captures.len().to_str()} captures, ${declared} take their type from a signature, the rest from the checker.",
 						"",
-						"## The classes",
+						"## The hard sites, by why",
 						"",
-						"The code type is the element of the list the call returns, as the checker writes the call's type: ${Str.join_with(code_types, ", ")}.",
-						"",
-						"- easy: every capture is plain data: no arrow in its type, and not the code type.",
-						"- medium: a capture's type holds the code type, and the capture is a local definition, which would move into the emitter's arm. The `moved` column gives that definition's own captures, followed down; `moved_all_easy` says whether all of them are plain data.",
-						"- hard: a capture's type is a function's, or it has no type, or it holds the code type and is a parameter or a pattern's (it can't move); or the closure is inside a helper closure of the top-level function (`arithmetic = |operation| ...`); or the closure was not found. The `reasons` column says which.",
-						"",
-						"A capture is a name the closure uses that a scope of its top-level function binds (a parameter, a definition, a `var`, a branch's or a loop's pattern) outside the closure. Names of the module and of imports are not captures. Its type is the checker's at its first use, or else at its binder.",
-						"",
-						"## The tag names",
-						"",
-						"A site's binding is the name its closure is bound to, or for a closure written in place, the innermost helper closure around it (`arithmetic`), or none. A binding that one site alone has gives the tag (`arithmetic` gives `Arithmetic`). Otherwise the top-level function goes first (`binary_items` with `statements` gives `BinaryItemsStatements`), and a site with no binding takes the function's name alone. A tag two sites still share gets `2`, `3`, ... from its second site on, in the order of the files and their lines. Names are made Pascal case by capitalizing each part between underscores.",
-					],
+					]
+						.concat(hard_groups(rows))
+						.concat(
+							[
+								"",
+								"## The classes",
+								"",
+								"The code type is the element of the list the function returns, as its signature declares it, or else as the checker writes the call's type: ${Str.join_with(code_types, ", ")}. A type holds it when it names it by its last part, or holds the checker's spelling of it.",
+								"",
+								"- easy: every capture is plain data: no arrow in its type, and not the code type.",
+								"- medium: a capture's type holds the code type, and it is a local definition, which moves into the emitter's arm with it.",
+								"- helper: a capture is a local helper function (an arrow in its type), a definition, which moves the same way. A site with both is a helper site.",
+								"- hard: a capture has no type, or holds code or is a function and is a parameter, a pattern's or a `var`, so it can't move; or a definition that would move captures one of those, followed down; or the closure was not found. The `reasons` column says which.",
+								"",
+								"A definition that moves is followed down: its own captures must each be plain data or another local definition that moves. The `moved` column gives each, `name = {its captures}`.",
+								"",
+								"A capture is a name the closure uses that a scope of its top-level function binds (a parameter, a definition, a `var`, a branch's or a loop's pattern) outside the closure. Names of the module and of imports are not captures. Its type is the declared one where a signature gives it (the definition's own annotation, or the function's annotation at the parameter, a destructured record's field by name), or else the checker's at its first use, or at its binder.",
+								"",
+								"## The tag names",
+								"",
+								"A site's binding is the name its closure is bound to, or for a closure written in place, the innermost helper closure around it (`arithmetic`), or none. A binding that one site alone has gives the tag (`arithmetic` gives `Arithmetic`). Otherwise the top-level function goes first (`binary_items` with `statements` gives `BinaryItemsStatements`), and a site with no binding takes the function's name alone. A tag two sites still share gets `2`, `3`, ... from its second site on, in the order of the files and their lines. Names are made Pascal case by capitalizing each part between underscores.",
+							],
+						),
 				),
 			"\n",
 		).concat("\n")
 	}
+}
+
+## The hard sites in groups, one a reason with its names cut to `x` (so
+## "`top_place` is a function ..." and "`called` is ..." group together),
+## largest first, each with its count and its sites.
+hard_groups : List(Inventory.Row) -> List(Str)
+hard_groups = |rows| {
+	hard = rows.keep_if(|row| row.class == "hard")
+	shape = |reason| {
+		pieces = reason.split_on("`")
+		Str.join_with(pieces.map_with_index(|piece, index| if index % 2 == 1 { "x" } else { piece }), "`")
+	}
+	var $groups = []
+	for row in hard {
+		key = shape(row.reasons.first() ?? "")
+		if !($groups.contains(key)) {
+			$groups = $groups.append(key)
+		}
+	}
+	sized = $groups.map(|key| (key, hard.keep_if(|row| shape(row.reasons.first() ?? "") == key)))
+	sorted = sized.sort_with(|(_, a), (_, b)| if a.len() > b.len() { Before } else if a.len() < b.len() { After } else { Same })
+	sorted.join_map(
+		|(key, members)| {
+			sites = members.map(|row| "${Tree.module_name(row.path)}:${row.line.to_str()} (${row.function}: ${Str.join_with(row.reasons, "; ")})")
+			["- **${key}**: ${members.len().to_str()} sites: ${Str.join_with(sites, ", ")}"]
+		},
+	)
 }
 
 ## A snake-case name in Pascal case: `binary_items` gives `BinaryItems`.

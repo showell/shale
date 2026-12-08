@@ -1,7 +1,7 @@
 ## The recipe's self-test: the plants in
 ## cookbook/roc/plants/turn_closures_into_tags/, typed through their app.
-## Each call of `site_items` in Lower.roc ends with `# easy`, `# medium` or
-## `# hard`, and maybe `: <text>` that the row's reasons must hold; each
+## Each call of `site_items` in Lower.roc ends with `# easy`, `# medium`,
+## `# helper` or `# hard`, and maybe `: <text>` that the row's reasons must hold; each
 ## marked line must give one row of that class, and no unmarked line a row.
 import pf.Shale
 import Inventory
@@ -60,6 +60,13 @@ SelfTest := [].{
 		medium = rows.keep_if(|row| row.class == "medium")
 		if medium.map(|row| Str.join_with(row.moved, "; ")) != ["loaded = {n, m}"] {
 			$faults = $faults.append("the medium row's definition should be `loaded = {n, m}`")
+		}
+		declared = rows.join_map(|row| row.captures).keep_if(|capture| capture.name == "extra" and capture.declared)
+		if declared.is_empty() {
+			$faults = $faults.append("`extra` should take its type from the signature")
+		}
+		if !(rows.any(|row| row.helpers == ["arithmetic"])) {
+			$faults = $faults.append("the site inside `arithmetic` should carry it as a note")
 		}
 		if $marks == 0 {
 			$faults = $faults.append("no plant line holds a mark")

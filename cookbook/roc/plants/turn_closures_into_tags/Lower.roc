@@ -1,5 +1,5 @@
 ## The plants of turn_closures_into_tags: each call of `site_items` ends
-## with the class it must get, `# easy`, `# medium` or `# hard`, and a
+## with the class it must get, `# easy`, `# medium`, `# helper` or `# hard`, and a
 ## reason after a colon that the row's reasons must hold. The near misses
 ## sit beside each refused case.
 module [Statement, Site, site_items, run, ret]
@@ -25,13 +25,14 @@ header = [Ret]
 helper : U64 -> U64
 helper = |n| n + 1
 
-run : Site, U64, List(Statement) -> List(Statement)
-run = |site, n, extra| {
+run : Site, U64, List(Statement), (U64 -> U64) -> List(Statement)
+run = |site, n, extra, pass| {
 	m = n + 1
 	loaded = [Mov(n), Mov(m)]
 	twice = |k| k * 2
 	made = |_| [Mov(m)]
 	wrap = |own| own.concat([Ret])
+	bumped = |k| pass(k)
 	easy_place = site_items(site, |_| [Mov(n), Mov(m)]) # easy
 	easy_named = site_items(site, made) # easy
 	module_code = site_items(site, |_| header.concat([Mov(n)])) # easy
@@ -42,8 +43,10 @@ run = |site, n, extra| {
 	})
 	medium = site_items(site, |_| loaded.concat([Ret])) # medium
 	from_parameter = site_items(site, |_| extra) # hard: `extra` holds code
-	hard_function = site_items(site, |_| [Mov(twice(n))]) # hard: `twice` is a function
-	arithmetic = |op| site_items(site, |_| [Mov(op)]) # hard: inside closure `arithmetic`
+	helper_function = site_items(site, |_| [Mov(twice(n))]) # helper
+	from_function_parameter = site_items(site, |_| [Mov(pass(n))]) # hard: `pass` is a function, and a parameter,
+	helper_of_parameter = site_items(site, |_| [Mov(bumped(n))]) # hard: `bumped`'s definition captures `pass`
+	arithmetic = |op| site_items(site, |_| [Mov(op)]) # easy
 	outside_helper = |k| site_items(site, made).concat([Mov(k)]) # easy
-	[easy_place, easy_named, module_code, module_function, inner_bound, medium, from_parameter, hard_function, arithmetic(m), outside_helper(n), wrap(loaded)].join()
+	[easy_place, easy_named, module_code, module_function, inner_bound, medium, from_parameter, helper_function, from_function_parameter, helper_of_parameter, arithmetic(m), outside_helper(n), wrap(loaded)].join()
 }
