@@ -23,8 +23,8 @@
 --             of its output).
 --   out       a folder for inventory.tsv and summary.md.
 --   write     with `write=1`, the rewrite (Rewrite.roc's header): each
---             site that is not hard becomes a tag of the module's `Plan`,
---             run by its `emitted`; then run `roc fmt` and
+--             site that is not hard becomes a tag of the module's
+--             `<Module>Plan`, run by its `plan_items`; then run `roc fmt` and
 --             check_and_fix_group_stacking on the files.
 -- budget: programs=10 output_bytes=8000000
 

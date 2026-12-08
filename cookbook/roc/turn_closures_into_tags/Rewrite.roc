@@ -1,16 +1,18 @@
 ## The rewrite, pass 3: each site that is not hard becomes a tag of the
-## module's `Plan`, and one function, `emitted`, matches on it and runs the
+## module's `<Module>Plan` (each module's its own name, so no two modules
+## declare one name in two shapes), and one function, `plan_items`, matches
+## on it and runs the
 ## old closure's body. On spans of the text, so each body moves byte for
 ## byte:
-##   - the closure argument becomes `|_| <Module>.emitted(site, <Tag>({ a, b }))`,
+##   - the closure argument becomes `|_| <Module>.plan_items(site, <Tag>({ a, b }))`,
 ##     the payload the closure's data captures and those of the definitions
-##     that move (`site` is never payload: `emitted` takes it);
+##     that move (`site` is never payload: `plan_items` takes it);
 ##   - the arm destructures the payload, then holds each definition that moves
 ##     (a local helper, or a definition holding code), in the text's order,
 ##     then the body;
 ##   - a named closure's definition, and a moved definition, is deleted when
 ##     nothing else uses it;
-##   - `Plan` and `emitted` go after the last top-level function with a site.
+##   - the plan type and `plan_items` go after the last top-level function with a site.
 ## The sites keep calling the function (`site_items`) with a closure: that
 ## form stays until the walk carries plans. Nothing is formatted: `roc fmt`
 ## runs after.
@@ -84,7 +86,7 @@ Rewrite := [].{
 						"${tag}({ ${Str.join_with(payload.map(|capture| "${capture.name} : ${capture.type}"), ", ")} })"
 					},
 				)
-				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${module_name}.emitted(${site_name}, ${constructor})" })
+				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${module_name}.plan_items(${site_name}, ${constructor})" })
 				$regions = $regions.append(argument)
 				$candidates = $candidates.concat(row.named_decls).concat(row.moved_decls)
 				body = Tree.last_kid(Tree.node_at(nodes, row.lambda))
@@ -120,16 +122,16 @@ Rewrite := [].{
 					"",
 					"\t## The plans of this module's `site_items` closures, a tag each, its",
 					"\t## payload the closure's captures (cookbook's turn_closures_into_tags).",
-					"\tPlan : [",
+					"\t${module_name}Plan : [",
 					Str.join_with($tags.map(|text| "\t\t${text},"), "\n"),
 					"\t]",
 					"",
 					"\t## The statements a plan emits at a site: each arm a closure's old body.",
-					"\temitted : ${$site_type}, ${module_name}.Plan -> List(${$code_type})",
+					"\tplan_items : ${$site_type}, ${module_name}.${module_name}Plan -> List(${$code_type})",
 					if $uses_site {
-						"\temitted = |${$site_name}, plan|"
+						"\tplan_items = |${$site_name}, plan|"
 					} else {
-						"\temitted = |_${$site_name}, plan|"
+						"\tplan_items = |_${$site_name}, plan|"
 					},
 					"\t\tmatch plan {",
 					Str.join_with($arms.map(|arm| "\t\t\t${arm}"), "\n"),
