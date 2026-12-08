@@ -1,0 +1,23 @@
+## A rewrite plant whose module's name ends in `Lowering`: its plan is
+## StepPlan, run by step_items (Owned.roc, the near miss, gives OwnedPlan and
+## owned_items).
+import Lower
+
+StepLowering :: [].{
+
+	stepped : Lower.Site, U64 -> List(Lower.Statement)
+	stepped = |site, depth| Lower.site_items(site, |_| StepLowering.step_items(site, Stepped({ depth: depth })))
+
+	## The plans of this module's `site_items` closures, a tag each, its
+	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	StepPlan : [
+		Stepped({ depth : U64 }),
+	]
+
+	## The statements a plan emits at a site: each arm a closure's old body.
+	step_items : Lower.Site, StepLowering.StepPlan -> List(Lower.Statement)
+	step_items = |_site, plan|
+		match plan {
+			Stepped({ depth }) => [Mov(depth)]
+		}
+}
