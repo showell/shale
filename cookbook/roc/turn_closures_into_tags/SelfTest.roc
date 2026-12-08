@@ -9,11 +9,15 @@ import Inventory
 SelfTest := [].{
 
 	## The plants judged: every fault said, then a stop, or the PASS line.
-	run! : ({ paths : List(Str), function : Str, root : Str, types_from : Str } => List(Inventory.Row)) => {}
-	run! = |inventory!| {
+	## The rewrite's plant, Owned.roc, rewritten in memory, must be
+	## Owned.want.
+	run! : ({ paths : List(Str), function : Str, root : Str, types_from : Str } => List(Inventory.Row)), (List(Inventory.Row) => List({ path : Str, text : Str, left : List(Str) })) => {}
+	run! = |inventory!, rewrite!| {
 		plants = plants!({})
 		path = "${plants}Lower.roc"
-		rows = inventory!({ paths: [path], function: "site_items", root: "${plants}App.roc", types_from: "" })
+		owned = "${plants}Owned.roc"
+		all_rows = inventory!({ paths: [path, owned], function: "site_items", root: "${plants}App.roc", types_from: "" })
+		rows = all_rows.keep_if(|row| row.path == path)
 		text = match Shale.read!(path) {
 			Found(found) => found
 			Missing => {
@@ -68,6 +72,16 @@ SelfTest := [].{
 		if !(rows.any(|row| row.helpers == ["arithmetic"])) {
 			$faults = $faults.append("the site inside `arithmetic` should carry it as a note")
 		}
+		for file in rewrite!(all_rows.keep_if(|row| row.path == owned)) {
+			want = match Shale.read!("${plants}Owned.want") {
+				Found(found) => found
+				Missing => ""
+			}
+			if file.text != want {
+				Shale.write!("scratch:turn_closures_into_tags_Owned.got", file.text)
+				$faults = $faults.append("Owned.roc rewritten is not Owned.want (what it gave: scratch:turn_closures_into_tags_Owned.got)")
+			}
+		}
 		if $marks == 0 {
 			$faults = $faults.append("no plant line holds a mark")
 		}
@@ -77,7 +91,7 @@ SelfTest := [].{
 		if !($faults.is_empty()) {
 			Shale.fail!("turn_closures_into_tags self_test: ${$faults.len().to_str()} faults")
 		}
-		Shale.print!("turn_closures_into_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held)")
+		Shale.print!("turn_closures_into_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held; Owned.roc rewritten as Owned.want)")
 	}
 }
 

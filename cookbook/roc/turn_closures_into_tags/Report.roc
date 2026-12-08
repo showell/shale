@@ -109,7 +109,7 @@ Report := [].{
 						"## The hard sites, by why",
 						"",
 					]
-						.concat(hard_groups(rows))
+						.concat(if rows.any(|row| row.class == "hard") { hard_groups(rows) } else { ["None."] })
 						.concat(
 							[
 								"",

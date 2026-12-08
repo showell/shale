@@ -16,15 +16,17 @@ app [main!] { lib: "../lib/main.roc", pf: platform "../../../roc_platform/platfo
 import pf.Shale
 import Inventory
 import Report
+import Rewrite
 import SelfTest
 import Sites
 import Typing
 import lib.Text
+import lib.Tree
 
 main! : {} => {}
 main! = |{}| {
 	if Shale.arg!("self_test", "") == "1" {
-		SelfTest.run!(inventory!)
+		SelfTest.run!(inventory!, rewrite!)
 	} else {
 		function = Shale.arg!("function", "site_items")
 		rows = inventory!({
@@ -35,6 +37,15 @@ main! = |{}| {
 		})
 		written = write!(rows, { function, out: Shale.arg!("out", "") })
 		Shale.print!(written)
+		if Shale.arg!("write", "") == "1" {
+			for file in rewrite!(rows) {
+				Shale.write!(file.path, file.text)
+				for line in file.left {
+					Shale.print!(line)
+				}
+				Shale.print!("rewritten: ${file.path}")
+			}
+		}
 	}
 }
 
@@ -54,7 +65,11 @@ inventory! = |{ paths, function, root, types_from }| {
 			if found != "" {
 				found
 			} else {
-				Sites.declared_code(file.nodes, function) ?? ""
+				match Sites.declared_code(file.nodes, function) {
+					Ok(code) if code.contains(".") => code
+					Ok(code) => "${Tree.module_name(file.path)}.${code}"
+					Err(_) => ""
+				}
 			},
 	)
 	var $rows = []
@@ -64,6 +79,24 @@ inventory! = |{ paths, function, root, types_from }| {
 		}
 	}
 	$rows
+}
+
+## Each file with a site, rewritten (Rewrite), and the sites it left.
+rewrite! : List(Inventory.Row) => List({ path : Str, text : Str, left : List(Str) })
+rewrite! = |rows| {
+	tags = Report.tags(rows)
+	tagged = rows.map_with_index(|row, index| { row, tag: tags.get(index) ?? "" })
+	paths = rows.fold([], |seen, row| if seen.contains(row.path) { seen } else { seen.append(row.path) })
+	var $files = []
+	for tree in Shale.roc_tree!(paths) {
+		text = match Shale.read!(tree.path) {
+			Found(found) => found
+			Missing => ""
+		}
+		done = Rewrite.rewritten({ path: tree.path, text, nodes: tree.nodes }, tagged.keep_if(|site| site.row.path == tree.path))
+		$files = $files.append({ path: tree.path, text: done.text, left: done.left })
+	}
+	$files
 }
 
 ## The table and the summary written to the folder `out`, when one is

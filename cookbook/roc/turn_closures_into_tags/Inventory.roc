@@ -25,8 +25,16 @@ Inventory := [].{
 	## declares it, and what kind of value that is.
 	Capture : { name : Str, type : Str, declared : Bool, kind : [Data, Code, Function, Untyped] }
 
-	## One site's row.
+	## One site's row. For the rewrite: the closure's lambda (0 when not
+	## found), the call's arguments, the payload (the data captures of the
+	## closure and of every definition that moves, each once), the definitions
+	## that move, in the text's order, and the named closure's definitions.
 	Row : {
+		lambda : U64,
+		arguments : List(U64),
+		payload : List(Inventory.Capture),
+		moved_decls : List(U64),
+		named_decls : List(U64),
 		path : Str,
 		line : U64,
 		function : Str,
@@ -48,7 +56,7 @@ Inventory := [].{
 	row_of = |file, site, declared_code| {
 		closure_text = match site.closure {
 			InPlace(_) => "in place"
-			Named({ names, place }) => "named ${Str.join_with(names, " -> ")} (line ${Tree.node_at(file.nodes, place).line.to_str()})"
+			Named({ names, place, .. }) => "named ${Str.join_with(names, " -> ")} (line ${Tree.node_at(file.nodes, place).line.to_str()})"
 			Unresolved(why) => "unresolved: ${why}"
 		}
 		binding = match site.closure {
@@ -56,6 +64,14 @@ Inventory := [].{
 			_ => site.helpers.last() ?? ""
 		}
 		base = {
+			lambda: 0,
+			arguments: site.arguments,
+			payload: [],
+			moved_decls: [],
+			named_decls: match site.closure {
+				Named({ decls, .. }) => decls
+				_ => []
+			},
 			path: file.path,
 			line: site.line,
 			function: site.function,
@@ -92,10 +108,14 @@ Inventory := [].{
 				var $moved = []
 				var $has_code = Bool.False
 				var $has_helper = Bool.False
+				var $payload = []
+				var $decls = []
 				for use in uses {
 					capture = capture_of(look, use)
 					$captures = $captures.append(capture)
-					if capture.kind == Untyped {
+					if capture.kind == Data {
+						$payload = with_capture($payload, capture)
+					} else if capture.kind == Untyped {
 						$reasons = $reasons.append("`${use.name}` has no type")
 					} else if capture.kind != Data {
 						followed = moved_of(look, use, [])
@@ -105,6 +125,8 @@ Inventory := [].{
 							$reasons = $reasons.append("`${use.name}`'s definition captures ${Str.join_with(followed.blockers, ", ")}")
 						} else {
 							$moved = $moved.concat(followed.lines)
+							$payload = followed.data.fold($payload, with_capture)
+							$decls = followed.decls.fold($decls, |kept, decl| if kept.contains(decl) { kept } else { kept.append(decl) })
 							$has_code = $has_code or capture.kind == Code
 							$has_helper = $has_helper or capture.kind == Function
 						}
@@ -119,7 +141,7 @@ Inventory := [].{
 				} else {
 					"easy"
 				}
-				{ ..base, captures: $captures, moved: $moved, class, reasons: $reasons, code_type }
+				{ ..base, lambda, payload: $payload, moved_decls: $decls.sort_with(|a, b| if a < b { Before } else if a > b { After } else { Same }), captures: $captures, moved: $moved, class, reasons: $reasons, code_type }
 			}
 		}
 	}
@@ -217,7 +239,7 @@ unmovable_words = |kind|
 ## line for it and for each definition it moves in turn; the captures down
 ## the chain that can't move (a function or code that is a parameter, one
 ## with no type); and whether it can move at all (a definition).
-moved_of : Look, Scope.Use, List(Str) -> { lines : List(Str), blockers : List(Str), movable : Bool }
+moved_of : Look, Scope.Use, List(Str) -> { lines : List(Str), blockers : List(Str), movable : Bool, data : List(Inventory.Capture), decls : List(U64) }
 moved_of = |look, use, seen|
 	match use.binder.how {
 		Definition(decl) => {
@@ -227,10 +249,13 @@ moved_of = |look, use, seen|
 			var $parts = []
 			var $lines = []
 			var $blockers = []
+			var $data = []
+			var $decls = [decl]
 			for inner_use in inner {
 				capture = capture_of(look, inner_use)
 				if capture.kind == Data {
 					$parts = $parts.append(inner_use.name)
+					$data = with_capture($data, capture)
 				} else if capture.kind == Untyped {
 					$parts = $parts.append("${inner_use.name} (no type)")
 					$blockers = $blockers.append("`${inner_use.name}` (no type)")
@@ -242,15 +267,26 @@ moved_of = |look, use, seen|
 					if deeper.movable {
 						$lines = $lines.concat(deeper.lines)
 						$blockers = $blockers.concat(deeper.blockers)
+						$data = deeper.data.fold($data, with_capture)
+						$decls = $decls.concat(deeper.decls)
 					} else {
 						$blockers = $blockers.append("`${inner_use.name}` (${kind_word(capture.kind)} parameter)")
 					}
 				}
 			}
 			line = "${use.name} = {${Str.join_with($parts, ", ")}}"
-			{ lines: [line].concat($lines), blockers: $blockers, movable: Bool.True }
+			{ lines: [line].concat($lines), blockers: $blockers, movable: Bool.True, data: $data, decls: $decls }
 		}
-		_ => { lines: [], blockers: [], movable: Bool.False }
+		_ => { lines: [], blockers: [], movable: Bool.False, data: [], decls: [] }
+	}
+
+## The captures with one more, unless one of its name is there.
+with_capture : List(Inventory.Capture), Inventory.Capture -> List(Inventory.Capture)
+with_capture = |captures, capture|
+	if captures.any(|kept| kept.name == capture.name) {
+		captures
+	} else {
+		captures.append(capture)
 	}
 
 ## A kind's word in a row.

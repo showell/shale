@@ -19,6 +19,13 @@
 --   function  the function whose calls are read, `site_items` by default,
 --             called by its bare name or qualified (`Module.site_items`).
 --             The closure is the call's last argument.
+--   root      the app roc-types reads for the types (or types_from=, a file
+--             of its output).
+--   out       a folder for inventory.tsv and summary.md.
+--   write     with `write=1`, the rewrite (Rewrite.roc's header): each
+--             site that is not hard becomes a tag of the module's `Plan`,
+--             run by its `emitted`; then run `roc fmt` and
+--             check_and_fix_group_stacking on the files.
 -- budget: programs=10 output_bytes=8000000
 
 const SCRIPT = "cookbook/roc/turn_closures_into_tags/turn_closures_into_tags.roc"

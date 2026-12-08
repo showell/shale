@@ -1,0 +1,242 @@
+## The rewrite, pass 3: each site that is not hard becomes a tag of the
+## module's `Plan`, and one function, `emitted`, matches on it and runs the
+## old closure's body. On spans of the text, so each body moves byte for
+## byte:
+##   - the closure argument becomes `|_| <Module>.emitted(site, <Tag>({ a, b }))`,
+##     the payload the closure's data captures and those of the definitions
+##     that move (`site` is never payload: `emitted` takes it);
+##   - the arm destructures the payload, then holds each definition that moves
+##     (a local helper, or a definition holding code), in the text's order,
+##     then the body;
+##   - a named closure's definition, and a moved definition, is deleted when
+##     nothing else uses it;
+##   - `Plan` and `emitted` go after the last top-level function with a site.
+## The sites keep calling the function (`site_items`) with a closure: that
+## form stays until the walk carries plans. Nothing is formatted: `roc fmt`
+## runs after.
+import Declared
+import Inventory
+import Scope
+import lib.Tree
+
+Rewrite := [].{
+
+	## The text of a file with its sites rewritten, the tags given beside
+	## their rows, or why it can't be: a hard site is left, and said.
+	rewritten : { path : Str, text : Str, nodes : List(Tree.Node) }, List({ row : Inventory.Row, tag : Str }) -> { text : Str, left : List(Str) }
+	rewritten = |file, sites| {
+		nodes = file.nodes
+		bytes = file.text.to_utf8()
+		starts = line_starts(bytes)
+		offset = |line, column| (starts.get(line - 1) ?? 0) + column - 1
+		from_of = |place| {
+			node = Tree.node_at(nodes, place)
+			offset(node.line, node.column)
+		}
+		to_of = |place| {
+			node = Tree.node_at(nodes, place)
+			offset(node.end_line, node.end_column)
+		}
+		text_of = |place| Str.from_utf8_lossy(bytes.sublist({ start: from_of(place) - 1, len: to_of(place) - from_of(place) }))
+		module_name = Tree.module_name(file.path)
+		var $edits = []
+		var $arms = []
+		var $tags = []
+		var $left = []
+		var $site_type = ""
+		var $code_type = ""
+		var $last_top = 0
+		var $regions = []
+		var $uses_site = Bool.False
+		var $site_name = "site"
+		var $candidates = []
+		for { row, tag } in sites {
+			site_place = row.arguments.first() ?? 0
+			argument = row.arguments.last() ?? 0
+			why = refusal(nodes, row, site_place)
+			if why != "" {
+				$left = $left.append("${row.path}:${row.line.to_str()}: left: ${why}")
+			} else {
+				site_name = text_of(site_place)
+				$site_name = site_name
+				binder = Scope.binder_of(nodes, site_place, site_name) ?? { place: 0, how: Parameter }
+				$site_type = Declared.type_of(nodes, binder, site_name) ?? $site_type
+				$code_type = row.code_type
+				payload = row.payload.keep_if(|capture| capture.name != site_name)
+				$uses_site = $uses_site or payload.len() < row.payload.len()
+				names = payload.map(|capture| capture.name)
+				constructor = if names.is_empty() {
+					tag
+				} else if names.len() == 1 {
+					"${tag}({ ${Str.join_with(names, "")}: ${Str.join_with(names, "")} })"
+				} else {
+					"${tag}({ ${Str.join_with(names, ", ")} })"
+				}
+				pattern = if names.is_empty() {
+					tag
+				} else {
+					"${tag}({ ${Str.join_with(names, ", ")} })"
+				}
+				$tags = $tags.append(
+					if names.is_empty() {
+						tag
+					} else {
+						"${tag}({ ${Str.join_with(payload.map(|capture| "${capture.name} : ${capture.type}"), ", ")} })"
+					},
+				)
+				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${module_name}.emitted(${site_name}, ${constructor})" })
+				$regions = $regions.append(argument)
+				$candidates = $candidates.concat(row.named_decls).concat(row.moved_decls)
+				body = Tree.last_kid(Tree.node_at(nodes, row.lambda))
+				body_text = text_of(body)
+				moved = row.moved_decls.map(text_of)
+				arm = if moved.is_empty() {
+					"${pattern} => ${body_text}"
+				} else if Tree.node_at(nodes, body).kind == "e-block" {
+					inner = body_text.drop_prefix("{").drop_suffix("}")
+					"${pattern} => {\n${Str.join_with(moved, "\n")}\n${inner}}"
+				} else {
+					"${pattern} => {\n${Str.join_with(moved, "\n")}\n${body_text}\n}"
+				}
+				$arms = $arms.append(arm)
+				top = top_decl(nodes, row.lambda)
+				$last_top = if top > $last_top {
+					top
+				} else {
+					$last_top
+				}
+			}
+		}
+		if $arms.is_empty() {
+			{ text: file.text, left: $left }
+		} else {
+			deleted = deletions(nodes, { candidates: $candidates, regions: $regions })
+			line_span = |place| {
+				node = Tree.node_at(nodes, place)
+				{ from: starts.get(node.line - 1) ?? 0, to: starts.get(node.end_line) ?? 0, text: "" }
+			}
+			plan_text = Str.join_with(
+				[
+					"",
+					"\t## The plans of this module's `site_items` closures, a tag each, its",
+					"\t## payload the closure's captures (cookbook's turn_closures_into_tags).",
+					"\tPlan : [",
+					Str.join_with($tags.map(|text| "\t\t${text},"), "\n"),
+					"\t]",
+					"",
+					"\t## The statements a plan emits at a site: each arm a closure's old body.",
+					"\temitted : ${$site_type}, ${module_name}.Plan -> List(${$code_type})",
+					if $uses_site {
+						"\temitted = |${$site_name}, plan|"
+					} else {
+						"\temitted = |_${$site_name}, plan|"
+					},
+					"\t\tmatch plan {",
+					Str.join_with($arms.map(|arm| "\t\t\t${arm}"), "\n"),
+					"\t\t}",
+					"",
+				],
+				"\n",
+			)
+			top_end = Tree.node_at(nodes, $last_top).end_line
+			insertion = { from: starts.get(top_end) ?? 0, to: starts.get(top_end) ?? 0, text: plan_text }
+			all = $edits.concat(deleted.map(line_span)).append(insertion)
+			{ text: applied(bytes, all), left: $left }
+		}
+	}
+}
+
+## Why a site is left as it is, `""` when it is rewritten.
+refusal : List(Tree.Node), Inventory.Row, U64 -> Str
+refusal = |nodes, row, site_place|
+	if row.class == "hard" {
+		"hard: ${Str.join_with(row.reasons, "; ")}"
+	} else if site_place == 0 or Tree.node_at(nodes, site_place).kind != "e-ident" {
+		"the call's first argument is not a name"
+	} else {
+		args = Tree.node_at(nodes, Tree.first_kid(Tree.node_at(nodes, row.lambda)))
+		plain = args.kids.all(|kid| Tree.node_at(nodes, kid).kind == "p-underscore")
+		if plain {
+			""
+		} else {
+			"the closure's parameter is not `_`"
+		}
+	}
+
+## The top-level definition around a place: the outermost lambda's `s-decl`.
+top_decl : List(Tree.Node), U64 -> U64
+top_decl = |nodes, place| {
+	lambdas = Scope.ancestors(nodes, place).keep_if(|above| Tree.node_at(nodes, above).kind == "e-lambda")
+	Tree.node_at(nodes, lambdas.last() ?? place).parent
+}
+
+## The definitions among `candidates` that nothing uses once the `regions`
+## (replaced arguments) and the deleted definitions are gone, found by
+## dropping, until none drops, each candidate something else still uses.
+deletions : List(Tree.Node), { candidates : List(U64), regions : List(U64) } -> List(U64)
+deletions = |nodes, { candidates, regions }| {
+	var $kept = candidates.fold([], |seen, decl| if seen.contains(decl) { seen } else { seen.append(decl) })
+	var $changed = Bool.True
+	while $changed {
+		$changed = Bool.False
+		gone = regions.concat($kept)
+		match $kept.find_first(|decl| is_used(nodes, decl, gone)) {
+			Ok(used) => {
+				$kept = $kept.drop_if(|other| other == used)
+				$changed = Bool.True
+			}
+			Err(_) => {}
+		}
+	}
+	$kept
+}
+
+## Whether the name a definition binds is used outside the places `gone`.
+is_used : List(Tree.Node), U64, List(U64) -> Bool
+is_used = |nodes, decl, gone| {
+	name = Scope.bound_name(nodes, Tree.first_kid(Tree.node_at(nodes, decl))) ?? ""
+	var $place = 1
+	while $place <= nodes.len() {
+		match Scope.used_name(nodes, $place) {
+			Ok(used) if used == name and !(gone.any(|root| Scope.is_within(nodes, $place, root))) =>
+				match Scope.binder_of(nodes, $place, name) {
+					Ok({ how: Definition(found), .. }) if found == decl => {
+						return Bool.True
+					}
+					_ => {}
+				}
+			_ => {}
+		}
+		$place = $place + 1
+	}
+	Bool.False
+}
+
+## The bytes with each edit made, `from` and `to` byte offsets counted from
+## 1 (`to` one past the end), none overlapping.
+applied : List(U8), List({ from : U64, to : U64, text : Str }) -> Str
+applied = |bytes, edits| {
+	sorted = edits.sort_with(|a, b| if a.from < b.from { Before } else if a.from > b.from { After } else { Same })
+	var $out = []
+	var $at = 1
+	for edit in sorted {
+		$out = $out.concat(bytes.sublist({ start: $at - 1, len: edit.from - $at })).concat(edit.text.to_utf8())
+		$at = edit.to
+	}
+	Str.from_utf8_lossy($out.concat(bytes.drop_first($at - 1)))
+}
+
+## The byte at which each line starts, counted from 1, and one past the end.
+line_starts : List(U8) -> List(U64)
+line_starts = |bytes| {
+	var $starts = [1]
+	$at : U64
+	var $at = 0
+	for byte in bytes {
+		$at = $at + 1
+		if byte == '\n' {
+			$starts = $starts.append($at + 1)
+		}
+	}
+	$starts.append(bytes.len() + 1)
+}

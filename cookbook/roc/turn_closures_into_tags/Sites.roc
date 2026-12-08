@@ -11,15 +11,16 @@ Sites := [].{
 
 	## Where a site's closure is: written in place, a name bound to one (the
 	## names followed, the first the call's), or not found, and why.
-	Closure : [InPlace(U64), Named({ names : List(Str), place : U64 }), Unresolved(Str)]
+	Closure : [InPlace(U64), Named({ names : List(Str), place : U64, decls : List(U64) }), Unresolved(Str)]
 
-	## A call of the function: its place and line, the top-level function
+	## A call of the function: its place and line, its arguments' places, the top-level function
 	## around it (its lambda's place, 0 for none, and its name), the closure
 	## given, and the closures that hold that closure inside the top-level
 	## function, the outermost first, each named by its binding or `<line N>`.
 	Site : {
 		call : U64,
 		line : U64,
+		arguments : List(U64),
 		top : U64,
 		function : Str,
 		closure : Sites.Closure,
@@ -106,7 +107,7 @@ site_at = |nodes, place| {
 	} else {
 		Sites.lambda_name(nodes, top)
 	}
-	closure = closure_of(nodes, Tree.last_kid(call), [])
+	closure = closure_of(nodes, Tree.last_kid(call), { names: [], decls: [] })
 	helpers = match Sites.lambda_of(closure) {
 		Ok(lambda) =>
 			Scope.ancestors(nodes, lambda)
@@ -115,26 +116,27 @@ site_at = |nodes, place| {
 				.map(|above| Sites.lambda_name(nodes, above))
 		Err(_) => []
 	}
-	{ call: place, line: call.line, top, function, closure, helpers }
+	{ call: place, line: call.line, arguments: call.kids.drop_first(1), top, function, closure, helpers }
 }
 
 ## The closure the expression at `place` is: a lambda, or a name followed to
-## the definition that binds it. `names` are the names followed so far.
-closure_of : List(Tree.Node), U64, List(Str) -> Sites.Closure
-closure_of = |nodes, place, names| {
+## the definition that binds it. `names` are the names followed so far, and
+## `decls` their definitions.
+closure_of : List(Tree.Node), U64, { names : List(Str), decls : List(U64) } -> Sites.Closure
+closure_of = |nodes, place, { names, decls }| {
 	node = Tree.node_at(nodes, place)
 	if node.kind == "e-lambda" {
 		if names.is_empty() {
 			InPlace(place)
 		} else {
-			Named({ names, place })
+			Named({ names, place, decls })
 		}
 	} else {
 		match Scope.used_name(nodes, place) {
 			Ok(name) =>
 				match Scope.binder_of(nodes, place, name) {
 					Ok({ how: Definition(decl), .. }) =>
-						closure_of(nodes, Tree.last_kid(Tree.node_at(nodes, decl)), names.append(name))
+						closure_of(nodes, Tree.last_kid(Tree.node_at(nodes, decl)), { names: names.append(name), decls: decls.append(decl) })
 					Ok(_) => Unresolved("`${name}` is a parameter or a pattern's, not a definition")
 					Err(_) => Unresolved("`${name}` is the module's, not a local")
 				}
