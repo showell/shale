@@ -4,7 +4,8 @@
 ## on it and runs the
 ## old closure's body. On spans of the text, so each body moves byte for
 ## byte:
-##   - the closure argument becomes `|_| <Module>.plan_items(site, <Tag>({ a, b }))`,
+##   - the closure argument becomes `|_| <Module>.plan_items(site, <Tag>({ a, b }))`
+##     (bare in a module with no block),
 ##     the payload the closure's data captures and those of the definitions
 ##     that move (`site` is never payload: `plan_items` takes it);
 ##   - the arm destructures the payload, then holds each definition that moves
@@ -12,7 +13,12 @@
 ##     then the body;
 ##   - a named closure's definition, and a moved definition, is deleted when
 ##     nothing else uses it;
-##   - the plan type and `plan_items` go after the last top-level function with a site.
+##   - the plan type and `plan_items` go at the end of the module's block
+##     (`Module :: [].{ ... }`), called by the module's name, wherever the
+##     sites are, so a moved body keeps its bare calls: of the module's
+##     functions, from a function below the block, and of the block's
+##     members, from one inside. A module with no block holds them after
+##     the last top-level function with a site, called bare;
 ## The sites keep calling the function (`site_items`) with a closure: that
 ## form stays until the walk carries plans. Nothing is formatted: `roc fmt`
 ## runs after.
@@ -41,6 +47,20 @@ Rewrite := [].{
 		}
 		text_of = |place| Str.from_utf8_lossy(bytes.sublist({ start: from_of(place) - 1, len: to_of(place) - from_of(place) }))
 		module_name = Tree.module_name(file.path)
+		block = module_block(nodes, module_name)
+		# Inside the module's block the plan and its emitter are members, called
+		# by the module's name; a module with no block holds them at the top
+		# level, called bare.
+		qualifier = if block.is_ok() {
+			"${module_name}."
+		} else {
+			""
+		}
+		indent = if block.is_ok() {
+			"\t"
+		} else {
+			""
+		}
 		var $edits = []
 		var $arms = []
 		var $tags = []
@@ -86,7 +106,7 @@ Rewrite := [].{
 						"${tag}({ ${Str.join_with(payload.map(|capture| "${capture.name} : ${capture.type}"), ", ")} })"
 					},
 				)
-				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${module_name}.plan_items(${site_name}, ${constructor})" })
+				$edits = $edits.append({ from: from_of(argument), to: to_of(argument), text: "|_| ${qualifier}plan_items(${site_name}, ${constructor})" })
 				$regions = $regions.append(argument)
 				$candidates = $candidates.concat(row.named_decls).concat(row.moved_decls)
 				body = Tree.last_kid(Tree.node_at(nodes, row.lambda))
@@ -120,28 +140,35 @@ Rewrite := [].{
 			plan_text = Str.join_with(
 				[
 					"",
-					"\t## The plans of this module's `site_items` closures, a tag each, its",
-					"\t## payload the closure's captures (cookbook's turn_closures_into_tags).",
-					"\t${module_name}Plan : [",
-					Str.join_with($tags.map(|text| "\t\t${text},"), "\n"),
-					"\t]",
+					"${indent}## The plans of this module's `site_items` closures, a tag each, its",
+					"${indent}## payload the closure's captures (cookbook's turn_closures_into_tags).",
+					"${indent}${module_name}Plan : [",
+					Str.join_with($tags.map(|text| "${indent}\t${text},"), "\n"),
+					"${indent}]",
 					"",
-					"\t## The statements a plan emits at a site: each arm a closure's old body.",
-					"\tplan_items : ${$site_type}, ${module_name}.${module_name}Plan -> List(${$code_type})",
+					"${indent}## The statements a plan emits at a site: each arm a closure's old body.",
+					"${indent}plan_items : ${$site_type}, ${qualifier}${module_name}Plan -> List(${$code_type})",
 					if $uses_site {
-						"\tplan_items = |${$site_name}, plan|"
+						"${indent}plan_items = |${$site_name}, plan|"
 					} else {
-						"\tplan_items = |_${$site_name}, plan|"
+						"${indent}plan_items = |_${$site_name}, plan|"
 					},
-					"\t\tmatch plan {",
-					Str.join_with($arms.map(|arm| "\t\t\t${arm}"), "\n"),
-					"\t\t}",
+					"${indent}\tmatch plan {",
+					Str.join_with($arms.map(|arm| "${indent}\t\t${arm}"), "\n"),
+					"${indent}\t}",
 					"",
 				],
 				"\n",
 			)
-			top_end = Tree.node_at(nodes, $last_top).end_line
-			insertion = { from: starts.get(top_end) ?? 0, to: starts.get(top_end) ?? 0, text: plan_text }
+			# In a block, before its closing brace, wherever the sites are: a body
+			# moved in from a function below the block keeps its bare calls of the
+			# module's functions, and one from inside, of the block's members.
+			# Else after the last top-level function with a site.
+			at = match block {
+				Ok(place) => to_of(place) - 1
+				Err(_) => starts.get(Tree.node_at(nodes, $last_top).end_line) ?? 0
+			}
+			insertion = { from: at, to: at, text: plan_text }
 			all = $edits.concat(deleted.map(line_span)).append(insertion)
 			{ text: applied(bytes, all), left: $left }
 		}
@@ -164,6 +191,24 @@ refusal = |nodes, row, site_place|
 			"the closure's parameter is not `_`"
 		}
 	}
+
+## The module's own block, `Module :: [].{ ... }`: the place of its
+## `s-type-decl`, when the file has one.
+module_block : List(Tree.Node), Str -> Try(U64, [NoBlock])
+module_block = |nodes, module_name| {
+	var $place = 1
+	while $place <= nodes.len() {
+		node = Tree.node_at(nodes, $place)
+		if node.kind == "s-type-decl" and !(node.kids.is_empty()) {
+			named = Tree.attribute(Tree.node_at(nodes, Tree.first_kid(node)), "name") == module_name
+			if named and node.kids.any(|kid| Tree.node_at(nodes, kid).kind == "associated") {
+				return Ok($place)
+			}
+		}
+		$place = $place + 1
+	}
+	Err(NoBlock)
+}
 
 ## The top-level definition around a place: the outermost lambda's `s-decl`.
 top_decl : List(Tree.Node), U64 -> U64

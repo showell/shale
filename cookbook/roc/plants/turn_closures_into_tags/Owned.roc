@@ -15,6 +15,18 @@ Owned :: [].{
 			count = name.count_utf8_bytes()
 			[Mov(top(count))]
 		})
-		[named, placed, bare, block].join()
+		member = Lower.site_items(site, |_| [Mov(bumped(depth))])
+		[named, placed, bare, block, member, below(site, depth)].join()
 	}
+
+	bumped : U64 -> U64
+	bumped = |n| n + 1
 }
+
+## A function below the block, its site's body calling another one bare:
+## its plan goes into the block all the same, beside the block's own.
+below : Lower.Site, U64 -> List(Lower.Statement)
+below = |site, depth| Lower.site_items(site, |_| [Mov(doubled(depth))])
+
+doubled : U64 -> U64
+doubled = |n| n * 2

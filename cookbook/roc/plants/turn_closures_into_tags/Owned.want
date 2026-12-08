@@ -10,8 +10,12 @@ Owned :: [].{
 		placed = Lower.site_items(site, |_| Owned.plan_items(site, Lowered({ depth: depth })))
 		bare = Lower.site_items(site, |_| Owned.plan_items(site, Lowered2))
 		block = Lower.site_items(site, |_| Owned.plan_items(site, Lowered3({ name, depth })))
-		[named, placed, bare, block].join()
+		member = Lower.site_items(site, |_| Owned.plan_items(site, Lowered4({ depth: depth })))
+		[named, placed, bare, block, member, below(site, depth)].join()
 	}
+
+	bumped : U64 -> U64
+	bumped = |n| n + 1
 
 	## The plans of this module's `site_items` closures, a tag each, its
 	## payload the closure's captures (cookbook's turn_closures_into_tags).
@@ -20,6 +24,8 @@ Owned :: [].{
 		Lowered({ depth : U64 }),
 		Lowered2,
 		Lowered3({ name : Str, depth : U64 }),
+		Lowered4({ depth : U64 }),
+		Below({ depth : U64 }),
 	]
 
 	## The statements a plan emits at a site: each arm a closure's old body.
@@ -38,5 +44,15 @@ top = |down| depth - down
 			count = name.count_utf8_bytes()
 			[Mov(top(count))]
 		}
+			Lowered4({ depth }) => [Mov(bumped(depth))]
+			Below({ depth }) => [Mov(doubled(depth))]
 		}
 }
+
+## A function below the block, its site's body calling another one bare:
+## its plan goes into the block all the same, beside the block's own.
+below : Lower.Site, U64 -> List(Lower.Statement)
+below = |site, depth| Lower.site_items(site, |_| Owned.plan_items(site, Below({ depth: depth })))
+
+doubled : U64 -> U64
+doubled = |n| n * 2
