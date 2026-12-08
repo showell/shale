@@ -21,7 +21,7 @@ Scope := [].{
 
 	## Whether `place` is in the subtree at `root`.
 	is_within : List(Tree.Node), U64, U64 -> Bool
-	is_within = |nodes, place, root| place >= root and place <= Scope.last_below(nodes, root)
+	is_within = |nodes, place, root| root != 0 and place >= root and place <= Scope.last_below(nodes, root)
 
 	## The places above `place`, the nearest first, the root's parent (0) left
 	## out.
