@@ -12,7 +12,7 @@ Owned :: [].{
 		bare = Lower.site_items(site, |_| Owned.owned_items(site, Lowered2))
 		block = Lower.site_items(site, |_| Owned.owned_items(site, Lowered3({ name, depth })))
 		member = Lower.site_items(site, |_| Owned.owned_items(site, Lowered4({ depth: depth })))
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth), helped(site, depth), spread_out(site, depth), matched(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth), helped(site, depth), spread_out(site, depth), matched(site, depth), ticketed(site, depth), halves(site, depth)].join()
 	}
 
 	## A site inside a helper that another site moves stays a closure (the
@@ -36,6 +36,23 @@ Owned :: [].{
 		} else {
 			[]
 		}
+	}
+
+	## A capture of the module's own private alias (`Ticket`, out of the
+	## block), written bare: `Owned.Ticket` names only the block's.
+	ticketed : Lower.Site, U64 -> List(Lower.Statement)
+	ticketed = |site, depth| {
+		ticket = ticket_of(depth)
+		Lower.site_items(site, |_| Owned.owned_items(site, Ticketed({ ticket: ticket })))
+	}
+
+	## A record destructuring holding code, one field used after the closure
+	## (`back`): it stays as `{ front: _, back }`, and moves as
+	## `{ front, back: _ }`.
+	halves : Lower.Site, U64 -> List(Lower.Statement)
+	halves = |site, depth| {
+		{ front: _, back } = { front: [Mov(depth)], back: depth + 1 }
+		Lower.site_items(site, |_| Owned.owned_items(site, Halves({ depth: depth }))).concat([Mov(back)])
 	}
 
 	## A body that is a `match`, which the tree gives no span.
@@ -84,6 +101,8 @@ Owned :: [].{
 		Lowered3({ name : Str, depth : U64 }),
 		Lowered4({ depth : U64 }),
 		Helped({ depth : U64 }),
+		Ticketed({ ticket : Ticket }),
+		Halves({ depth : U64 }),
 		Matched({ depth : U64 }),
 		Paired({ depth : U64 }),
 		Paired2({ depth : U64 }),
@@ -98,12 +117,14 @@ Owned :: [].{
 	owned_items = |site, plan|
 		match plan {
 			Items({ depth }) => {
+top : U64 -> U64
 top = |down| depth - down
 [Mov(top(1)), Mov(top(0))]
 }
 			Lowered({ depth }) => [Mov(depth)]
 			Lowered2 => [Ret]
 			Lowered3({ name, depth }) => {
+top : U64 -> U64
 top = |down| depth - down
 
 			count = name.count_utf8_bytes()
@@ -114,6 +135,11 @@ top = |down| depth - down
 wrapped = |extra| Lower.site_items(site, |_| [Mov(extra)])
 code = wrapped(depth)
 code
+}
+			Ticketed({ ticket }) => [Mov(ticket.seat)]
+			Halves({ depth }) => {
+{ front, back: _ } = { front: [Mov(depth)], back: depth + 1 }
+front
 }
 			Matched({ depth }) => match depth {
 			0 => [Ret]
@@ -150,6 +176,12 @@ clashing = |site, depth| {
 	bumped = [Mov(depth)]
 	Lower.site_items(site, |_| bumped)
 }
+
+## The module's private alias, out of its block.
+Ticket : { seat : U64, row : U64 }
+
+ticket_of : U64 -> Ticket
+ticket_of = |n| { seat: n, row: n + 1 }
 
 doubled : U64 -> U64
 doubled = |n| n * 2

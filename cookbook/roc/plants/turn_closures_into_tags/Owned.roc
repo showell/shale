@@ -17,7 +17,7 @@ Owned :: [].{
 			[Mov(top(count))]
 		})
 		member = Lower.site_items(site, |_| [Mov(bumped(depth))])
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth), helped(site, depth), spread_out(site, depth), matched(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth), helped(site, depth), spread_out(site, depth), matched(site, depth), ticketed(site, depth), halves(site, depth)].join()
 	}
 
 	## A site inside a helper that another site moves stays a closure (the
@@ -42,6 +42,23 @@ Owned :: [].{
 		} else {
 			[]
 		}
+	}
+
+	## A capture of the module's own private alias (`Ticket`, out of the
+	## block), written bare: `Owned.Ticket` names only the block's.
+	ticketed : Lower.Site, U64 -> List(Lower.Statement)
+	ticketed = |site, depth| {
+		ticket = ticket_of(depth)
+		Lower.site_items(site, |_| [Mov(ticket.seat)])
+	}
+
+	## A record destructuring holding code, one field used after the closure
+	## (`back`): it stays as `{ front: _, back }`, and moves as
+	## `{ front, back: _ }`.
+	halves : Lower.Site, U64 -> List(Lower.Statement)
+	halves = |site, depth| {
+		{ front, back } = { front: [Mov(depth)], back: depth + 1 }
+		Lower.site_items(site, |_| front).concat([Mov(back)])
 	}
 
 	## A body that is a `match`, which the tree gives no span.
@@ -100,6 +117,12 @@ clashing = |site, depth| {
 	bumped = [Mov(depth)]
 	Lower.site_items(site, |_| bumped)
 }
+
+## The module's private alias, out of its block.
+Ticket : { seat : U64, row : U64 }
+
+ticket_of : U64 -> Ticket
+ticket_of = |n| { seat: n, row: n + 1 }
 
 doubled : U64 -> U64
 doubled = |n| n * 2

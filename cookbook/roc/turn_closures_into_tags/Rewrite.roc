@@ -124,7 +124,15 @@ Rewrite := [].{
 						users = [row.lambda].concat(row.moved_decls.drop_if(|other| other == decl))
 						blanked = unused_names(nodes, decl, { inside: users, gone: [] })
 						start = from_of(decl)
-						applied(bytes.sublist({ start: start - 1, len: to_of(decl) - start }), blanked.map(|place| { from: from_of(place) - start + 1, to: to_of(place) - start + 1, text: "_" }))
+						text = applied(bytes.sublist({ start: start - 1, len: to_of(decl) - start }), blanked.map(|blank| { from: from_of(blank.place) - start + 1, to: to_of(blank.place) - start + 1, text: blank.text }))
+						# A helper moves with its type written above it, when the
+						# closure captures it and the file can write that type: in
+						# the arm nothing else pins it down.
+						name = Scope.bound_name(nodes, Tree.first_kid(Tree.node_at(nodes, decl))) ?? ""
+						match row.captures.find_first(|capture| capture.name == name and capture.kind == Function and !(capture.type.starts_with("?"))) {
+							Ok(capture) => "${name} : ${capture.type}\n${text}"
+							Err(_) => text
+						}
 					},
 				)
 				arm = if moved.is_empty() {
@@ -191,7 +199,7 @@ Rewrite := [].{
 			blanks = kept
 				.fold([], |seen, decl| if seen.contains(decl) { seen } else { seen.append(decl) })
 				.join_map(|decl| unused_names(nodes, decl, { inside: [1], gone }))
-				.map(|place| { from: from_of(place), to: to_of(place), text: "_" })
+				.map(|blank| { from: from_of(blank.place), to: to_of(blank.place), text: blank.text })
 			all = $edits.concat(deleted.map(line_span)).concat(blanks).append(insertion)
 			line_of = |byte_at| starts.keep_if(|start| start <= byte_at).len()
 			span_words = |edit| "lines ${line_of(edit.from).to_str()}-${line_of(if edit.to > edit.from { edit.to - 1 } else { edit.from }).to_str()}"
@@ -412,16 +420,27 @@ bound_places = |nodes, pattern| {
 }
 
 ## The names of a destructuring definition that no place `inside` (and
-## not `gone`) uses, to be made `_`: none for a definition of one name,
-## nor for a record pattern, whose fields can't be `_`.
-unused_names : List(Tree.Node), U64, { inside : List(U64), gone : List(U64) } -> List(U64)
+## not `gone`) uses, each with what it becomes: `_` in a tuple, `name: _`
+## in a record; none for a definition of one name.
+unused_names : List(Tree.Node), U64, { inside : List(U64), gone : List(U64) } -> List({ place : U64, text : Str })
 unused_names = |nodes, decl, { inside, gone }| {
 	pattern = Tree.first_kid(Tree.node_at(nodes, decl))
 	places = bound_places(nodes, pattern)
-	if places.len() < 2 or Tree.node_at(nodes, pattern).kind == "p-record" {
+	if places.len() < 2 {
 		[]
 	} else {
-		places.drop_if(|place| name_used(nodes, { decl, name: Scope.bound_name(nodes, place) ?? "", inside, gone }))
+		places
+			.drop_if(|place| name_used(nodes, { decl, name: Scope.bound_name(nodes, place) ?? "", inside, gone }))
+			.map(
+				|place| {
+					node = Tree.node_at(nodes, place)
+					if node.kind == "field" {
+						{ place, text: "${Scope.bound_name(nodes, place) ?? ""}: _" }
+					} else {
+						{ place, text: "_" }
+					}
+				},
+			)
 	}
 }
 

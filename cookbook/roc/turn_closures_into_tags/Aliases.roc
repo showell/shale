@@ -120,7 +120,7 @@ alias_spelling = |table, type| {
 		.keep_if(|(key, alias)| key != type and Aliases.spelled(table, alias.text, Bool.False) == wanted)
 		.map(|(key, _)| key)
 	match Text.sort_bytewise(found).first() {
-		Ok(key) => Ok(key)
+		Ok(key) => Ok(as_written(table, key))
 		Err(_) => Err(NoAlias)
 	}
 }
@@ -140,6 +140,16 @@ name_in_scope = |table, name| {
 	}
 	!(name.contains(".")) or ([table.home].concat(table.imported).contains(owner) and !(private))
 }
+
+## How the file writes an alias's key: the home module's private one (out
+## of its block) bare, since `Home.Name` names only the block's; any other
+## as it is.
+as_written : Aliases.Table, Str -> Str
+as_written = |table, key|
+	match table.defs.get(key) {
+		Ok(alias) if alias.private and Text.before_first(key, ".") == table.home => Tree.last_part(key)
+		_ => key
+	}
 
 ## Whether `place` is in the subtree at `root`, by its parents.
 is_below : List(Tree.Node), U64, U64 -> Bool
@@ -324,7 +334,7 @@ spelled_down = |table, type, how| {
 				name = if how.opening {
 					Tree.last_part(head)
 				} else {
-					key
+					as_written(table, key)
 				}
 				if arguments.is_empty() {
 					name
