@@ -19,6 +19,7 @@ import Aliases
 import Inventory
 import Report
 import Rewrite
+import Scope
 import SelfTest
 import Sites
 import Typing
@@ -86,7 +87,26 @@ inventory! = |{ paths, function, root, types_from }| {
 			$rows = $rows.append(Inventory.row_of({ path: file.path, nodes: file.nodes, types }, aliases, site, declared_code))
 		}
 	}
-	$rows
+	# A site inside a helper that another site moves (or deletes, as a named
+	# closure) is hard: the helper's text moves whole, its site a closure.
+	$rows.map(
+		|row| {
+			nodes = match trees.find_first(|tree| tree.path == row.path) {
+				Ok(tree) => tree.nodes
+				Err(_) => []
+			}
+			movers = $rows.keep_if(|other| other.path == row.path and other.class != "hard" and other.lambda != row.lambda)
+			holder = movers.find_first(|other| other.moved_decls.concat(other.named_decls).any(|decl| row.lambda != 0 and Scope.is_within(nodes, row.lambda, decl)))
+			match holder {
+				Ok(other) if row.class != "hard" => {
+					..row,
+					class: "hard",
+					reasons: row.reasons.append("it sits inside a helper (`${Str.join_with(row.helpers, "`, `")}`) that the site at line ${other.line.to_str()} moves"),
+				}
+				_ => row
+			}
+		},
+	)
 }
 
 ## The types declared in the folders of the files `paths` (Aliases), by

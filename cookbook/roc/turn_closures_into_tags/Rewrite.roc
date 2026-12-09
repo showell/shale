@@ -32,6 +32,10 @@ import lib.Tree
 
 Rewrite := [].{
 
+	## The pairs of edits that overlap (`overlaps`), for the self-test.
+	overlapping : List({ from : U64, to : U64, text : Str }) -> List(({ from : U64, to : U64, text : Str }, { from : U64, to : U64, text : Str }))
+	overlapping = |edits| overlaps(edits)
+
 	## The text of a file with its sites rewritten, the tags given beside
 	## their rows, or why it can't be: a hard site is left, and said.
 	rewritten : { path : Str, text : Str, nodes : List(Tree.Node) }, List({ row : Inventory.Row, tag : Str }) -> { text : Str, left : List(Str) }
@@ -39,15 +43,8 @@ Rewrite := [].{
 		nodes = file.nodes
 		bytes = file.text.to_utf8()
 		starts = line_starts(bytes)
-		offset = |line, column| (starts.get(line - 1) ?? 0) + column - 1
-		from_of = |place| {
-			node = Tree.node_at(nodes, place)
-			offset(node.line, node.column)
-		}
-		to_of = |place| {
-			node = Tree.node_at(nodes, place)
-			offset(node.end_line, node.end_column)
-		}
+		from_of = |place| (span_of({ nodes, bytes, starts }, place) ?? { from: 1, to: 1 }).from
+		to_of = |place| (span_of({ nodes, bytes, starts }, place) ?? { from: 1, to: 1 }).to
 		text_of = |place| Str.from_utf8_lossy(bytes.sublist({ start: from_of(place) - 1, len: to_of(place) - from_of(place) }))
 		module_name = Tree.module_name(file.path)
 		block = module_block(nodes, module_name)
@@ -196,8 +193,74 @@ Rewrite := [].{
 				.join_map(|decl| unused_names(nodes, decl, { inside: [1], gone }))
 				.map(|place| { from: from_of(place), to: to_of(place), text: "_" })
 			all = $edits.concat(deleted.map(line_span)).concat(blanks).append(insertion)
-			{ text: applied(bytes, all), left: $left }
+			line_of = |byte_at| starts.keep_if(|start| start <= byte_at).len()
+			span_words = |edit| "lines ${line_of(edit.from).to_str()}-${line_of(if edit.to > edit.from { edit.to - 1 } else { edit.from }).to_str()}"
+			match overlaps(all) {
+				[] => { text: applied(bytes, all), left: $left }
+				clashes => {
+					said = clashes.map(|(first, second)| "${file.path}: left whole: two edits overlap, ${span_words(first)} and ${span_words(second)}")
+					{ text: file.text, left: $left.concat(said) }
+				}
+			}
 		}
+	}
+}
+
+## The bytes a node spans, `from` and `to` counted from 1 (`to` one past
+## the end). The tree gives some nodes no span (line 0: a `match`, a
+## `statements`): theirs is their kids', and a `match`'s reaches back over
+## its keyword and on over its closing brace.
+span_of : { nodes : List(Tree.Node), bytes : List(U8), starts : List(U64) }, U64 -> Try({ from : U64, to : U64 }, [NoSpan])
+span_of = |file, place| {
+	node = Tree.node_at(file.nodes, place)
+	offset = |line, column| (file.starts.get(line - 1) ?? 1) + column - 1
+	if node.line != 0 {
+		Ok({ from: offset(node.line, node.column), to: offset(node.end_line, node.end_column) })
+	} else {
+		kids = node.kids.keep_oks(|kid| span_of(file, kid))
+		match (kids.first(), kids.last()) {
+			(Ok(first), Ok(last)) => {
+				from = kids.fold(first.from, |least, kid| if kid.from < least { kid.from } else { least })
+				to = kids.fold(last.to, |most, kid| if kid.to > most { kid.to } else { most })
+				if node.kind == "e-match" {
+					Ok({ from: keyword_before(file.bytes, from, "match"), to: brace_after(file.bytes, to) })
+				} else {
+					Ok({ from, to })
+				}
+			}
+			_ => Err(NoSpan)
+		}
+	}
+}
+
+## Where `word` starts, when only blanks lie between it and byte `at`
+## (counted from 1); else `at`.
+keyword_before : List(U8), U64, Str -> U64
+keyword_before = |bytes, at, word| {
+	var $back = at
+	while $back > 1 and [' ', '\t', '\n'].contains(bytes.get($back - 2) ?? 'x') {
+		$back = $back - 1
+	}
+	size = word.to_utf8().len()
+	if $back > size and bytes.sublist({ start: $back - 1 - size, len: size }) == word.to_utf8() {
+		$back - size
+	} else {
+		at
+	}
+}
+
+## One past the `}` that follows byte `at` (counted from 1, one past the
+## end of what came before), when only blanks lie between; else `at`.
+brace_after : List(U8), U64 -> U64
+brace_after = |bytes, at| {
+	var $next = at
+	while [' ', '\t', '\n'].contains(bytes.get($next - 1) ?? 'x') {
+		$next = $next + 1
+	}
+	if bytes.get($next - 1) == Ok('}') {
+		$next + 1
+	} else {
+		at
 	}
 }
 
@@ -383,14 +446,36 @@ name_used = |nodes, { decl, name, inside, gone }| {
 	Bool.False
 }
 
+## The pairs of edits that overlap, in the order of the text: a second
+## that starts before the first ends (two insertions at one place don't).
+overlaps : List({ from : U64, to : U64, text : Str }) -> List(({ from : U64, to : U64, text : Str }, { from : U64, to : U64, text : Str }))
+overlaps = |edits| {
+	sorted = edits.sort_with(|a, b| if a.from < b.from { Before } else if a.from > b.from { After } else { Same })
+	var $found = []
+	var $previous = []
+	for edit in sorted {
+		for earlier in $previous {
+			if edit.from < earlier.to {
+				$found = $found.append((earlier, edit))
+			}
+		}
+		$previous = $previous.append(edit)
+	}
+	$found
+}
+
 ## The bytes with each edit made, `from` and `to` byte offsets counted from
-## 1 (`to` one past the end), none overlapping.
+## 1 (`to` one past the end), none overlapping (`overlaps` says first; an
+## overlap here is a stop, never an overflow).
 applied : List(U8), List({ from : U64, to : U64, text : Str }) -> Str
 applied = |bytes, edits| {
 	sorted = edits.sort_with(|a, b| if a.from < b.from { Before } else if a.from > b.from { After } else { Same })
 	var $out = []
 	var $at = 1
 	for edit in sorted {
+		if edit.from < $at {
+			crash "Rewrite.applied: an edit at byte ${edit.from.to_str()} overlaps the one ending at byte ${$at.to_str()}"
+		}
 		$out = $out.concat(bytes.sublist({ start: $at - 1, len: edit.from - $at })).concat(edit.text.to_utf8())
 		$at = edit.to
 	}

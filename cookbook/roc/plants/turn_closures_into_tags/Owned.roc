@@ -17,8 +17,40 @@ Owned :: [].{
 			[Mov(top(count))]
 		})
 		member = Lower.site_items(site, |_| [Mov(bumped(depth))])
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth), helped(site, depth), spread_out(site, depth), matched(site, depth)].join()
 	}
+
+	## A site inside a helper that another site moves stays a closure (the
+	## helper's text moves whole); `Lower.run`'s `arithmetic`, moved by
+	## none, is the near miss.
+	helped : Lower.Site, U64 -> List(Lower.Statement)
+	helped = |site, depth| {
+		wrapped = |extra| Lower.site_items(site, |_| [Mov(extra)])
+		code = wrapped(depth)
+		later = Lower.site_items(site, |_| code)
+		[later, wrapped(1)].join()
+	}
+
+	## A payload field that a moving helper binds again (`width`) would be
+	## shadowed in the arm: hard, beside `helped`'s, which moves.
+	spread_out : Lower.Site, U64 -> List(Lower.Statement)
+	spread_out = |site, depth| {
+		spread = |width| [Mov(width)]
+		if depth > 1 {
+			width = depth + 2
+			Lower.site_items(site, |_| spread(width))
+		} else {
+			[]
+		}
+	}
+
+	## A body that is a `match`, which the tree gives no span.
+	matched : Lower.Site, U64 -> List(Lower.Statement)
+	matched = |site, depth|
+		Lower.site_items(site, |_| match depth {
+			0 => [Ret]
+			_ => [Mov(depth)]
+		})
 
 	## Destructuring definitions holding code: one whose other name is used
 	## after the closure stays (`size`), and one the closure alone uses moves

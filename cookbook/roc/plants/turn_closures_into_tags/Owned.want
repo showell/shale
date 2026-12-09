@@ -12,8 +12,36 @@ Owned :: [].{
 		bare = Lower.site_items(site, |_| Owned.owned_items(site, Lowered2))
 		block = Lower.site_items(site, |_| Owned.owned_items(site, Lowered3({ name, depth })))
 		member = Lower.site_items(site, |_| Owned.owned_items(site, Lowered4({ depth: depth })))
-		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth)].join()
+		[named, placed, bare, block, member, below(site, depth), traced(site, depth), paired(site, depth), clashing(site, depth), helped(site, depth), spread_out(site, depth), matched(site, depth)].join()
 	}
+
+	## A site inside a helper that another site moves stays a closure (the
+	## helper's text moves whole); `Lower.run`'s `arithmetic`, moved by
+	## none, is the near miss.
+	helped : Lower.Site, U64 -> List(Lower.Statement)
+	helped = |site, depth| {
+		wrapped = |extra| Lower.site_items(site, |_| [Mov(extra)])
+		later = Lower.site_items(site, |_| Owned.owned_items(site, Helped({ depth: depth })))
+		[later, wrapped(1)].join()
+	}
+
+	## A payload field that a moving helper binds again (`width`) would be
+	## shadowed in the arm: hard, beside `helped`'s, which moves.
+	spread_out : Lower.Site, U64 -> List(Lower.Statement)
+	spread_out = |site, depth| {
+		spread = |width| [Mov(width)]
+		if depth > 1 {
+			width = depth + 2
+			Lower.site_items(site, |_| spread(width))
+		} else {
+			[]
+		}
+	}
+
+	## A body that is a `match`, which the tree gives no span.
+	matched : Lower.Site, U64 -> List(Lower.Statement)
+	matched = |site, depth|
+		Lower.site_items(site, |_| Owned.owned_items(site, Matched({ depth: depth })))
 
 	## Destructuring definitions holding code: one whose other name is used
 	## after the closure stays (`size`), and one the closure alone uses moves
@@ -55,6 +83,8 @@ Owned :: [].{
 		Lowered2,
 		Lowered3({ name : Str, depth : U64 }),
 		Lowered4({ depth : U64 }),
+		Helped({ depth : U64 }),
+		Matched({ depth : U64 }),
 		Paired({ depth : U64 }),
 		Paired2({ depth : U64 }),
 		Traced({ bounds : Lower.Bounds, span : { first : U64, last : U64 } }),
@@ -65,7 +95,7 @@ Owned :: [].{
 
 	## The statements a plan emits at a site: each arm a closure's old body.
 	owned_items : Lower.Site, Owned.OwnedPlan -> List(Lower.Statement)
-	owned_items = |_site, plan|
+	owned_items = |site, plan|
 		match plan {
 			Items({ depth }) => {
 top = |down| depth - down
@@ -80,6 +110,15 @@ top = |down| depth - down
 			[Mov(top(count))]
 		}
 			Lowered4({ depth }) => [Mov(bumped(depth))]
+			Helped({ depth }) => {
+wrapped = |extra| Lower.site_items(site, |_| [Mov(extra)])
+code = wrapped(depth)
+code
+}
+			Matched({ depth }) => match depth {
+			0 => [Ret]
+			_ => [Mov(depth)]
+		}
 			Paired({ depth }) => {
 (head, _) = ([Mov(depth)], depth + 1)
 head

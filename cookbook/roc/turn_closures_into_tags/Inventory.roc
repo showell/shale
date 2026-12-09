@@ -143,6 +143,12 @@ Inventory := [].{
 				for clash in arm_names.keep_if(|name| module_names.contains(name)) {
 					$reasons = $reasons.append("`${clash}` would shadow the module's `${clash}` in the emitter")
 				}
+				# A payload field that a moved definition binds again inside
+				# (a helper's parameter) would be shadowed in the arm.
+				inner_names = $decls.join_map(|decl| names_bound(file.nodes, Tree.last_kid(Tree.node_at(file.nodes, decl))))
+				for clash in $payload.map(|capture| capture.name).keep_if(|name| inner_names.contains(name)) {
+					$reasons = $reasons.append("`${clash}`, a payload field, is bound again inside a definition that moves")
+				}
 				$reasons = $reasons.concat(planner_words(file.nodes, [lambda].concat($decls), $captures))
 				class = if !($reasons.is_empty()) {
 					"hard"

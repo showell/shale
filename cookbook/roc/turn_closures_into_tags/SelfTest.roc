@@ -5,6 +5,7 @@
 ## marked line must give one row of that class, and no unmarked line a row.
 import pf.Shale
 import Inventory
+import Rewrite
 import lib.Tree
 
 SelfTest := [].{
@@ -76,7 +77,7 @@ SelfTest := [].{
 			$faults = $faults.append("the site inside `arithmetic` should carry it as a note")
 		}
 		out_of_scope = all_rows.keep_if(|row| row.path == owned and row.class == "hard")
-		wanted_hard = ["`mark`'s type is Slots.Mark, which names a type out of the file's scope", "`bumped` would shadow the module's `bumped` in the emitter"]
+		wanted_hard = ["`mark`'s type is Slots.Mark, which names a type out of the file's scope", "`bumped` would shadow the module's `bumped` in the emitter", "it sits inside a helper (`wrapped`) that the site at line", "`width`, a payload field, is bound again inside a definition that moves"]
 		if out_of_scope.len() != wanted_hard.len() or !(wanted_hard.all(|wanted| out_of_scope.any(|row| row.reasons.any(|said| said.contains(wanted))))) {
 			$faults = $faults.append("Owned.roc's hard sites should be `mark`'s, its type out of scope, and `bumped`'s, a name the block binds")
 		}
@@ -91,6 +92,16 @@ SelfTest := [].{
 				Shale.write!(got_path, file.text)
 				$faults = $faults.append("${file.path} rewritten is not ${want_path} (what it gave: ${got_path})")
 			}
+		}
+		# Two edits over one span overlap, and stop the file; two insertions at
+		# one place, the near miss, don't. (Placed past the marks' count, so the
+		# compiler can't settle them.)
+		base = $marks
+		if Rewrite.overlapping([{ from: base + 3, to: base + 9, text: "a" }, { from: base + 5, to: base + 6, text: "b" }]).len() != 1 {
+			$faults = $faults.append("edits over bytes 3-9 and 5-6 should overlap")
+		}
+		if !(Rewrite.overlapping([{ from: base + 5, to: base + 5, text: "a" }, { from: base + 5, to: base + 5, text: "b" }, { from: base + 5, to: base + 8, text: "c" }]).is_empty()) {
+			$faults = $faults.append("insertions at byte 5 beside an edit from it should not overlap")
 		}
 		if $marks == 0 {
 			$faults = $faults.append("no plant line holds a mark")
