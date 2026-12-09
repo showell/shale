@@ -27,12 +27,12 @@ Typing := [].{
 			match Shale.read!(types_from) {
 				Found(text) => text
 				Missing => {
-					Shale.fail!("turn_closures_into_tags: no ${types_from}, the types to read")
+					Shale.fail!("rewrite_closures_as_tags: no ${types_from}, the types to read")
 					""
 				}
 			}
 		} else if root == "" {
-			Shale.fail!("turn_closures_into_tags: root= (an app importing the files) or types_from= is needed for the types")
+			Shale.fail!("rewrite_closures_as_tags: root= (an app importing the files) or types_from= is needed for the types")
 			""
 		} else {
 			ran!(root)
@@ -97,11 +97,11 @@ ran! = |root| {
 		RocTypes.default_checker
 	}
 	if !(Shale.exists!(exe)) {
-		Shale.fail!("turn_closures_into_tags: no ${exe}: ${RocTypes.install_hint}")
+		Shale.fail!("rewrite_closures_as_tags: no ${exe}: ${RocTypes.install_hint}")
 	}
 	got = Shale.run!({ argv: [Shale.real!(exe), Shale.real!(root)], keep: Whole(64000000), timeout_ms: 300000, want: "" })
 	if got.code != 0 {
-		Shale.fail!("turn_closures_into_tags: roc-types ${root} exited ${got.code.to_str()}:\n${RocTypes.said_on_failure(Text.lines(got.out))}")
+		Shale.fail!("rewrite_closures_as_tags: roc-types ${root} exited ${got.code.to_str()}:\n${RocTypes.said_on_failure(Text.lines(got.out))}")
 	}
 	got.out
 }

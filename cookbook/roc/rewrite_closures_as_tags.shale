@@ -5,13 +5,13 @@
 -- after them, so the body moves byte for byte), and one function matches on
 -- the tag and runs the old body. It writes nothing to the code it reads. It
 -- is written in Roc, the app
--- cookbook/roc/turn_closures_into_tags/turn_closures_into_tags.roc and the
+-- cookbook/roc/rewrite_closures_as_tags/rewrite_closures_as_tags.roc and the
 -- modules beside it, with the cookbook's Roc library (cookbook/roc/lib/),
 -- on Shale's Roc platform (roc_platform/README.md); this file is its
 -- launcher.
 --
---   cd <repo> && shale <shale>/cookbook/roc/turn_closures_into_tags.shale glob=x86/roc/*Lowering*.roc function=site_items root=x86/roc/JsToX86.roc out=build:scratch/decide-emit
---   shale cookbook:roc/turn_closures_into_tags.shale self_test=1
+--   cd <repo> && shale <shale>/cookbook/roc/rewrite_closures_as_tags.shale glob=x86/roc/*Lowering*.roc function=site_items root=x86/roc/JsToX86.roc out=build:scratch/decide-emit
+--   shale cookbook:roc/rewrite_closures_as_tags.shale self_test=1
 --
 -- The arguments:
 --   glob      the files to read, `**/*.roc` by default; several globs may be
@@ -29,7 +29,7 @@
 --             check_and_fix_group_stacking on the files.
 -- budget: programs=10 output_bytes=8000000
 
-const SCRIPT = "cookbook/roc/turn_closures_into_tags/turn_closures_into_tags.roc"
+const SCRIPT = "cookbook/roc/rewrite_closures_as_tags/rewrite_closures_as_tags.roc"
 const CHECKOUT = dirname(dirname(real("cookbook:README.md")))
 const HERE = real(".")
 
@@ -45,4 +45,4 @@ for name in arg_names() do
 end
 local r = run({"shale", "--root", CHECKOUT, CHECKOUT .. "/roc_platform/run.shale", "--args-stdin"}, {stdin = join(values, "\n") .. "\n", timeout_ms = 1800000, whole = 8000000})
 print(trim_end(r.out))
-if r.code ~= 0 then fail("turn_closures_into_tags: the Roc program stopped (exit " .. r.code .. ")") end
+if r.code ~= 0 then fail("rewrite_closures_as_tags: the Roc program stopped (exit " .. r.code .. ")") end

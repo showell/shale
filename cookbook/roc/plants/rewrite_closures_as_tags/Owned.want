@@ -93,7 +93,7 @@ Owned :: [].{
 	bumped = |n| n + 1
 
 	## The plans of this module's `site_items` closures, a tag each, its
-	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	## payload the closure's captures (cookbook's rewrite_closures_as_tags).
 	OwnedPlan : [
 		Items({ depth : U64 }),
 		Lowered({ depth : U64 }),

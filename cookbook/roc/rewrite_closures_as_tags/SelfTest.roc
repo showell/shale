@@ -1,5 +1,5 @@
 ## The recipe's self-test: the plants in
-## cookbook/roc/plants/turn_closures_into_tags/, typed through their app.
+## cookbook/roc/plants/rewrite_closures_as_tags/, typed through their app.
 ## Each call of `site_items` in Lower.roc ends with `# easy`, `# medium`,
 ## `# helper` or `# hard`, and maybe `: <text>` that the row's reasons must hold; each
 ## marked line must give one row of that class, and no unmarked line a row.
@@ -25,7 +25,7 @@ SelfTest := [].{
 		text = match Shale.read!(path) {
 			Found(found) => found
 			Missing => {
-				Shale.fail!("turn_closures_into_tags self_test: no ${path}")
+				Shale.fail!("rewrite_closures_as_tags self_test: no ${path}")
 				""
 			}
 		}
@@ -83,7 +83,7 @@ SelfTest := [].{
 		}
 		for file in rewrite!(all_rows.keep_if(|row| row.path == owned or row.path == stepped or row.path == hopped)) {
 			want_path = "${file.path.drop_suffix(".roc")}.want"
-			got_path = "scratch:turn_closures_into_tags_${Tree.module_name(file.path)}.got"
+			got_path = "scratch:rewrite_closures_as_tags_${Tree.module_name(file.path)}.got"
 			want = match Shale.read!(want_path) {
 				Found(found) => found
 				Missing => ""
@@ -110,9 +110,9 @@ SelfTest := [].{
 			Shale.print!("FAIL ${fault}")
 		}
 		if !($faults.is_empty()) {
-			Shale.fail!("turn_closures_into_tags self_test: ${$faults.len().to_str()} faults")
+			Shale.fail!("rewrite_closures_as_tags self_test: ${$faults.len().to_str()} faults")
 		}
-		Shale.print!("turn_closures_into_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held; Owned.roc, StepLowering.roc and HopLowering.roc rewritten as their .want)")
+		Shale.print!("rewrite_closures_as_tags self_test: PASS (${$marks.to_str()} marked sites, each of its class, its reasons held; Owned.roc, StepLowering.roc and HopLowering.roc rewritten as their .want)")
 	}
 }
 
@@ -120,10 +120,10 @@ SelfTest := [].{
 ## (a lane, before the cookbook mount holds it), or else the cookbook's.
 plants! : {} => Str
 plants! = |{}| {
-	own = "cookbook/roc/plants/turn_closures_into_tags/"
+	own = "cookbook/roc/plants/rewrite_closures_as_tags/"
 	if Shale.exists!("${own}Lower.roc") {
 		own
 	} else {
-		"cookbook:roc/plants/turn_closures_into_tags/"
+		"cookbook:roc/plants/rewrite_closures_as_tags/"
 	}
 }

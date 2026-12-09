@@ -1,11 +1,11 @@
-## turn_closures_into_tags, in Roc on Shale's platform (roc_platform/README.md):
+## rewrite_closures_as_tags, in Roc on Shale's platform (roc_platform/README.md):
 ## every closure passed to a named function, inventoried and classed by how
 ## hard it is to turn into a tag (defunctionalization). Its launcher,
-## cookbook/roc/turn_closures_into_tags.shale, is how it is run, and its
+## cookbook/roc/rewrite_closures_as_tags.shale, is how it is run, and its
 ## header says the rule and the arguments.
 ##
-##   cd <repo> && shale cookbook:roc/turn_closures_into_tags.shale glob=x86/roc/*Lowering*.roc function=site_items root=x86/roc/JsToX86.roc out=build:scratch/decide-emit
-##   shale cookbook:roc/turn_closures_into_tags.shale self_test=1
+##   cd <repo> && shale cookbook:roc/rewrite_closures_as_tags.shale glob=x86/roc/*Lowering*.roc function=site_items root=x86/roc/JsToX86.roc out=build:scratch/decide-emit
+##   shale cookbook:roc/rewrite_closures_as_tags.shale self_test=1
 ##
 ## Scope resolves names in a tree; Sites finds the calls and their closures;
 ## Typing reads roc-types; Aliases knows the types a file can see and
@@ -59,7 +59,7 @@ inventory! = |{ paths, function, root, types_from }| {
 	trees = Shale.roc_tree!(paths)
 	for file in trees {
 		if file.err != "" {
-			Shale.fail!("turn_closures_into_tags: ${file.path}: ${file.err}")
+			Shale.fail!("rewrite_closures_as_tags: ${file.path}: ${file.err}")
 		}
 	}
 	declared_code = trees.fold(

@@ -1,4 +1,4 @@
-## The plants of turn_closures_into_tags: each call of `site_items` ends
+## The plants of rewrite_closures_as_tags: each call of `site_items` ends
 ## with the class it must get, `# easy`, `# medium`, `# helper` or `# hard`, and a
 ## reason after a colon that the row's reasons must hold. The near misses
 ## sit beside each refused case.

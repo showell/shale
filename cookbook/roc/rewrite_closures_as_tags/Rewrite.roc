@@ -164,7 +164,7 @@ Rewrite := [].{
 				[
 					"",
 					"${indent}## The plans of this module's `site_items` closures, a tag each, its",
-					"${indent}## payload the closure's captures (cookbook's turn_closures_into_tags).",
+					"${indent}## payload the closure's captures (cookbook's rewrite_closures_as_tags).",
 					"${indent}${naming.plan} : [",
 					Str.join_with($tags.map(|text| "${indent}\t${text},"), "\n"),
 					"${indent}]",
