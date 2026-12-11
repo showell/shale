@@ -1,6 +1,7 @@
 ## roc-types' output read: the type Roc's own checker gives each expression
-## and pattern of an app's modules, by region, in version 1 of the format
-## (https://github.com/showell/roc-types, its FORMAT.md), refusals worded as
+## and pattern of an app's modules, by region, in format 1 or 2 (format 2
+## adds binding records, `l` and `r`, which this skips) of
+## https://github.com/showell/roc-types's FORMAT.md, refusals worded as
 ## the Shale libraries worded them; the types of several apps joined, and a
 ## node's type found; and the paths of the Roc and the roc-types a pin names.
 ## Running roc-types, and holding its pin to the tree's Roc, are effects, so
@@ -38,16 +39,16 @@ RocTypes := [].{
 	install_hint = "`shale install.shale` in a checkout of https://github.com/showell/roc-types installs it"
 
 	## The pin of the Roc roc-types was built from, out of the output's first
-	## line, `roc-types 1 <pin>`, or why that line is not one. `root` is the
+	## line, `roc-types <N> <pin>` for a format this reads, or why that line is not one. `root` is the
 	## app the output is of, named in the refusal.
 	pin_of : List(Str), Str -> Try(Str, Str)
 	pin_of = |output_lines, root| {
 		head = output_lines.first() ?? ""
 		said = Text.words(head)
 		if !(head.starts_with("roc-types ")) {
-			Err("`roc_types`: no `roc-types ${format}` header (${root}, the first line `${head}`): an older roc-types, or not roc-types; ${RocTypes.install_hint}")
-		} else if said.len() < 2 or (said.get(1) ?? "") != format {
-			Err("`roc_types`: roc-types' header is `${head}`, not format ${format}'s, the one this reads; ${RocTypes.install_hint}")
+			Err("`roc_types`: no `roc-types <N>` header (${root}, the first line `${head}`): an older roc-types, or not roc-types; ${RocTypes.install_hint}")
+		} else if said.len() < 2 or !(formats.contains(said.get(1) ?? "")) {
+			Err("`roc_types`: roc-types' header is `${head}`, not of format ${Str.join_with(formats, " or ")}, the ones this reads; ${RocTypes.install_hint}")
 		} else if said.len() != 3 {
 			Err("`roc_types`: a header that is not `roc-types <N> <pin>`: ${head}")
 		} else {
@@ -70,9 +71,10 @@ RocTypes := [].{
 	}
 
 	## The modules of an output whose header was read, or why a line after it
-	## is not of the format.
+	## is not of the format. Format 2's binding records are skipped.
 	modules_of : List(Str) -> Try(RocTypes.Modules, Str)
 	modules_of = |output_lines| {
+		binds = (Text.words(output_lines.first() ?? "").get(1) ?? "") == "2"
 		var $paths = []
 		var $warnings = []
 		var $records = Dict.empty()
@@ -101,7 +103,7 @@ RocTypes := [].{
 				$warnings = $warnings.append(output_line)
 			} else if output_line.starts_with("t\t") {
 				$current = $current.append(record_of(output_line, $number)?)
-			} else {
+			} else if !(binds and is_binding(output_line)) {
 				return Err("`roc_types`: line ${$number.to_str()} is no record of roc-types' format: ${output_line}")
 			}
 		}
@@ -269,9 +271,18 @@ RocTypes := [].{
 	}
 }
 
-## The version of the format this reads.
-format : Str
-format = "1"
+## The versions of the format this reads.
+formats : List(Str)
+formats = ["1", "2"]
+
+## Whether a line is one of format 2's binding records: an `l` line (a local
+## read's span, its pattern's tag and span: 10 fields) or an `r` line (a var
+## reassignment's span and its pattern's: 9 fields).
+is_binding : Str -> Bool
+is_binding = |output_line| {
+	fields = output_line.split_on("\t").len()
+	(output_line.starts_with("l\t") and fields == 10) or (output_line.starts_with("r\t") and fields == 9)
+}
 
 ## The record a `t` line holds, `t`, the kind, the tag, the span's four
 ## numbers and the type, tab-separated, or why it is not one. `number` is the
