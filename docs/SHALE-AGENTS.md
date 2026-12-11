@@ -1362,11 +1362,16 @@ session can write them: `tools/shale-gate.sh` in the checkout (the
 `repos` mount), `~/tools/shale/bin` (the `tools` mount) and the
 `~/.local/bin/shale` link (the `localbin` mount). A root install takes
 them out of reach, and our box runs one. The owner of the box installs or
-reinstalls it from a clean checkout:
+reinstalls it from a clean checkout, in his own terminal, with one command:
 
-    shale c/install.shale dry=1     # build and check c/out/release, writing nothing
-    sudo tools/install_root.sh      # install it root's, at /usr/local/lib/shale
+    ~/showell_repos/shale/tools/install_on_this_box.sh
 
+It builds and checks as him (`c/build_and_check_release.shale`: the fast
+tier, the release binary and gate, the smoke test; a dirty checkout is
+refused), then runs `sudo tools/install_root.sh`, which asks for his
+password, for the copy alone, then verifies the install; a line a step,
+ending with the installed commit and each file's sha256. The first failure
+stops it, and nothing is copied unless every check passed.
 `tools/install_root.sh` (its header has the rest) puts the runtime and
 the gate in `/usr/local/lib/shale/bin`, `tools/shale-gate-root.sh` as
 `/usr/local/lib/shale/shale-gate.sh` (a wrapper that runs that gate alone:
@@ -1383,7 +1388,7 @@ first time, by hand, once:
 
 **What changes in the install flow:** `shale c/install.shale` writes
 `tools:shale/bin` and `localbin:`, which a read-only mount refuses, so a
-Shale install is the two commands above; the other installers that write
+Shale install is the command above; the other installers that write
 `tools:` (zig-ast's, roc-ast's, roc-types', `tools/go_ast/install.shale`)
 stop on the read-only mount too, so the owner adds a writable line for one
 (`toolsrw = ~/tools`, its `dest=` pointed there) and takes it out after,

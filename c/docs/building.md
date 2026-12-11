@@ -218,11 +218,17 @@ sees a half-written file and PATH is never without one. Nothing else in
 checkout. It prints the old and new link targets and what `shale
 --version` on PATH says after.
 
-`dry=1` builds and checks, then says what it would write. `self_test=1`
-installs into planted folders under `c/out`: a first install, a reinstall
-(the binary's inode changes, so it was renamed, not written in place), a dry
-run that writes nothing, and a binary that fails the smoke test, which
-leaves the old link, the old binary and a neighboring link as they were.
+`self_test=1` installs into planted folders under `c/out`: a first
+install, a reinstall (the binary's inode changes, so it was renamed, not
+written in place), and a binary that fails the smoke test, which leaves the
+old link, the old binary and a neighboring link as they were. The build and
+the smoke test are `c/release_checks.shale`'s, a library.
+
+**A box with a root-owned install** (docs/SHALE-AGENTS.md, "A root-owned
+install (the box's)") installs by `tools/install_on_this_box.sh` instead:
+`c/build_and_check_release.shale` builds and checks as the owner, from a
+clean checkout, writing nothing outside `c/out`, then
+`sudo tools/install_root.sh` copies the binaries into `/usr/local/lib/shale`.
 
 ## First install on a new machine
 

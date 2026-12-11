@@ -1,0 +1,126 @@
+-- c/release_checks.shale: the library that builds C Shale's release binary
+-- and its gate's, and holds them to the fast tier and a smoke test. Its two
+-- users: c/install.shale (the user install, under ~/tools) and
+-- c/build_and_check_release.shale (the build and the checks before the
+-- box's root install, tools/install_on_this_box.sh).
+--
+-- **The build** is the build's own: the fast tier (c/build.shale), then the
+-- command's block (c/build/command.shale) under `builds=release`, which
+-- compiles c/out/release/shale with the release flags lib.shale gives and
+-- holds its `--check`, `--help` and `--version` to the installed `shale`'s,
+-- and the gate's block (c/build/gate.shale) under `builds=release`, which
+-- compiles c/out/release/shale-gate and runs it through the hook's wrapper.
+-- They run under `nice -n 19`, since the box runs other work beside them.
+--
+-- **The smoke test** runs the built binary over a few scripts (a print, a
+-- read, a `run`, a stop and its exit code, a print under this box's own
+-- prelude and mounts) and its `--version` and `--help`, each held to its exact
+-- output, and the gate over a launch, which it passes, and `ls`, which it
+-- refuses. A difference stops the run.
+
+const BIN = "c/out/release/shale"
+const GATE_BIN = "c/out/release/shale-gate"
+const GATE_LAUNCH = "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"shale a.shale\"}}"
+const GATE_REFUSED = "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}"
+const VERSION = "shale ReleaseSafe\n"
+const WANT = "c-install: the C shale built under c/out, or a planted one, run to check it"
+
+-- The smoke test's scripts, each held to its exit code and its output. A
+-- `plain` script runs with no prelude and no mounts; the others under this
+-- box's own (~/.config/shale/prelude.shale and mounts), since every launch
+-- after the cut-over reads them.
+const SMOKE = {
+  {name = "print", plain = true, code = 0,
+   script = "local x = 6 * 7\nprint(\"answer \" .. x)\n",
+   out = "answer 42\n"},
+  {name = "read", plain = true, code = 0,
+   script = "for l in lines(read(\"data.txt\")) do print(upper(l)) end\nprint(#grep(\"data.txt\", \"eta\"))\n",
+   out = "ALPHA\nBETA\n1\n"},
+  {name = "run", plain = true, code = 0,
+   script = "local r = run({\"echo\", \"hi\"}, {timeout_ms = 5000, tail = 5})\nprint(r.code, trim(r.out))\n",
+   out = "0\thi\n"},
+  {name = "stop", plain = true, code = 1,
+   script = "print(\"before\")\nfail(\"planned stop\")\n",
+   out = "before\n── stopped at stop.shale:2:1: fail: planned stop (25 steps)\n── used: 25 of 5000000 steps, 0 of 10000 reads, 0 of 67108864 read bytes, 7 of 65536 output bytes\n── steps: 25 in all; the most 13 (52%): script; 12 (48%): fail, 1 call\n"},
+  {name = "box", plain = false, code = 0,
+   script = "print(\"under the box's prelude and mounts\")\n",
+   out = "under the box's prelude and mounts\n"},
+}
+
+-- `argv` run, which must exit 0; gives its output trimmed. `what` names the
+-- step in the stop.
+function prog(argv, what)
+  local r = run(argv, {timeout_ms = 20000, whole = 100000})
+  if get(r, "code", -1) ~= 0 then
+    fail(what .. ": `" .. join(argv, " ") .. "` ended " .. get(r, "ended", "?") .. " (" .. get(r, "code", -1) .. "):\n" .. r.out)
+  end
+  return trim(r.out)
+end
+
+-- The fast tier, then the release binary by the command's block and the
+-- gate's by the gate's block, a line each. Gives the binary's path. The
+-- blocks read c/out/build.mounts, which the fast tier writes.
+function build_release()
+  local fast = must(run({"shale", "c/build.shale"}, {timeout_ms = 600000, tail = 40}))
+  local passed = re_lines(fast.out, "^PASS fast")
+  if #passed ~= 1 then fail("the fast tier exited 0 but said no `PASS fast` line:\n" .. fast.out) end
+  print("tests: the fast tier, " .. passed[1].text)
+  must(run({"nice", "-n", "19", "shale", "c/build/command.shale", "builds=release"},
+    {timeout_ms = 600000, tail = 40, env = {SHALE_MOUNTS = real("c/out/build.mounts")},
+     want = "c-install: the release build at the lowest priority, on a busy box"}))
+  print("build: " .. BIN .. " by c/build/command.shale builds=release, its --check, --help and --version held")
+  must(run({"nice", "-n", "19", "shale", "c/build/gate.shale", "builds=release"},
+    {timeout_ms = 600000, tail = 40, env = {SHALE_MOUNTS = real("c/out/build.mounts")},
+     want = "c-install: the gate's release build at the lowest priority, on a busy box"}))
+  print("build: " .. GATE_BIN .. " by c/build/gate.shale builds=release, run through tools/shale-gate.sh")
+  return BIN
+end
+
+-- The gate at `gate` over a launch and a refusal, or why not: "" when it
+-- passed the launch saying nothing and refused `ls` naming both forms.
+function gate_differs(gate)
+  local exe = real(gate)
+  local l = run({exe}, {stdin = GATE_LAUNCH, timeout_ms = 10000, whole = 10000, want = WANT})
+  if get(l, "code", -1) ~= 0 or l.out ~= "" then return "smoke gate: a launch exited " .. get(l, "code", -1) .. ", wanted 0 and nothing said; it said:\n" .. l.out end
+  local r = run({exe}, {stdin = GATE_REFUSED, timeout_ms = 10000, whole = 10000, want = WANT})
+  if get(r, "code", -1) ~= 2 or not starts_with(r.out, "shale-gate: `ls` is not `shale`; only a launch, ") then return "smoke gate: `ls` exited " .. get(r, "code", -1) .. ", wanted 2 and its refusal; it said:\n" .. r.out end
+  return ""
+end
+
+-- What `bin` said for `said` when `want` was expected, or "" when it matched.
+function differs(said, code, out, want_code, want_out)
+  if code == want_code and out == want_out then return "" end
+  return "smoke " .. said .. ": exited " .. code .. ", wanted " .. want_code .. "\n--- wanted\n" .. want_out .. "--- got\n" .. out
+end
+
+-- The smoke test of the binary at `bin`: each of SMOKE, its `--version` and
+-- its `--help`, and the gate GATE_BIN. Any difference stops the run, before
+-- anything is written. Gives how many checks passed.
+function smoke(bin)
+  local d = fresh_dir("c/out", "install-smoke")
+  create(d .. "/data.txt", "alpha\nbeta\n")
+  create(d .. "/mounts", "")
+  local plain = {SHALE_PRELUDE = "", SHALE_MOUNTS = real(d .. "/mounts")}
+  local exe = real(bin)
+  local bad = {}
+  for c in SMOKE do
+    create(d .. "/" .. c.name .. ".shale", c.script)
+    local o = {cwd = d, timeout_ms = 20000, whole = 20000, want = WANT}
+    if c.plain then o.env = plain end
+    local r = run({exe, c.name .. ".shale"}, o)
+    local why = differs(c.name, get(r, "code", -1), r.out, c.code, c.out)
+    if why ~= "" then push(bad, why) end
+  end
+  local v = run({exe, "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT})
+  local why = differs("--version", get(v, "code", -1), v.out, 0, VERSION)
+  if why ~= "" then push(bad, why) end
+  local h = run({exe, "--help"}, {timeout_ms = 10000, whole = 100000, env = plain, want = WANT})
+  if get(h, "code", -1) ~= 0 or not starts_with(h.out, "usage: shale ") then
+    push(bad, "smoke --help: exited " .. get(h, "code", -1) .. ", wanted 0 and a first line `usage: shale ...`; got:\n" .. sub(h.out, 1, 400))
+  end
+  local g = gate_differs(GATE_BIN)
+  if g ~= "" then push(bad, g) end
+  remove_tree(d)
+  if #bad > 0 then fail("the smoke test of " .. bin .. " failed, so nothing was installed:\n" .. join(bad, "\n")) end
+  return #SMOKE + 3
+end

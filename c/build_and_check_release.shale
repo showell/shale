@@ -1,0 +1,25 @@
+-- c/build_and_check_release.shale: the build and the checks before the box's
+-- root-owned install. From a clean checkout it builds c/out/release/shale and
+-- c/out/release/shale-gate, runs the fast tier and the smoke test
+-- (c/release_checks.shale says what each holds), and writes nothing outside
+-- c/out. tools/install_on_this_box.sh runs it as the box's owner, then
+-- installs what it built with `sudo tools/install_root.sh`.
+--
+--   shale c/build_and_check_release.shale
+--
+-- A line a step: `checkout:`, `tests:`, `build:` (the binary and the gate),
+-- `smoke:`. Its last line is `checked <head>: ...`; the first failure stops
+-- the run, and its exit code is not 0.
+--
+-- Run from the repository's root.
+-- budget: programs=300 arena_bytes=268435456
+
+use("./release_checks.shale")
+
+if not git_is_clean("") then fail("the checkout has changes: an install ships a commit, so commit first") end
+local head = git_head("")
+print("checkout: " .. head .. ", clean")
+local bin = build_release()
+print("smoke: " .. smoke(bin) .. " checks of " .. bin .. " and " .. GATE_BIN .. " passed")
+if git_head("") ~= head or not git_is_clean("") then fail("the checkout changed during the build: it was " .. head) end
+print("checked " .. head .. ": " .. BIN .. " and " .. GATE_BIN .. " are ready to install")
