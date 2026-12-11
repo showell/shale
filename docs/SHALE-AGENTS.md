@@ -1240,15 +1240,30 @@ editing by hand. It shows a menu of three commands:
 1. **where** prints each secrets mount's name and folder, and nothing else.
 2. **store** asks for the mount (when there are two or more) and the
    secret's name, which must be a plain file directly in the mount, checked
-   as `stdout_secret`'s file is. It reads the value with the terminal's echo
-   and line editing off, a byte at a time to the newline (a backspace takes
-   one back), so a long token is read whole, and refuses one past 64 KiB.
-   The terminal's settings come back however it ends, a ^C included. It
-   writes the value as `stdout_secret` does: mode 0600, beside the file
-   first, then renamed into place. A secret already there is replaced only
-   after a yes, and an empty value stores nothing. It prints `stored
-   keys:NAME (N bytes)`, never the value, and then offers the deny rules
-   when any is missing.
+   as `stdout_secret`'s file is, and prints the full path of the file it
+   goes in (`  file: ...`). **It shows the value as it is typed or
+   pasted**, as a plain line read does (its owner's call: what is pasted
+   must be seen). It reads it with the terminal's own line editing off and
+   echoes each byte itself, a byte at a time to the newline (a backspace
+   takes a character back, echo and all), so a long token is read whole,
+   and refuses one past 64 KiB. The newline, or a CR, that ends a paste is
+   no part of the value. The terminal's settings come back however it ends,
+   a ^C included. It writes the value as `stdout_secret` does: mode 0600,
+   beside the file first, then renamed into place. A secret already there
+   is replaced only after a yes, and an empty value stores nothing. Then it
+   says back what it stored, for checking:
+
+   ```
+   stored keys:NAME
+     length: 13 characters
+     value:  10.0.0.1:9301
+     file:   /full/path/to/the/secrets/folder/NAME
+   ```
+
+   The length counts characters (`(N bytes)` follows when UTF-8 makes them
+   differ), a control byte in the value shows as `\xNN`, and a value that
+   begins or ends with a space or a tab gets a `warning:` line (it is
+   stored as typed). Then it offers the deny rules when any is missing.
 3. **deny** adds a `Read` and an `Edit` rule for each secrets folder to
    `permissions.deny` in `~/.claude/settings.json`, so Claude Code's own
    file tools (Read, Edit, Write, Grep and Glob) stay out of it as Shale

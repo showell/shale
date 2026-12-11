@@ -391,10 +391,17 @@ static bool tty_expect(Tty *t, const char *text) { // cstr: a test's literal
 }
 
 // Types `s` at the terminal, whole: a long one waits while the child reads.
+// What the child echoes meanwhile is taken as it comes, a small piece
+// written at a time, so neither side waits on a full buffer of the other's.
 static void tty_type(Tty *t, Str s) {
     size_t done = 0;
     while (done < s.len) {
-        ssize_t n = write(t->master, &at(s, done), s.len - done);
+        struct pollfd p = {t->master, POLLIN | POLLOUT, 0};
+        if (poll(&p, 1, 5000) <= 0) abort();
+        if ((p.revents & POLLIN) != 0 && tty_pull(t, 0) < 0) abort();
+        if ((p.revents & POLLOUT) == 0) continue;
+        size_t piece = s.len - done < 256 ? s.len - done : 256;
+        ssize_t n = write(t->master, &at(s, done), piece);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) abort();
         done += (size_t)n;
@@ -410,7 +417,9 @@ static void tty_send(Tty *t, const char *line) { // cstr: a test's literal
 // when a signal ended it (`t->status` says which). The terminal's local
 // flags are read after, while the master is still open.
 static int tty_end(Tty *t) {
-    for (int k = 0; k < 1000 && tty_pull(t, 5000) > 0; k++) continue;
+    // A read may take one echoed byte, so a 64 KiB value echoed is up to
+    // that many reads.
+    for (int k = 0; k < 1000000 && tty_pull(t, 5000) > 0; k++) continue;
     t->status = 0;
     if (waitpid(t->pid, &t->status, 0) != t->pid) return -1;
     struct termios now;
@@ -423,6 +432,15 @@ static bool tty_said(Tty *t, const char *text) { // cstr: a test's literal
     Str seen = buf_view(&t->seen);
     Str want = test_cs(text);
     return mem_find(seen.ptr, seen.len, want.ptr, want.len) != SIZE_MAX;
+}
+
+// tty_expect of `lit` with each `@` the planted root's path.
+static bool tty_expect_at(Tty *t, SecretsFixture *f, const char *lit) { // cstr: a test's literal
+    Str s = secrets_fixture_at(f, lit);
+    char c[PATH_MAX * 4];
+    if (s.len >= sizeof c) return false;
+    snprintf(c, sizeof c, "%.*s", (int)s.len, s.ptr);
+    return tty_expect(t, c);
 }
 
 #define ONE_SECRETS_MOUNT "keys = @/keys secrets\nplain = @/plain\n"
@@ -503,7 +521,7 @@ TEST(where_names_each_secrets_mount_and_its_folder_and_no_other_mount) {
     secrets_fixture_deinit(&f);
 }
 
-TEST(store_writes_the_value_0600_says_its_bytes_never_the_value_then_adds_the_deny_rules) {
+TEST(store_echoes_the_value_writes_it_0600_says_it_back_with_its_file_then_adds_the_deny_rules) {
     SecretsFixture f;
     secrets_fixture_init(&f, ONE_SECRETS_MOUNT);
     Tty t;
@@ -512,9 +530,14 @@ TEST(store_writes_the_value_0600_says_its_bytes_never_the_value_then_adds_the_de
     tty_send(&t, "2");
     EXPECT(tty_expect(&t, "The secret's name (a file directly in `keys`): "));
     tty_send(&t, "tok");
-    EXPECT(tty_expect(&t, "The value (it is not shown as you type): "));
+    // The file's path is said once the name is chosen.
+    EXPECT(tty_expect_at(&t, &f, "  file: @/keys/tok\n"));
+    EXPECT(tty_expect(&t, "The value (shown as you type or paste it): "));
     tty_send(&t, "s3cret-VALUE-9x");
-    EXPECT(tty_expect(&t, "stored keys:tok (15 bytes)\n"));
+    // The value echoed as it comes, then said back whole.
+    EXPECT(tty_expect(&t, "s3cret-VALUE-9x\n"));
+    EXPECT(tty_expect_at(&t, &f, "stored keys:tok\n  length: 15 characters\n  value:  s3cret-VALUE-9x\n  file:   @/keys/tok\n"));
+    EXPECT(!tty_said(&t, "warning"));
     EXPECT(tty_expect(&t, "they go in ~/.claude/settings.json's `permissions.deny`:\n"));
     Str rules = secrets_fixture_at(&f, "  Read(/@/keys/\x2a\x2a)\n  Edit(/@/keys/\x2a\x2a)\nAdd them? [y/n] ");
     char rules_c[PATH_MAX * 3];
@@ -535,9 +558,6 @@ TEST(store_writes_the_value_0600_says_its_bytes_never_the_value_then_adds_the_de
     EXPECT_STR(secrets_fixture_read(&f, "home/.claude/settings.json"), secrets_fixture_at(&f, DENY_ONLY));
     EXPECT_STR(secrets_fixture_read(&f, "home/.claude/settings.json.bak"), S("<none>"));
     EXPECT_EQ(secrets_fixture_count(&f, "home/.claude"), 1);
-    // The value was never echoed nor printed.
-    EXPECT(!tty_said(&t, "s3cret"));
-    EXPECT(!tty_said(&t, "VALUE-9x"));
     secrets_fixture_deinit(&f);
 }
 
@@ -578,15 +598,14 @@ TEST(store_over_a_secret_asks_first_a_no_keeps_it_a_yes_replaces_it) {
     tty_send(&t, "tok");
     EXPECT(tty_expect(&t, "Replace it? [y/n] "));
     tty_send(&t, "y");
-    EXPECT(tty_expect(&t, "The value (it is not shown as you type): "));
+    EXPECT(tty_expect(&t, "The value (shown as you type or paste it): "));
     tty_send(&t, "new-PASS-77");
-    EXPECT(tty_expect(&t, "stored keys:tok (11 bytes)\n"));
+    EXPECT(tty_expect_at(&t, &f, "stored keys:tok\n  length: 11 characters\n  value:  new-PASS-77\n  file:   @/keys/tok\n"));
     EXPECT_EQ(tty_end(&t), 0);
     EXPECT_STR(secrets_fixture_read(&f, "keys/tok"), S("new-PASS-77"));
     EXPECT_EQ(secrets_fixture_mode(&f, "keys/tok"), 0600);
     EXPECT_EQ(secrets_fixture_count(&f, "keys"), 1);
     EXPECT_EQ(secrets_fixture_count(&f, "vault"), 0);
-    EXPECT(!tty_said(&t, "new-PASS"));
     EXPECT(!tty_said(&t, "Add them"));
     // The settings file, already right, was not written: its bytes, its
     // inode and its time are as they were, and there is no .bak.
@@ -642,7 +661,7 @@ static void tty_to_value(Tty *t, SecretsFixture *f, const char *name) { // cstr:
     tty_send(t, "2");
     EXPECT(tty_expect(t, "): "));
     tty_send(t, name);
-    EXPECT(tty_expect(t, "The value (it is not shown as you type): "));
+    EXPECT(tty_expect(t, "The value (shown as you type or paste it): "));
 }
 
 // `n` bytes of a value no line of the transcript could hold by chance.
@@ -664,19 +683,18 @@ TEST(store_reads_a_value_past_the_terminals_line_limit_whole_and_refuses_one_pas
     tty_to_value(&t, &f, "long");
     tty_type(&t, v);
     tty_type(&t, S("\n"));
-    EXPECT(tty_expect(&t, "stored keys:long (5000 bytes)\n"));
+    EXPECT(tty_expect(&t, "  length: 5000 characters\n"));
     EXPECT(tty_expect(&t, "Add them? [y/n] "));
     tty_send(&t, "n");
     EXPECT_EQ(tty_end(&t), 0);
     EXPECT_STR(secrets_fixture_read(&f, "keys/long"), v);
     EXPECT_EQ(secrets_fixture_mode(&f, "keys/long"), 0600);
-    EXPECT(!tty_said(&t, "Qz7kW2xRQz7k"));
     // 64 KiB exactly is stored; one byte past it is refused, nothing stored.
     Str most = long_value(&f, 65536);
     tty_to_value(&t, &f, "most");
     tty_type(&t, most);
     tty_type(&t, S("\n"));
-    EXPECT(tty_expect(&t, "stored keys:most (65536 bytes)\n"));
+    EXPECT(tty_expect(&t, "  length: 65536 characters\n"));
     EXPECT(tty_expect(&t, "Add them? [y/n] "));
     tty_send(&t, "n");
     EXPECT_EQ(tty_end(&t), 0);
@@ -690,11 +708,11 @@ TEST(store_reads_a_value_past_the_terminals_line_limit_whole_and_refuses_one_pas
     EXPECT_EQ(secrets_fixture_count(&f, "keys"), 2);
     EXPECT((t.lflag & ECHO) != 0);
     EXPECT((t.lflag & ICANON) != 0);
-    EXPECT(!tty_said(&t, "Qz7kW2xRQz7k"));
-    // A backspace takes back the byte typed before it.
+    // A backspace takes back the character typed before it, and its echo.
     tty_to_value(&t, &f, "fixed");
     tty_send(&t, "abX\x7f" "c");
-    EXPECT(tty_expect(&t, "stored keys:fixed (3 bytes)\n"));
+    EXPECT(tty_expect(&t, "abX\b \bc\n"));
+    EXPECT(tty_expect(&t, "  length: 3 characters\n  value:  abc\n"));
     EXPECT(tty_expect(&t, "Add them? [y/n] "));
     tty_send(&t, "n");
     EXPECT_EQ(tty_end(&t), 0);
@@ -708,7 +726,9 @@ TEST(a_ctrl_c_at_the_value_prompt_puts_the_terminals_echo_back_and_stores_nothin
     Tty t;
     tty_to_value(&t, &f, "tok");
     // Half a value typed, then ^C, which the terminal makes SIGINT.
+    // The ^C waits for the echo: one sooner would flush bytes not yet read.
     tty_type(&t, S("half-typed"));
+    EXPECT(tty_expect(&t, "half-typed"));
     tty_type(&t, S("\x03"));
     EXPECT_EQ(tty_end(&t), -1);
     EXPECT(WIFSIGNALED(t.status));
@@ -717,7 +737,6 @@ TEST(a_ctrl_c_at_the_value_prompt_puts_the_terminals_echo_back_and_stores_nothin
     EXPECT((t.lflag & ICANON) != 0);
     EXPECT_EQ(secrets_fixture_count(&f, "keys"), 0);
     EXPECT_EQ(secrets_fixture_count(&f, "home"), 0);
-    EXPECT(!tty_said(&t, "half-typed"));
     // SIGTERM and SIGHUP, sent as another program would, do the same.
     for (int k = 0; k < 2; k++) {
         int sig = k == 0 ? SIGTERM : SIGHUP;
@@ -742,12 +761,52 @@ TEST(store_an_empty_value_stores_nothing) {
     tty_send(&t, "2");
     EXPECT(tty_expect(&t, "): "));
     tty_send(&t, "tok");
-    EXPECT(tty_expect(&t, "The value (it is not shown as you type): "));
+    EXPECT(tty_expect(&t, "The value (shown as you type or paste it): "));
     tty_send(&t, "");
     EXPECT(tty_expect(&t, "The value is empty: nothing is stored.\n"));
     EXPECT_EQ(tty_end(&t), 0);
     EXPECT_EQ(secrets_fixture_count(&f, "keys"), 0);
     EXPECT_EQ(secrets_fixture_count(&f, "home"), 0);
+    secrets_fixture_deinit(&f);
+}
+
+TEST(store_a_pasted_value_ending_in_a_newline_keeps_it_whole_and_counts_characters_not_bytes) {
+    SecretsFixture f;
+    secrets_fixture_init(&f, ONE_SECRETS_MOUNT);
+    Tty t;
+    // A host and port, pasted with a CRLF after it: the line break is no
+    // part of the value.
+    tty_to_value(&t, &f, "host");
+    tty_type(&t, S("10.0.0.1:9301\r\n"));
+    EXPECT(tty_expect(&t, "10.0.0.1:9301\n"));
+    EXPECT(tty_expect_at(&t, &f, "stored keys:host\n  length: 13 characters\n  value:  10.0.0.1:9301\n  file:   @/keys/host\n"));
+    EXPECT(tty_expect(&t, "Add them? [y/n] "));
+    tty_send(&t, "n");
+    EXPECT_EQ(tty_end(&t), 0);
+    EXPECT_STR(secrets_fixture_read(&f, "keys/host"), S("10.0.0.1:9301"));
+    // Two-byte characters count once; a backspace takes back both bytes.
+    tty_to_value(&t, &f, "accent");
+    tty_send(&t, "caf\xc3\xa9\xc3\xa9\x7f");
+    EXPECT(tty_expect(&t, "  length: 4 characters (5 bytes)\n  value:  caf\xc3\xa9\n"));
+    EXPECT(tty_expect(&t, "Add them? [y/n] "));
+    tty_send(&t, "n");
+    EXPECT_EQ(tty_end(&t), 0);
+    EXPECT_STR(secrets_fixture_read(&f, "keys/accent"), S("caf\xc3\xa9"));
+    secrets_fixture_deinit(&f);
+}
+
+TEST(store_warns_of_a_space_at_either_end_and_shows_a_control_byte_escaped) {
+    SecretsFixture f;
+    secrets_fixture_init(&f, ONE_SECRETS_MOUNT);
+    Tty t;
+    tty_to_value(&t, &f, "spaced");
+    tty_send(&t, " tok\x01 ");
+    EXPECT(tty_expect(&t, "  length: 6 characters\n  value:   tok\\x01 \n"));
+    EXPECT(tty_expect(&t, "warning: the value begins with a space or a tab, stored as typed\nwarning: the value ends with a space or a tab, stored as typed\n"));
+    EXPECT(tty_expect(&t, "Add them? [y/n] "));
+    tty_send(&t, "n");
+    EXPECT_EQ(tty_end(&t), 0);
+    EXPECT_STR(secrets_fixture_read(&f, "keys/spaced"), S(" tok\x01 "));
     secrets_fixture_deinit(&f);
 }
 
@@ -829,11 +888,13 @@ TEST_MAIN(TEST_CASE(settings_a_file_read_and_written_back_keeps_its_order_its_te
           TEST_CASE(the_mode_refuses_unless_stdin_and_stdout_are_both_a_terminal),
           TEST_CASE(the_menu_refuses_a_choice_it_does_not_offer_and_mounts_with_no_secrets_mount),
           TEST_CASE(where_names_each_secrets_mount_and_its_folder_and_no_other_mount),
-          TEST_CASE(store_writes_the_value_0600_says_its_bytes_never_the_value_then_adds_the_deny_rules),
+          TEST_CASE(store_echoes_the_value_writes_it_0600_says_it_back_with_its_file_then_adds_the_deny_rules),
           TEST_CASE(store_over_a_secret_asks_first_a_no_keeps_it_a_yes_replaces_it),
           TEST_CASE(store_refuses_a_name_that_is_not_a_file_directly_in_the_mount),
           TEST_CASE(store_reads_a_value_past_the_terminals_line_limit_whole_and_refuses_one_past_64_KiB),
           TEST_CASE(a_ctrl_c_at_the_value_prompt_puts_the_terminals_echo_back_and_stores_nothing),
           TEST_CASE(store_an_empty_value_stores_nothing),
+          TEST_CASE(store_a_pasted_value_ending_in_a_newline_keeps_it_whole_and_counts_characters_not_bytes),
+          TEST_CASE(store_warns_of_a_space_at_either_end_and_shows_a_control_byte_escaped),
           TEST_CASE(deny_adds_only_what_is_missing_keeps_the_old_file_as_bak_and_leaves_a_correct_file_untouched),
           TEST_CASE(deny_a_file_that_does_not_parse_or_a_no_writes_nothing))

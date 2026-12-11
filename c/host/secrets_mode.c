@@ -2,9 +2,11 @@
 // terminal, over the mounts marked ` secrets`:
 //
 //   1. where: each secrets mount's name and folder;
-//   2. store: a new secret, its value read from the keyboard with echo off
-//      and written as `run`'s `stdout_secret` writes one (swap_file.c), its
-//      name checked as that target is (paths_secret_target);
+//   2. store: a new secret, its value read from the keyboard and shown as
+//      it is typed or pasted, written as `run`'s `stdout_secret` writes one
+//      (swap_file.c), its name checked as that target is
+//      (paths_secret_target), then said back: name, length, value and the
+//      file's path;
 //   3. deny: the rules that keep Claude Code's Read and Edit out of each
 //      secrets folder, added to `~/.claude/settings.json`'s
 //      `permissions.deny` (settings_json.c).
@@ -12,7 +14,9 @@
 // It refuses to start unless stdin and stdout are both a terminal, so an
 // agent's shell, whose stdin and stdout are pipes, cannot drive it; the gate
 // refuses `shale --secrets` too, since it is not an option the gate passes.
-// Nothing it prints holds a secret's value.
+// It shows a value only to the person at that terminal (its owner's call,
+// 2026-12-11: what is pasted must be seen, and these secrets are no launch
+// codes).
 //
 // Include file_system.c, path_run.c, mounts.c, paths.c, swap_file.c and
 // settings_json.c first.
@@ -502,11 +506,19 @@ static void secrets_on_signal(int sig) {
     raise(sig);
 }
 
+// Whether `c` is a UTF-8 continuation byte: a character's second byte on.
+static bool secrets_utf8_more(char c) {
+    return ((unsigned char)c & 0xC0) == 0x80;
+}
+
 // The value's bytes, read with the terminal's ICANON and ECHO off a byte at
-// a time to the newline, into `room`: no line limit of the terminal's
-// applies. A DEL or a backspace takes back the byte before it, and a ^D
-// first ends the input. LONG past `room`, read through to the newline.
-static SecretsLine secrets_read_raw(int fd, Bytes room, size_t *len) {
+// a time to the newline, into `room`, each echoed to `out` as it comes, so
+// the person sees what was typed or pasted as on a plain line: no line
+// limit of the terminal's applies. A DEL or a backspace takes back the
+// character before it, and its echo; a ^D first ends the input. A control
+// byte other than a tab is kept but not echoed (the confirmation shows it).
+// LONG past `room`, read through to the newline.
+static SecretsLine secrets_read_raw(int fd, int out, Bytes room, size_t *len) {
     *len = 0;
     bool long_line = false;
     for (;;) {
@@ -517,7 +529,10 @@ static SecretsLine secrets_read_raw(int fd, Bytes room, size_t *len) {
         if (n == 0 || (c == 4 && *len == 0 && !long_line)) return SECRETS_LINE_ENDED;
         if (c == '\n' || c == '\r') break;
         if (c == 127 || c == 8) {
+            if (*len == 0 || long_line) continue;
+            while (*len > 0 && secrets_utf8_more(at(room, *len - 1))) (*len)--;
             if (*len > 0) (*len)--;
+            secrets_put(out, S("\b \b"));
             continue;
         }
         if (*len >= room.len) {
@@ -526,18 +541,20 @@ static SecretsLine secrets_read_raw(int fd, Bytes room, size_t *len) {
         }
         at(room, *len) = c;
         (*len)++;
+        if ((unsigned char)c >= 0x20 || c == '\t') secrets_put(out, (Str){&c, 1});
     }
     return long_line ? SECRETS_LINE_LONG : SECRETS_LINE_OK;
 }
 
-// Reads the value with the terminal's echo and line editing off, into
-// `room`: its length, or a failure said and SIZE_MAX. The terminal's
-// settings come back on every way out: after the read, and from a handler
-// on SIGINT, SIGTERM and SIGHUP while it waits.
+// Reads the value with the terminal's own echo and line editing off and
+// echoes it itself (secrets_read_raw), into `room`: its length, or a
+// failure said and SIZE_MAX. The terminal's settings come back on every
+// way out: after the read, and from a handler on SIGINT, SIGTERM and
+// SIGHUP while it waits.
 static size_t secrets_read_value(Secrets *m, Bytes room) {
     SecretsTty *t = secrets_tty();
     if (tcgetattr(m->io.in, &t->saved) != 0) {
-        (void)secrets_fail(m, S("the terminal's echo cannot be turned off; nothing is stored"), SECRETS_FAILED);
+        (void)secrets_fail(m, S("the terminal's line editing cannot be turned off; nothing is stored"), SECRETS_FAILED);
         return SIZE_MAX;
     }
     t->fd = m->io.in;
@@ -547,13 +564,13 @@ static size_t secrets_read_value(Secrets *m, Bytes room) {
     CcRoom cc = {quiet.c_cc, NCCS};
     at(cc, VMIN) = 1;
     at(cc, VTIME) = 0;
-    // DRAGON: the secrets rule. A value typed while the terminal still
-    // echoes is shown on the screen, and a terminal left with echo off by a
-    // ^C hides what is typed next, a secret or not.
-    // REMEDY: the handlers go on and the settings are saved before echo goes
-    // off; echo goes off before the prompt is printed, so nothing typed after
-    // it is echoed; and the saved settings come back after the read, or from
-    // the handler (test_secrets holds both).
+    // DRAGON: the terminal's state. Its own echo and line editing go off so
+    // a value past its 4096-byte line limit is read whole (the mode echoes
+    // the value itself); a terminal left that way by a ^C hides what is
+    // typed next.
+    // REMEDY: the handlers go on and the settings are saved before they go
+    // off, and the saved settings come back after the read, or from the
+    // handler (test_secrets holds both).
     // One for each of SECRETS_SIGNALS.
     SecretsAction was[3];
     SLICE_TYPE(Actions, SecretsAction);
@@ -573,12 +590,12 @@ static size_t secrets_read_value(Secrets *m, Bytes room) {
             int put = sigaction(secrets_signal_at(k), &at(old, k), NULL);
             (void)put;
         }
-        (void)secrets_fail(m, S("the terminal's echo cannot be turned off; nothing is stored"), SECRETS_FAILED);
+        (void)secrets_fail(m, S("the terminal's line editing cannot be turned off; nothing is stored"), SECRETS_FAILED);
         return SIZE_MAX;
     }
-    secrets_say(m, S("The value (it is not shown as you type): "));
+    secrets_say(m, S("The value (shown as you type or paste it): "));
     size_t len = 0;
-    SecretsLine got = secrets_read_raw(m->io.in, room, &len);
+    SecretsLine got = secrets_read_raw(m->io.in, m->io.out, room, &len);
     int back = tcsetattr(m->io.in, TCSAFLUSH, &t->saved);
     (void)back;
     t->held = 0;
@@ -616,6 +633,43 @@ static Str secrets_write_value(Secrets *m, SwapFile *f, Str value, bool replace)
     return secrets_cat(m, S("it cannot be renamed into place ("), secrets_errno_name(err), S(")"));
 }
 
+// `value`'s characters: its bytes but UTF-8's continuation bytes.
+static size_t secrets_chars(Str value) {
+    size_t n = 0;
+    for (size_t k = 0; k < value.len; k++) n += secrets_utf8_more(str_byte(value, k)) ? 0 : 1;
+    return n;
+}
+
+static bool secrets_blank(char c) {
+    return c == ' ' || c == '\t';
+}
+
+// What is stored, said so the person can check it: the name, the length,
+// the value (a control byte as `\xNN`), the file's path, and a warning for
+// a space or a tab at either end. False when the arena refused.
+static bool secrets_confirm(Secrets *m, Str shown, Str value, Str abs) {
+    Buf w = buf_make(m->arena);
+    size_t chars = secrets_chars(value);
+    bool built = buf_lit(&w, "stored ") == OK && buf_str(&w, shown) == OK && buf_lit(&w, "\n  length: ") == OK;
+    if (built) built = buf_u64(&w, chars) == OK && buf_str(&w, chars == 1 ? S(" character") : S(" characters")) == OK;
+    if (built && chars != value.len) built = buf_lit(&w, " (") == OK && buf_u64(&w, value.len) == OK && buf_lit(&w, " bytes)") == OK;
+    if (built) built = buf_lit(&w, "\n  value:  ") == OK;
+    for (size_t k = 0; built && k < value.len; k++) {
+        unsigned char c = (unsigned char)str_byte(value, k);
+        if (c >= 0x20 && c != 0x7f) {
+            built = buf_byte(&w, (char)c) == OK;
+        } else {
+            Str hex = S("0123456789abcdef");
+            built = buf_lit(&w, "\\x") == OK && buf_byte(&w, str_byte(hex, c >> 4)) == OK && buf_byte(&w, str_byte(hex, c & 15)) == OK;
+        }
+    }
+    if (built) built = buf_lit(&w, "\n  file:   ") == OK && buf_str(&w, abs) == OK && buf_byte(&w, '\n') == OK;
+    if (built && secrets_blank(str_byte(value, 0))) built = buf_lit(&w, "warning: the value begins with a space or a tab, stored as typed\n") == OK;
+    if (built && secrets_blank(str_byte(value, value.len - 1))) built = buf_lit(&w, "warning: the value ends with a space or a tab, stored as typed\n") == OK;
+    if (built) secrets_say(m, buf_view(&w));
+    return built;
+}
+
 static int secrets_store(Secrets *m) {
     const Mount *mt = secrets_pick_mount(m);
     if (mt == NULL) return SECRETS_FAILED;
@@ -627,6 +681,7 @@ static int secrets_store(Secrets *m) {
     Str why = S("");
     secrets_target(m, mt, name, shown, &abs, &why);
     if (why.len > 0) return secrets_fail(m, secrets_cat(m, why, S("; nothing is stored"), S("")), SECRETS_FAILED);
+    secrets_say(m, secrets_cat(m, S("  file: "), abs, S("\n")));
     SwapFile f;
     // Its name was held to the strict name rule (paths_secret_target).
     if (swap_file_target(&f, os_str_own(abs)) != FILE_SYSTEM_OK) return secrets_fail(m, secrets_cat(m, shown, S(": its path is too long; nothing is stored"), S("")), SECRETS_FAILED);
@@ -648,9 +703,11 @@ static int secrets_store(Secrets *m) {
     Bytes room = {bytes, sizeof bytes};
     size_t len = secrets_read_value(m, room);
     Str failed = S("");
+    bool confirmed = false;
     if (len != SIZE_MAX && len > 0) {
         Str value = {bytes, len};
         failed = secrets_write_value(m, &f, value, replace);
+        if (failed.len == 0) confirmed = secrets_confirm(m, shown, value, abs);
     }
     // The value's bytes, or a part of them read before a failure, are not
     // left on the stack.
@@ -661,9 +718,7 @@ static int secrets_store(Secrets *m) {
         return SECRETS_DONE;
     }
     if (failed.len > 0) return secrets_fail(m, secrets_cat(m, shown, S(": "), secrets_cat(m, failed, S("; nothing is stored"), S(""))), SECRETS_FAILED);
-    Buf w = buf_make(m->arena);
-    bool built = buf_lit(&w, "stored ") == OK && buf_str(&w, shown) == OK && buf_lit(&w, " (") == OK && buf_u64(&w, len) == OK && buf_lit(&w, " bytes)\n") == OK;
-    secrets_say(m, built ? buf_view(&w) : S("stored\n"));
+    if (!confirmed) secrets_say(m, secrets_cat(m, S("stored "), shown, S("\n")));
     // Then the deny rules, when any is missing.
     SecretsSettings s;
     if (!secrets_settings(m, &s)) return SECRETS_FAILED;
