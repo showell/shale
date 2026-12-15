@@ -250,30 +250,60 @@ function check_left_running()
   return nil
 end
 
--- A failed program's output: its FAIL lines first (the first FAILS_FIRST
--- of them), then the whole of it as before, so a summary cut to its head
--- and tail never hides a failure in its middle.
-const FAILS_FIRST = 40
-function print_fails_first(out)
-  local fails = re_lines(out, "\\bFAIL\\b")
-  if #fails > 0 then
-    print("FAIL lines first, " .. #fails .. " of them (the whole output follows):")
-    for f in take(fails, FAILS_FIRST) do print(f.text) end
-    if #fails > FAILS_FIRST then print("... and " .. (#fails - FAILS_FIRST) .. " more below") end
+-- A failed program's output, bounded: its FAIL lines first (FAILS_FIRST of
+-- them), then its last TAIL_LINES lines, each line cut to LINE_MAX bytes
+-- and each printed after `indent`, so a summary cut to its head and tail
+-- never hides a failure in its middle. While printing, it keeps ROOM bytes
+-- of the output budget for the lines after it and the run's own stop: a
+-- failing tier never dies of its own output.
+const FAILS_FIRST = 20
+const TAIL_LINES = 40
+const LINE_MAX = 300
+const ROOM = 8192
+
+-- `l` cut to LINE_MAX bytes, saying how much went.
+function cut_line(l)
+  if #l <= LINE_MAX then return l end
+  return sub(l, 1, LINE_MAX) .. " ... (" .. (#l - LINE_MAX) .. " more bytes)"
+end
+
+-- Prints each of `ls` after `indent` while the output budget keeps ROOM;
+-- false once it stopped short.
+function print_lines_in_room(ls, indent)
+  for l in ls do
+    local line = indent .. cut_line(l)
+    if budget().output - #line - 1 < ROOM then
+      print("... the rest cut, to keep room in the output budget")
+      return false
+    end
+    print(line)
   end
-  print(trim(out))
+  return true
+end
+
+function print_failure(out, indent)
+  local all = lines(trim(out))
+  local fails = {}
+  for h in re_lines(out, "\\bFAIL\\b") do push(fails, h.text) end
+  if #fails > 0 then
+    print(indent .. "FAIL lines first, " .. #fails .. " of them (then the last " .. TAIL_LINES .. " lines):")
+    if not print_lines_in_room(take(fails, FAILS_FIRST), indent) then return nil end
+    if #fails > FAILS_FIRST then print(indent .. "... and " .. (#fails - FAILS_FIRST) .. " more FAIL lines") end
+  end
+  if #all > TAIL_LINES then print(indent .. "... " .. (#all - TAIL_LINES) .. " lines before these") end
+  print_lines_in_room(last(all, TAIL_LINES), indent)
   return nil
 end
 
 -- The block `b` run (c/build/<b>.shale) with `args`; its output printed
--- unless `quiet` and it passed, a failure's FAIL lines first.
+-- unless `quiet` and it passed; a failure's bounded, its FAIL lines first.
 function run_block(b, args, mounts, quiet)
   local argv = {"shale", "c/build/" .. b .. ".shale"}
   for a in args do push(argv, a) end
   local r = run(argv, {timeout_ms = 900000, tail = 2000, env = {SHALE_MOUNTS = real(mounts)}, not_re = "^── (budgets from the script's header|time: )"})
   local failed = get(r, "code", -1) ~= 0
   if failed then
-    print_fails_first(r.out)
+    print_failure(r.out, "")
   elseif trim(r.out) ~= "" and not quiet then
     print(trim(r.out))
   end
@@ -338,7 +368,7 @@ end
 -- and its time is a phase of its own.
 if full then
   local g = run({"shale", "tests/golden.shale", "bin=" .. OUT .. "/release/shale"}, {timeout_ms = 900000, tail = 60, not_re = "^── (budgets from the script's header|time: )"})
-  if get(g, "code", -1) ~= 0 then print_fails_first(g.out) else print(trim(g.out)) end
+  if get(g, "code", -1) ~= 0 then print_failure(g.out, "") else print(trim(g.out)) end
   if get(g, "code", -1) ~= 0 then fail("the golden tests (tests/golden.shale bin=" .. OUT .. "/release/shale) failed: their output is above") end
   mkdir(OUT .. "/phases")
   local text = json_write({order = {"golden"}, phases = {golden = {programs = 1, ms = g.ms, cpu_ms = get(g, "cpu_ms", 0)}}})
@@ -408,7 +438,7 @@ function cookbook_self_tests(bin)
       print("cookbook-test: ok   " .. r .. ": " .. get(ls, #ls, ""))
     else
       print("cookbook-test: FAIL " .. r .. ", its last lines:")
-      for l in lines(out) do print("    " .. l) end
+      print_failure(out, "    ")
       push(bad, r)
     end
     yield()
