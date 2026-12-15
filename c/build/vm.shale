@@ -14,7 +14,7 @@ use("build:lib.shale")
 -- (c/tests/frozen/vm, lib.shale's "Frozen outputs"). In the full tier: the
 -- faults below planted in a copy of c/script, each caught by test_vm.c.
 
-const VM_TESTS = 25
+const VM_TESTS = 28
 const VM_SCRIPTS = {
   {name = "runs", argv = {"--verbose"}, source = "function f(x) return x end\nprint(f(trim(\" a \")), #\"abc\" * 2, upper(\"x\") .. 1)\nlocal t = {3, 1, 2}\nprint(join(sort(t), \",\"))\n"},
   {name = "stops", argv = {}, source = "function g(n) return h(n) end\nfunction h(n) return n // 0 end\nprint(attempt(g, 1).error)\ng(2)\n"},
@@ -36,6 +36,9 @@ const VM_PLANTS = {
   {name = "the output budget writes nothing of what overflows",
    aim = "the_output_budget_writes_what_fits", dir = "script", file = "run.h", caught_by = "test_vm",
    old = "if (buf_str(&r->out, str_sub(bytes, 0, room)) != OK)", new = "if (buf_str(&r->out, str_sub(bytes, 0, 0)) != OK)"},
+  {name = "a line waits for the run's end",
+   aim = "each_line_is_sent_as_it_is_printed_and_the_output_is_kept_whole", dir = "script", file = "run.h", caught_by = "test_vm",
+   old = "== '\\n') run_send(r);", new = "== '\\n') (void)0;"},
 }
 
 function vm_block(t, refreeze)

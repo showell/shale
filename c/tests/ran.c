@@ -85,6 +85,9 @@ typedef struct {
     // A run with no host's calls, as metal's: set between ran_init and
     // ran_run.
     bool no_host;
+    // Where the output goes as it is printed, set between ran_init and
+    // ran_run; none keeps it in `r.out` alone.
+    RunSink sink;
 } Ran;
 
 static Str ran_cs(const char *lit) { // cstr: a test's literal
@@ -189,6 +192,7 @@ static void ran_run(Ran *x, Str src, Budgets b) {
     r->out.ptr = arena_alloc(&x->output, r->out_cap, 1);
     r->out.cap = r->out_cap;
     if (r->out.ptr == NULL) return;
+    r->sink = x->sink;
     r->stack = ValueVec_make(&x->machine);
     regex_cache_init(&r->patterns, &r->ctx.refused);
     PathRun path = path_run_make(&r->ctx, x->root, builtin_path_charge, r, &x->hook);

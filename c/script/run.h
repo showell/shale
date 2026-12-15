@@ -53,6 +53,15 @@ typedef struct {
     Status (*call)(void *ctx, Run *r, Pos pos, Str name, ConstValues args, Value *out);
 } RunHost;
 
+// Where a run's output goes as it is printed: `write` is handed the bytes
+// not yet sent each time a write ends a line, and once more at the run's
+// end, and gives "" or the name of the error that stopped it; after an error
+// nothing more is sent. NULL `write` keeps the output in `out` alone.
+typedef struct {
+    void *ctx;
+    Str (*write)(void *ctx, Str bytes);
+} RunSink;
+
 // The text of a 64-bit integer in decimal.
 typedef struct {
     char bytes[24];
@@ -77,6 +86,11 @@ typedef struct Run {
     // What `print` wrote, at most `out_cap` bytes, in an arena of its own.
     Buf out;
     size_t out_cap;
+    // Where `out` goes as it is written, how much of it has gone, and the
+    // error that stopped it ("" for none).
+    RunSink sink;
+    size_t out_sent;
+    Str sink_failed;
     const Arg *args;
     size_t args_len;
     uint64_t reads;
@@ -651,8 +665,17 @@ static inline STATUS_MUST_USE Status run_join_chain(Run *r, Pos pos, ConstValues
 
 // ── output ──
 
-// `bytes` written to the output, a step a byte; past the output budget, what
-// fits is written and the run stops.
+// The output not yet sent, handed to the sink: after each line, and by the
+// CLI at the run's end. A sink that failed is handed nothing more.
+static inline void run_send(Run *r) {
+    if (r->sink.write == NULL || r->sink_failed.len > 0 || r->out_sent == r->out.len) return;
+    Str why = r->sink.write(r->sink.ctx, str_sub(buf_view(&r->out), r->out_sent, r->out.len));
+    r->out_sent = r->out.len;
+    if (why.len > 0) r->sink_failed = why;
+}
+
+// `bytes` written to the output, a step a byte, and sent once they end a
+// line; past the output budget, what fits is written and the run stops.
 static inline STATUS_MUST_USE Status run_write(Run *r, Pos pos, Str bytes) {
     TRY(run_charge(r, pos, bytes.len));
     size_t room = r->out_cap - r->out.len;
@@ -661,6 +684,7 @@ static inline STATUS_MUST_USE Status run_write(Run *r, Pos pos, Str bytes) {
         return run_budget_stop(&r->ctx, pos, BUDGET_OUTPUT);
     }
     if (buf_str(&r->out, bytes) != OK) return run_values_oom(r, pos);
+    if (bytes.len > 0 && str_byte(bytes, bytes.len - 1) == '\n') run_send(r);
     return OK;
 }
 

@@ -132,6 +132,75 @@ TEST(the_output_budget_writes_what_fits) {
     ran_free(&x);
 }
 
+// A sink that keeps each sending in brackets, and fails from its
+// `fail_at`th sending on (0: never).
+typedef struct {
+    Buf got;
+    size_t calls;
+    size_t fail_at;
+} VmSent;
+
+static Str vm_sent_write(void *ctx, Str bytes) {
+    VmSent *s = ctx;
+    s->calls++;
+    if (s->fail_at != 0 && s->calls >= s->fail_at) return S("BrokenPipe");
+    if (buf_byte(&s->got, '[') != OK || buf_str(&s->got, bytes) != OK || buf_byte(&s->got, ']') != OK) abort();
+    return S("");
+}
+
+// `src` run with `s` as its sink.
+static void vm_run_sent(Ran *x, VmSent *s, const char *src, Budgets b) { // cstr: a test's literal
+    RanOpts none = {NULL, false, false};
+    ran_init(x, none);
+    s->got = buf_make(&x->host);
+    x->sink = (RunSink){s, vm_sent_write};
+    ran_run(x, ran_cs(src), b);
+}
+
+TEST(each_line_is_sent_as_it_is_printed_and_the_output_is_kept_whole) {
+    static Ran x;
+    VmSent s = {0};
+    vm_run_sent(&x, &s, "print(\"a\")\nprint(\"b\", 1)\nprint({\"x\", \"y\"})\nprint({k = \"v\"})\n", ran_budgets());
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(buf_view(&s.got), S("[a\n][b\t1\n][x\n][y\n][k\tv\n]"));
+    EXPECT_STR(buf_view(&x.r.out), S("a\nb\t1\nx\ny\nk\tv\n"));
+    EXPECT_EQ(x.r.out_sent, x.r.out.len);
+    ran_free(&x);
+}
+
+TEST(past_the_output_budget_what_fits_waits_for_the_runs_end) {
+    static Ran x;
+    VmSent s = {0};
+    Budgets b = ran_budgets();
+    b.output_bytes = 5;
+    vm_run_sent(&x, &s, "print(\"ab\")\nprint(\"cdefgh\")\nprint(\"never\")\n", b);
+    EXPECT_EQ(x.ran, STOP);
+    EXPECT_EQ(x.r.ctx.stop.budget, BUDGET_OUTPUT);
+    EXPECT_STR(buf_view(&s.got), S("[ab\n]"));
+    EXPECT_STR(buf_view(&x.r.out), S("ab\ncd"));
+    // The CLI's end: the rest, a line cut by the budget, then nothing more.
+    run_send(&x.r);
+    run_send(&x.r);
+    EXPECT_STR(buf_view(&s.got), S("[ab\n][cd]"));
+    EXPECT_EQ(s.calls, 2);
+    ran_free(&x);
+}
+
+TEST(a_sink_that_fails_is_sent_nothing_more_and_the_run_goes_on) {
+    static Ran x;
+    VmSent s = {0};
+    s.fail_at = 2;
+    vm_run_sent(&x, &s, "print(\"a\")\nprint(\"b\")\nprint(\"c\")\n", ran_budgets());
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(buf_view(&s.got), S("[a\n]"));
+    EXPECT_EQ(s.calls, 2);
+    EXPECT_STR(x.r.sink_failed, S("BrokenPipe"));
+    EXPECT_STR(buf_view(&x.r.out), S("a\nb\nc\n"));
+    run_send(&x.r);
+    EXPECT_EQ(s.calls, 2);
+    ran_free(&x);
+}
+
 TEST(print_of_one_list_of_strings_prints_each_on_its_own_line) {
     static Ran x;
     ran_source(&x, S("print({\"a\", \"\", \"b\\tc\"})\nprint({\"one\"})\nprint(\"after\")\n"), ran_budgets());
@@ -505,6 +574,9 @@ TEST_PART(vm, TEST_CASE(the_steps_go_to_the_builtin_script_code_called), TEST_CA
           TEST_CASE(the_call_depth_budget_names_every_call), TEST_CASE(attempt_makes_a_stop_a_value_and_the_run_goes_on),
           TEST_CASE(a_budget_is_never_caught), TEST_CASE(a_chain_grows_its_string_in_place),
           TEST_CASE(yield_keeps_what_is_reached_and_charges_the_copy), TEST_CASE(the_output_budget_writes_what_fits),
+          TEST_CASE(each_line_is_sent_as_it_is_printed_and_the_output_is_kept_whole),
+          TEST_CASE(past_the_output_budget_what_fits_waits_for_the_runs_end),
+          TEST_CASE(a_sink_that_fails_is_sent_nothing_more_and_the_run_goes_on),
           TEST_CASE(print_of_one_list_of_strings_prints_each_on_its_own_line),
           TEST_CASE(print_of_one_flat_map_prints_each_key_and_value_in_the_order_set),
           TEST_CASE(print_of_a_list_holding_a_non_string_a_nested_map_or_a_list_beside_more_still_stops),

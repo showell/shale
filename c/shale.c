@@ -605,6 +605,13 @@ static Str write_stdout(Str out) {
     return S("");
 }
 
+// The CLI's sink of a run's output (run.h's RunSink): stdout, as it is
+// printed.
+static Str stdout_sink(void *ctx, Str bytes) {
+    (void)ctx;
+    return write_stdout(bytes);
+}
+
 // Says that stdout could not be written, `shale: stdout: <error>`, after
 // whatever else is said, and gives the exit code of a run that failed: what
 // a script printed and nobody read is no finished run.
@@ -745,6 +752,7 @@ static int run_script(Out *o, Command *c, MountsItems mounts, Str mounts_from, W
     r.out.ptr = arena_alloc(&output, r.out_cap, 1);
     r.out.cap = r.out_cap;
     if (r.out.ptr == NULL) return out_of_memory(o, S("the output budget"));
+    r.sink = (RunSink){NULL, stdout_sink};
     r.args = args;
     r.args_len = args_len;
     r.steps = reader.used.steps;
@@ -804,9 +812,12 @@ static int run_script(Out *o, Command *c, MountsItems mounts, Str mounts_from, W
     host_zig_stop(&zig);
     // The run's temporary folder goes with it, unless a job may use it.
     host_confine_tmp_remove(&lh, &host_arena);
-    // A stdout that refuses the output does not end the run's work: the
-    // report, the jobs' end and the undo still come, then the failure.
-    Str out_failed = write_stdout(buf_view(&r.out));
+    // What is left of the output (a last line with no newline, or what fit
+    // the budget), before any report line. A stdout that refused the output
+    // did not end the run's work: the report, the jobs' end and the undo
+    // still come, then the failure.
+    run_send(&r);
+    Str out_failed = r.sink_failed;
     RunUsed used = {r.steps, r.reads, r.read_bytes, r.out.len};
     Names effects = {NULL, 0};
     if (c->verbose && builtin_effect_lines(&rs, a, &effects) != OK) return out_of_memory(o, S("a report"));
