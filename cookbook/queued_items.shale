@@ -8,9 +8,13 @@ const CAP = 100
 const WARN_OVER = 80
 -- ── the item's fields: one row each, in file order ────────────────────────
 --
--- Everything that varies by field is read from this table; a field of a
--- form that exists (word, int, ints, deadline, parent, blockers, holder,
--- time, title, body) is added by adding a row here, and nothing else.
+-- Everything that varies by field in the file, the list, add, update and
+-- the launch arguments is read from this table: a field of a form that
+-- exists (word, int, ints, deadline, parent, blockers, holder, time,
+-- title, body) is added there by one row. Still by hand: queue.shale's
+-- header docs, queue_self_test.shale's sample and tests, any ranking use
+-- (flags, score_of, waits_on_maintainer), and, for a new form, parse_row,
+-- field_text, field_cell and apply_arg.
 --
 --   name         the item's attribute (an `ints` row's attributes are its args)
 --   line         the file's `<line>: ` label; none for the title (the `##`
