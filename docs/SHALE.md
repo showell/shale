@@ -1277,9 +1277,11 @@ SHALE_ROOT=/a/copy/of/data shale legacy_zig/src/script/examples/topics.shale
   diff as one line, `edit p: N hunks, -O +N lines`.
   `--verbose` adds the effects, the programs run and their logs, what the
   run used, always, and every diff in full.
-- **What goes where:** the script's own output on stdout, `edit`'s
+- **What goes where:** the script's own output on stdout, written as
+  each line ends (a run that is killed or times out has shown what it
+  printed; a line with no newline goes at the run's end), `edit`'s
   one-line summary with it (it is written as the script's output, and
-  counts against `output_bytes`); on stderr the report: a stop and its
+  counts against `output_bytes`); on stderr, after all of it, the report: a stop and its
   trail, the effects, the programs run, and
   `── used:`, which is what the run took of four budgets
   (steps, reads, read bytes, output bytes) beside each budget; below it,

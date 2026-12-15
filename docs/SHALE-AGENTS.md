@@ -10,7 +10,9 @@ there to stay safe is what an agent wants on Linux too:**
   that needs more says so in a `-- budget: NAME=N ...` line among its
   opening comments, which `shale` takes and prints). A script
   that would print a megabyte stops at the output budget (64 KiB in `shale` unset)
-  and says so: its output is a bounded context cost, never a flood.
+  and says so: its output is a bounded context cost, never a flood. Each
+  line reaches stdout as it is printed, so a long run shows its progress,
+  and one killed or timed out keeps what it printed; the report comes last.
 - **A stop is one line that says where and why**, with the calls that led
   there (`called from file:line:column (in f)`), and a class: `type`,
   `index`, `file_system`, `budget reads`. No traceback to read through.
