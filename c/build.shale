@@ -250,14 +250,33 @@ function check_left_running()
   return nil
 end
 
+-- A failed program's output: its FAIL lines first (the first FAILS_FIRST
+-- of them), then the whole of it as before, so a summary cut to its head
+-- and tail never hides a failure in its middle.
+const FAILS_FIRST = 40
+function print_fails_first(out)
+  local fails = re_lines(out, "\\bFAIL\\b")
+  if #fails > 0 then
+    print("FAIL lines first, " .. #fails .. " of them (the whole output follows):")
+    for f in take(fails, FAILS_FIRST) do print(f.text) end
+    if #fails > FAILS_FIRST then print("... and " .. (#fails - FAILS_FIRST) .. " more below") end
+  end
+  print(trim(out))
+  return nil
+end
+
 -- The block `b` run (c/build/<b>.shale) with `args`; its output printed
--- unless `quiet` and it passed.
+-- unless `quiet` and it passed, a failure's FAIL lines first.
 function run_block(b, args, mounts, quiet)
   local argv = {"shale", "c/build/" .. b .. ".shale"}
   for a in args do push(argv, a) end
   local r = run(argv, {timeout_ms = 900000, tail = 2000, env = {SHALE_MOUNTS = real(mounts)}, not_re = "^── (budgets from the script's header|time: )"})
   local failed = get(r, "code", -1) ~= 0
-  if trim(r.out) ~= "" and (failed or not quiet) then print(trim(r.out)) end
+  if failed then
+    print_fails_first(r.out)
+  elseif trim(r.out) ~= "" and not quiet then
+    print(trim(r.out))
+  end
   if failed then
     -- A failing test is the likeliest to leave a process behind.
     stop_left_running()
@@ -319,7 +338,7 @@ end
 -- and its time is a phase of its own.
 if full then
   local g = run({"shale", "tests/golden.shale", "bin=" .. OUT .. "/release/shale"}, {timeout_ms = 900000, tail = 60, not_re = "^── (budgets from the script's header|time: )"})
-  print(trim(g.out))
+  if get(g, "code", -1) ~= 0 then print_fails_first(g.out) else print(trim(g.out)) end
   if get(g, "code", -1) ~= 0 then fail("the golden tests (tests/golden.shale bin=" .. OUT .. "/release/shale) failed: their output is above") end
   mkdir(OUT .. "/phases")
   local text = json_write({order = {"golden"}, phases = {golden = {programs = 1, ms = g.ms, cpu_ms = get(g, "cpu_ms", 0)}}})
