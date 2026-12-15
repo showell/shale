@@ -1,0 +1,342 @@
+-- budget: steps=400000000 reads=200000 read_bytes=200000000 output_bytes=1000000
+-- Keeps an orchestrating agent's work log: the last three days of what git
+-- can't see, so a session (or one after a compaction) gets its bearings.
+-- The repos are the product: code and decisions land on their main branch,
+-- and git log holds them; the queue (queue.shale) holds owed work; this log
+-- holds only the events neither of them shows.
+--
+--   shale cookbook:work_log.shale do=orient      (log, queue, repos, flags)
+--   shale cookbook:work_log.shale do=show
+--   shale cookbook:work_log.shale --args-stdin    (with stdin lines below)
+--       do=add
+--       kind=started                (started, dropped, deployed or box)
+--       name=nibble-f               (a short slug)
+--       text=analysis of nibble's generated f
+--       pointer=build:scratch/nibble-f/     (optional)
+--   shale cookbook:work_log.shale do=close name=nibble-f
+--   shale cookbook:work_log.shale do=repos repos=repos:kava-compiler,repos:shale
+--   shale cookbook/work_log.shale self_test=1     (from Shale's root)
+--
+-- **The kinds**, a closed list; a fifth is a deliberate change here:
+--   - started: work begun that isn't on a main branch yet (a lane, an
+--     agent's analysis, a scratch probe). It stays until it is closed or
+--     dropped, and is flagged STALE past three days: land it or drop it.
+--   - dropped: an experiment or idea let go; the text says where its lesson
+--     went (a doc, a memory, a test), or "no lesson". Its started line, if
+--     any, leaves.
+--   - deployed: what went live, from which commit, by which script.
+--   - box: a change to the machine (an install, a service, a reboot).
+-- Work that lands gets no line: `do=close` removes its started line, and
+-- the repo's git log is the record.
+--
+-- **The file** is `build:work_log/work_log.txt` (`file=` names another),
+-- written whole and committed in its own folder's git repo (made on the
+-- first write, no remote). Every write drops the lines older than three
+-- days, except open started lines:
+--
+--   # work_log repos=repos:kava-compiler repos:shale
+--   2026-12-15T15:40:00Z started nibble-f: analysis of nibble's f -> build:scratch/nibble-f/
+--
+-- **do=orient** prints the log, the queue's top items, and for each repo in
+-- the header its newest main-branch commits, worktrees and unmerged
+-- branches. Then it flags: started lines past three days, worktrees no
+-- started line names, and the build:scratch entries past three days that
+-- no log line or queue item names (prune candidates: scratch keeps the
+-- log's three days too).
+
+use("./local_main_branch.shale")
+
+const DEFAULT_FILE = "build:work_log/work_log.txt"
+const QUEUE_FILE = "build:queue/queue.txt"
+const SCRATCH = "build:scratch"
+const KINDS = {"started", "dropped", "deployed", "box"}
+const KEEP_SECONDS = 259200
+const SCRATCH_SHOWN = 12
+const QUEUE_LINE_SHOWN = 150
+const COMMAND_ARGS = {
+  add = {"kind", "name", "text", "pointer"},
+  close = {"name"},
+  show = {},
+  orient = {},
+  repos = {"repos"},
+}
+
+-- One line parsed: {time, seconds, kind, name, text, pointer}, or a stop
+-- naming the file and line.
+function parse_entry(file, n, l)
+  local m = re_find(l, "^(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ) ([a-z]+) ([a-z0-9][a-z0-9._-]*): (.+)$")
+  if m == nil then fail("work_log: " .. file .. ":" .. n .. ": not `<time> <kind> <name>: <text>[ -> <pointer>]`: " .. l) end
+  local kind = m.groups[2]
+  if not has_item(KINDS, kind) then fail("work_log: " .. file .. ":" .. n .. ": kind " .. kind .. " is not one of " .. join(KINDS, ", ")) end
+  local rest = m.groups[4]
+  local pointer = ""
+  local at = find(rest, " -> ")
+  if at ~= nil then
+    pointer = sub(rest, at + 4)
+    rest = sub(rest, 1, at - 1)
+  end
+  return {time = m.groups[1], seconds = seconds(m.groups[1]), kind = kind, name = m.groups[3], text = rest, pointer = pointer}
+end
+
+-- The file read: {repos, entries}; a missing file is an empty log.
+function read_log(file)
+  local log = {repos = {}, entries = {}}
+  if not exists(file) then return log end
+  local n = 0
+  for l in lines(read(file)) do
+    n = n + 1
+    if n == 1 then
+      local h = re_find(l, "^# work_log repos=(.*)$")
+      if h == nil then fail("work_log: " .. file .. ":1: not `# work_log repos=...`") end
+      for r in words(h.groups[1]) do push(log.repos, r) end
+    elseif l ~= "" then
+      push(log.entries, parse_entry(file, n, l))
+    end
+  end
+  return log
+end
+
+function render_entry(e)
+  local s = e.time .. " " .. e.kind .. " " .. e.name .. ": " .. e.text
+  if e.pointer ~= "" then s = s .. " -> " .. e.pointer end
+  return s
+end
+
+function is_stale(e, clock)
+  return clock - e.seconds > KEEP_SECONDS
+end
+
+-- What a write keeps: open started lines always, others for three days.
+function pruned(entries, clock)
+  local kept = {}
+  for e in entries do
+    if e.kind == "started" or not is_stale(e, clock) then push(kept, e) end
+  end
+  return kept
+end
+
+function ensure_repo(file)
+  local dir = dirname(file)
+  if dir ~= "" and not exists(dir) then mkdir(dir) end
+  if exists(path_under(dir, ".git")) then return nil end
+  local r = run({"git", "-C", real(dir), "rev-parse", "--show-toplevel"}, {timeout_ms = 30000, whole = 10000})
+  if r.code == 0 then fail("work_log: " .. file .. "'s folder is inside the git repo at " .. trim(r.out) .. ": give a file= in a folder outside it; nothing written") end
+  must(run({"git", "init", "-q", real(dir)}, {timeout_ms = 30000, whole = 10000}))
+  print("work_log: made a git repo (no remote) for " .. file)
+end
+
+function write_log(file, log, clock, msg)
+  ensure_repo(file)
+  local out = "# work_log repos=" .. join(log.repos, " ") .. "\n"
+  for e in pruned(log.entries, clock) do out = out .. render_entry(e) .. "\n" end
+  replace(file, out)
+  git_commit(dirname(file), "work_log: " .. msg, {add = {basename(file)}})
+end
+
+function open_started(log, name)
+  for e in log.entries do
+    if e.kind == "started" and e.name == name then return e end
+  end
+  return nil
+end
+
+function without_started(entries, name)
+  local kept = {}
+  for e in entries do
+    if not (e.kind == "started" and e.name == name) then push(kept, e) end
+  end
+  return kept
+end
+
+function add_entry(file, A, clock)
+  if not has_item(KINDS, A.kind) then fail("work_log: kind=" .. A.kind .. ": give one of " .. join(KINDS, ", ") .. " (a fifth kind is a change to this script)") end
+  if re_find(A.name, "^[a-z0-9][a-z0-9._-]*$") == nil then fail("work_log: name=" .. A.name .. ": give a short slug (a-z, 0-9, . _ -)") end
+  if trim(A.text) == "" or contains(A.text, " -> ") or contains(A.text, "\n") then fail("work_log: text= must be one line, without ` -> `") end
+  if contains(A.pointer, "\n") then fail("work_log: pointer= must be one line") end
+  local log = read_log(file)
+  if A.kind == "started" and open_started(log, A.name) ~= nil then fail("work_log: " .. A.name .. " is already started; close or drop it first") end
+  if A.kind == "dropped" then log.entries = without_started(log.entries, A.name) end
+  local e = {time = date(clock), seconds = clock, kind = A.kind, name = A.name, text = trim(A.text), pointer = trim(A.pointer)}
+  push(log.entries, e)
+  write_log(file, log, clock, A.kind .. " " .. A.name)
+  print("work_log: " .. render_entry(e))
+end
+
+function close_entry(file, A, clock)
+  local log = read_log(file)
+  if open_started(log, A.name) == nil then fail("work_log: no open started line named " .. A.name) end
+  log.entries = without_started(log.entries, A.name)
+  write_log(file, log, clock, "closed " .. A.name)
+  print("work_log: closed " .. A.name)
+end
+
+function set_repos(file, A, clock)
+  local log = read_log(file)
+  log.repos = {}
+  for r in split(A.repos, ",") do
+    if trim(r) ~= "" then push(log.repos, trim(r)) end
+  end
+  write_log(file, log, clock, "repos " .. join(log.repos, " "))
+  print("work_log: repos " .. join(log.repos, " "))
+end
+
+function show_log(log, clock)
+  if #log.entries == 0 then print("(no entries)") end
+  for e in log.entries do
+    local flag = ""
+    if e.kind == "started" and is_stale(e, clock) then flag = "STALE (past 3 days: land it or drop it) " end
+    if e.kind == "started" or not is_stale(e, clock) then print(flag .. render_entry(e)) end
+  end
+end
+
+-- Every word a log line or the queue file says, to judge whether a
+-- scratch folder or a worktree is named anywhere.
+function named_anywhere(log, name)
+  for e in log.entries do
+    if contains(e.pointer, name) or contains(e.text, name) or e.name == name then return true end
+  end
+  return contains(read_or(QUEUE_FILE, ""), name)
+end
+
+function print_repo(repo, log, flags)
+  local os = real(repo)
+  local main = local_main_branch(os)
+  print("")
+  print("== " .. repo .. " (" .. main.name .. ")")
+  if main.name == "" then
+    push(flags, repo .. ": no main branch: " .. main.why)
+    return nil
+  end
+  print(must(run({"git", "-C", os, "log", "--format=%h %ad %s", "--date=short", "-5", main.name}, {timeout_ms = 30000, head = 5})).out)
+  local un = must(run({"git", "-C", os, "branch", "--no-merged", main.name, "--format=%(refname:short)"}, {timeout_ms = 30000, head = 40}))
+  if trim(un.out) ~= "" then print("unmerged branches: " .. join(words(un.out), " ")) end
+  local wt = must(run({"git", "-C", os, "worktree", "list", "--porcelain"}, {timeout_ms = 30000, head = 200}))
+  local first = true
+  for l in lines(wt.out) do
+    if starts_with(l, "worktree ") then
+      local path = sub(l, 10)
+      if first then
+        first = false
+      else
+        local name = basename(path)
+        print("worktree: " .. path)
+        if open_started(log, name) == nil then push(flags, repo .. ": worktree " .. path .. " has no started line") end
+      end
+    end
+  end
+end
+
+function orient(file, clock)
+  local log = read_log(file)
+  local flags = {}
+  print("== work log (" .. file .. "), last 3 days and open started lines")
+  show_log(log, clock)
+  for e in log.entries do
+    if e.kind == "started" and is_stale(e, clock) then push(flags, "started " .. e.name .. " is past 3 days: land it or drop it") end
+  end
+  print("")
+  print("== queue")
+  local q = must(run({"shale", real("cookbook:queue.shale"), "do=list"}, {timeout_ms = 60000, head = 14, not_re = "^── "}))
+  for l in lines(q.out) do
+    if #l > QUEUE_LINE_SHOWN then l = sub(l, 1, QUEUE_LINE_SHOWN) .. " ..." end
+    print(l)
+  end
+  if #log.repos == 0 then push(flags, "the log names no repos: do=repos repos=a,b") end
+  for repo in log.repos do print_repo(repo, log, flags) end
+  if is_dir(SCRATCH) then
+    local old = {}
+    for w in walk(SCRATCH, {depth = 1}) do
+      if clock - w.modified > KEEP_SECONDS and not named_anywhere(log, basename(w.path)) then push(old, basename(w.path)) end
+    end
+    if #old > 0 then
+      local shown = join(take(old, SCRATCH_SHOWN), " ")
+      if #old > SCRATCH_SHOWN then shown = shown .. " ..." end
+      push(flags, #old .. " entries in " .. SCRATCH .. " are past 3 days and named by no log line or queue item, so they are prune candidates: " .. shown)
+    end
+  end
+  print("")
+  print("== flags")
+  if #flags == 0 then print("none") end
+  for f in flags do print("FLAG " .. f) end
+end
+
+function work_log_command(file, A, clock)
+  local cmd = A["do"]
+  if not has_key(COMMAND_ARGS, cmd) then fail("work_log: do=" .. cmd .. ": give one of add, close, show, orient, repos") end
+  for k in keys(A) do
+    if k ~= "do" and k ~= "file" and A[k] ~= "" and not has_item(COMMAND_ARGS[cmd], k) then
+      fail("work_log: do=" .. cmd .. " takes " .. join(COMMAND_ARGS[cmd], "=, ") .. "=; not " .. k .. "=")
+    end
+  end
+  if cmd == "add" then return add_entry(file, A, clock) end
+  if cmd == "close" then return close_entry(file, A, clock) end
+  if cmd == "repos" then return set_repos(file, A, clock) end
+  if cmd == "show" then return show_log(read_log(file), clock) end
+  return orient(file, clock)
+end
+
+-- The self-test: the format, the prune and the commands, on a file in a
+-- fresh scratch folder, at fixed clocks.
+function check(what, ok)
+  if not ok then fail("self-test: " .. what) end
+  print("ok " .. what)
+end
+
+function self_test()
+  -- C's full tier runs self-tests with a `scratch` mount and no `build`.
+  local parent = "build:scratch/shale-work-log"
+  if not attempt(real, "build:.").ok then parent = "scratch:shale-work-log" end
+  local dir = fresh_dir(parent, "self_test")
+  -- Inside a repo (C's full tier keeps scratch in the checkout), the first
+  -- write would refuse to nest one: make it here.
+  local inside = run({"git", "-C", real(dir), "rev-parse", "--show-toplevel"}, {timeout_ms = 30000, whole = 10000})
+  if inside.code == 0 then must(run({"git", "init", "-q", real(dir)}, {timeout_ms = 30000, whole = 10000})) end
+  local file = dir .. "/work_log.txt"
+  local t0 = seconds("2026-12-10T00:00:00Z")
+  set_repos(file, {repos = "repos:a, repos:b"}, t0)
+  check("header", read_log(file).repos[2] == "repos:b")
+  add_entry(file, {kind = "started", name = "probe", text = "a probe", pointer = "build:scratch/probe/"}, t0)
+  add_entry(file, {kind = "box", name = "binaryen", text = "installed binaryen", pointer = ""}, t0)
+  local log = read_log(file)
+  check("two entries", #log.entries == 2)
+  check("pointer parsed", log.entries[1].pointer == "build:scratch/probe/")
+  check("no pointer", log.entries[2].pointer == "")
+  check("refuses a second start", not attempt(add_entry, file, {kind = "started", name = "probe", text = "again", pointer = ""}, t0).ok)
+  check("refuses a fifth kind", not attempt(add_entry, file, {kind = "lesson", name = "x", text = "y", pointer = ""}, t0).ok)
+  check("refuses an arrow in text", not attempt(add_entry, file, {kind = "box", name = "x", text = "a -> b", pointer = ""}, t0).ok)
+  local t4 = t0 + 4 * 86400
+  add_entry(file, {kind = "deployed", name = "demo", text = "demo pages", pointer = "kava-compiler 3fe374cf"}, t4)
+  log = read_log(file)
+  check("prune keeps the open start, drops the old box line", #log.entries == 2 and log.entries[1].name == "probe" and log.entries[2].name == "demo")
+  check("the old start is stale", is_stale(log.entries[1], t4))
+  add_entry(file, {kind = "dropped", name = "probe", text = "no lesson", pointer = ""}, t4)
+  log = read_log(file)
+  check("dropped removes its start", open_started(log, "probe") == nil and #log.entries == 2)
+  add_entry(file, {kind = "started", name = "lane", text = "a lane", pointer = ""}, t4)
+  close_entry(file, {name = "lane"}, t4)
+  check("close removes the start, adds nothing", open_started(read_log(file), "lane") == nil and #read_log(file).entries == 2)
+  check("close refuses an unknown name", not attempt(close_entry, file, {name = "nothing"}, t4).ok)
+  replace(file, "# work_log repos=\n2026-12-10T00:00:00Z lesson x: y\n")
+  check("a stop names a bad kind", not attempt(read_log, file).ok)
+  remove_tree(dir)
+  print("self-test: passed")
+end
+
+function launch_args()
+  local all = {
+    file = arg("file", ""), kind = arg("kind", ""), name = arg("name", ""),
+    text = arg("text", ""), pointer = arg("pointer", ""), repos = arg("repos", ""),
+  }
+  all["do"] = arg("do", "")
+  return all
+end
+
+local self_test_arg = arg("self_test", "")
+if self_test_arg ~= "" then
+  self_test()
+else
+  local A = launch_args()
+  local file = A.file
+  if file == "" then file = DEFAULT_FILE end
+  work_log_command(file, A, now())
+end

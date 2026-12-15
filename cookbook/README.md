@@ -190,6 +190,13 @@ A door launched at the top level is the one that reads its secret: a nested
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `queued_items.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test. `use("./queued_items.shale")`
+- `work_log.shale`: keeps an orchestrating agent's work log, the last three
+  days of what git can't see (`started`, `dropped`, `deployed`, `box`), one
+  line each in `build:work_log/work_log.txt`, committed on every change.
+  `do=orient` prints the log, the queue's top items, each named repo's main
+  branch, worktrees and unmerged branches, and flags stale started lines,
+  unlogged worktrees and old scratch nothing names.
+  `shale cookbook:work_log.shale do=orient` (`--args-stdin` for an `add`)
 - `read_wants.shale`: reads back the log of shell escapes past the gate, with
   counts by kind, tag and session. `shale cookbook:read_wants.shale since=<date>`
 - `read_zulip_topic.shale`: prints a Zulip topic's newest messages.
