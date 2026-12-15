@@ -6,7 +6,55 @@
 
 const CAP = 100
 const WARN_OVER = 80
-const KINDS = {"owed", "housekeeping", "reconcile"}
+-- ── the item's fields: one row each, in file order ────────────────────────
+--
+-- Everything that varies by field is read from this table; a field of a
+-- form that exists (word, int, ints, deadline, parent, blockers, holder,
+-- time, title, body) is added by adding a row here, and nothing else.
+--
+--   name         the item's attribute (an `ints` row's attributes are its args)
+--   line         the file's `<line>: ` label; none for the title (the `##`
+--                line) and the body (the lines after `added`)
+--   form         how it parses, prints and reads from a launch
+--   words        a `word`'s allowed words; `lo`, `hi` an int's or ints' range
+--   default      present: the line is optional, written only away from the
+--                default, and refused at it (a file older than the field
+--                reads and writes back byte for byte)
+--   args         the launch values it owns, in the order add and update
+--                name them (an `ints` row owns its parts, `attention=`...)
+--   add          "required" (add needs it) or "optional" (add may take it)
+--   unset        the value a launch that leaves it out reads as: add skips
+--                an optional field given as that
+--   give         what a refused `word` launch value says to give
+--   update       update takes its args
+--   phase        the order its args are read: 1 (the default), 2 for the
+--                links, 3 for the body; add reads 1, 3, 2, since the links
+--                name the new item's id
+--   column, column_rank   its column in `list`, at its rank among the columns
+const ITEM_FIELDS = {
+  {name = "title", form = "title", args = {"title"}, add = "required", update = true},
+  {name = "kind", line = "kind", form = "word", words = {"owed", "housekeeping", "reconcile"}, args = {"kind"}, add = "required", update = true, column = "kind", column_rank = 40},
+  {name = "value", line = "value", form = "int", lo = 1, hi = 5, args = {"value"}, add = "required", update = true},
+  {name = "expense", line = "expense", form = "ints", lo = 0, hi = 5, args = {"attention", "tokens", "box"}, add = "required", update = true},
+  {name = "deadline", line = "deadline", form = "deadline", args = {"deadline_hours"}, add = "required", update = true, column = "deadline", column_rank = 60},
+  {name = "parent", line = "parent", form = "parent", args = {"parent"}, add = "optional", unset = "none", update = true, phase = 2},
+  {name = "blocked_by", line = "blocked-by", form = "blockers", args = {"blocked_by"}, add = "optional", unset = "", update = true, phase = 2, column = "blocked_by", column_rank = 80},
+  {name = "priority", line = "priority", form = "word", words = {"high"}, default = "normal", unset = "normal", give = "high or normal", args = {"priority"}, add = "optional", update = true, column = "priority", column_rank = 20},
+  {name = "holder", line = "holder", form = "holder", default = "", unset = "none", args = {"holder"}, add = "optional", update = true, column = "holder", column_rank = 50},
+  {name = "added", line = "added", form = "time"},
+  {name = "body", form = "body", args = {"body"}, add = "optional", unset = "", update = true, phase = 3},
+}
+
+-- The columns of `list` that are no field's: their ranks.
+const LIST_COMPUTED_COLUMNS = {id = 10, score = 30, flags = 70, title = 90}
+
+-- The kinds an item can be.
+function kind_words()
+  for row in ITEM_FIELDS do
+    if row.name == "kind" then return row.words end
+  end
+  fail("queue: the field table has no kind")
+end
 
 -- The ranking's weights, in tenths: `base` is the 1 of "1 + ...".
 const WEIGHTS = {
@@ -168,14 +216,72 @@ function holder_problem(h)
   return "give me, maintainer, or agent:<lane> (a lane is lowercase letters, digits, `.`, `_` and `-`, at most " .. MAX_LANE .. ")"
 end
 
-function parse_expense(file, n, s, it)
+-- `<part>=<n>` for each part, as the expense line's shape reads.
+function ints_shape(row)
+  local out = {}
+  for part in row.args do push(out, part .. "=<" .. row.lo .. "-" .. row.hi .. ">") end
+  return join(out, " ")
+end
+
+-- An `ints` row's line: `<part>=<n>` for each part, each in range.
+function parse_ints(file, n, s, row, it)
   local w = split(s, " ")
-  if #w ~= 3 or not starts_with(w[1], "attention=") or not starts_with(w[2], "tokens=") or not starts_with(w[3], "box=") then
-    q_fail(file, n, "expense is `" .. s .. "`, not `attention=<0-5> tokens=<0-5> box=<0-5>`")
+  local ok = #w == #row.args
+  if ok then
+    for i = 1, #row.args do
+      if not starts_with(w[i], row.args[i] .. "=") then ok = false end
+    end
   end
-  it.attention = parse_bounded(file, n, sub(w[1], 11), 0, 5, "attention")
-  it.tokens = parse_bounded(file, n, sub(w[2], 8), 0, 5, "tokens")
-  it.box = parse_bounded(file, n, sub(w[3], 5), 0, 5, "box")
+  if not ok then q_fail(file, n, row.name .. " is `" .. s .. "`, not `" .. ints_shape(row) .. "`") end
+  for i = 1, #row.args do
+    it[row.args[i]] = parse_bounded(file, n, sub(w[i], #row.args[i] + 2), row.lo, row.hi, row.args[i])
+  end
+end
+
+-- One field's line at `n` read into `it`: the line after it. An optional
+-- line (a row with a default) that is not there leaves the default.
+function parse_row(file, rows, n, row, it)
+  local optional = has_key(row, "default")
+  if optional then
+    it[row.name] = row.default
+    if not has_field(rows, n, row.line) then return n end
+  end
+  local v = field_value(file, rows, n, row.line)
+  local f = row.form
+  if f == "word" then
+    if not has_item(row.words, v) then
+      if optional then
+        q_fail(file, n, row.name .. " is `" .. v .. "`, not " .. join(row.words, " or ") .. " (" .. row.default .. " is the default: leave the line out)")
+      end
+      q_fail(file, n, row.name .. " is `" .. v .. "`, not one of " .. join(row.words, ", "))
+    end
+    it[row.name] = v
+  elseif f == "int" then
+    it[row.name] = parse_bounded(file, n, v, row.lo, row.hi, row.name)
+  elseif f == "ints" then
+    parse_ints(file, n, v, row, it)
+  elseif f == "deadline" then
+    it.deadline = 0
+    if v ~= "none" then it.deadline = parse_time(file, n, v) end
+  elseif f == "parent" then
+    it.parent = ""
+    it.parent_line = n
+    if v ~= "none" then
+      if not is_id(v) then q_fail(file, n, "parent `" .. v .. "` is no id like q12 (or `none`)") end
+      it.parent = v
+    end
+  elseif f == "blockers" then
+    parse_blockers(file, n, v, it)
+    it.blocked_line = n
+  elseif f == "holder" then
+    local why = holder_problem(v)
+    if v == "none" then why = "none is the default: leave the line out" end
+    if why ~= "" then q_fail(file, n, "holder is `" .. v .. "`: " .. why) end
+    it.holder = v
+  else
+    it.added = parse_time(file, n, v)
+  end
+  return n + 1
 end
 
 -- The item whose `## ` line is line `i`; `{item, after}`, `after` the line
@@ -190,46 +296,9 @@ function parse_item(file, rows, i)
   if not is_id(it.id) then q_fail(file, i, "`" .. it.id .. "` is no id like q12") end
   if it.title == "" or trim(it.title) ~= it.title then q_fail(file, i, "the title is empty or has spaces at an end") end
   local n = i + 1
-  it.kind = field_value(file, rows, n, "kind")
-  if not has_item(KINDS, it.kind) then q_fail(file, n, "kind is `" .. it.kind .. "`, not one of " .. join(KINDS, ", ")) end
-  n = n + 1
-  it.value = parse_bounded(file, n, field_value(file, rows, n, "value"), 1, 5, "value")
-  n = n + 1
-  parse_expense(file, n, field_value(file, rows, n, "expense"), it)
-  n = n + 1
-  local d = field_value(file, rows, n, "deadline")
-  it.deadline = 0
-  if d ~= "none" then it.deadline = parse_time(file, n, d) end
-  n = n + 1
-  local p = field_value(file, rows, n, "parent")
-  it.parent = ""
-  it.parent_line = n
-  if p ~= "none" then
-    if not is_id(p) then q_fail(file, n, "parent `" .. p .. "` is no id like q12 (or `none`)") end
-    it.parent = p
+  for row in ITEM_FIELDS do
+    if has_key(row, "line") then n = parse_row(file, rows, n, row, it) end
   end
-  n = n + 1
-  parse_blockers(file, n, field_value(file, rows, n, "blocked-by"), it)
-  it.blocked_line = n
-  n = n + 1
-  it.priority = "normal"
-  if has_field(rows, n, "priority") then
-    local pr = field_value(file, rows, n, "priority")
-    if pr ~= "high" then q_fail(file, n, "priority is `" .. pr .. "`, not high (normal is the default: leave the line out)") end
-    it.priority = pr
-    n = n + 1
-  end
-  it.holder = ""
-  if has_field(rows, n, "holder") then
-    local h = field_value(file, rows, n, "holder")
-    local why = holder_problem(h)
-    if h == "none" then why = "none is the default: leave the line out" end
-    if why ~= "" then q_fail(file, n, "holder is `" .. h .. "`: " .. why) end
-    it.holder = h
-    n = n + 1
-  end
-  it.added = parse_time(file, n, field_value(file, rows, n, "added"))
-  n = n + 1
   while n <= #rows and rows[n] ~= "" do
     push(it.body, rows[n])
     n = n + 1
@@ -314,19 +383,31 @@ function load_queue(file)
   return parse_queue(file, text)
 end
 
+-- The text after `<line>: ` for a row's field.
+function field_text(row, it)
+  local f = row.form
+  if f == "ints" then
+    local out = {}
+    for part in row.args do push(out, part .. "=" .. it[part]) end
+    return join(out, " ")
+  end
+  if f == "deadline" then return time_text(it.deadline) end
+  if f == "parent" then
+    if it.parent == "" then return "none" end
+    return it.parent
+  end
+  if f == "blockers" then return blockers_text(it) end
+  if f == "time" then return date(it.added) end
+  return "" .. it[row.name]
+end
+
 function item_lines(it)
   local out = {"## " .. it.id .. " " .. it.title}
-  push(out, "kind: " .. it.kind)
-  push(out, "value: " .. it.value)
-  push(out, "expense: attention=" .. it.attention .. " tokens=" .. it.tokens .. " box=" .. it.box)
-  push(out, "deadline: " .. time_text(it.deadline))
-  local p = it.parent
-  if p == "" then p = "none" end
-  push(out, "parent: " .. p)
-  push(out, "blocked-by: " .. blockers_text(it))
-  if it.priority == "high" then push(out, "priority: high") end
-  if it.holder ~= "" then push(out, "holder: " .. it.holder) end
-  push(out, "added: " .. date(it.added))
+  for row in ITEM_FIELDS do
+    if has_key(row, "line") and not (has_key(row, "default") and it[row.name] == row.default) then
+      push(out, row.line .. ": " .. field_text(row, it))
+    end
+  end
   for b in it.body do push(out, b) end
   return out
 end
@@ -443,6 +524,37 @@ function waits_on_maintainer(it)
   return it.kind == "owed" or it.holder == "maintainer"
 end
 
+-- The `list` columns, left to right: the computed ones and the fields'
+-- by rank.
+function list_columns()
+  local by_rank = {}
+  for c in keys(LIST_COMPUTED_COLUMNS) do by_rank[tostring(LIST_COMPUTED_COLUMNS[c])] = c end
+  for row in ITEM_FIELDS do
+    if has_key(row, "column") then by_rank[tostring(row.column_rank)] = row.column end
+  end
+  local out = {}
+  for r = 1, 99 do
+    local at = tostring(r)
+    if has_key(by_rank, at) then push(out, by_rank[at]) end
+  end
+  return out
+end
+
+-- A field's cell in `list`: an optional word is shown upper-case, blank at
+-- its default.
+function field_cell(row, it)
+  if row.form == "word" and has_key(row, "default") then
+    if it[row.name] == row.default then return "" end
+    return upper(it[row.name])
+  end
+  if row.form == "deadline" then return time_text(it.deadline) end
+  if row.form == "blockers" then
+    if is_blocked(it) then return blockers_text(it) end
+    return ""
+  end
+  return it[row.name]
+end
+
 -- The ranked table; `mine` hides the items waiting on the maintainer.
 function print_list(q, t, mine)
   local rows = {}
@@ -455,15 +567,15 @@ function print_list(q, t, mine)
       hidden = hidden + 1
       continue
     end
-    local pr = ""
-    if it.priority == "high" then pr = "HIGH" end
-    local waits = ""
-    if is_blocked(it) then waits = blockers_text(it) end
-    push(rows, {id = it.id, priority = pr, score = score_text(r.score), kind = it.kind, holder = it.holder, deadline = time_text(it.deadline), flags = flags(it, t), blocked_by = waits, title = it.title})
+    local cells = {id = it.id, score = score_text(r.score), flags = flags(it, t), title = it.title}
+    for row in ITEM_FIELDS do
+      if has_key(row, "column") then cells[row.column] = field_cell(row, it) end
+    end
+    push(rows, cells)
   end
-  if #rows > 0 then print(table(rows, {"id", "priority", "score", "kind", "holder", "deadline", "flags", "blocked_by", "title"})) end
+  if #rows > 0 then print(table(rows, list_columns())) end
   local counts = {}
-  for k in KINDS do push(counts, k .. " " .. get(by_kind, k, 0)) end
+  for k in kind_words() do push(counts, k .. " " .. get(by_kind, k, 0)) end
   if mine then print("queue: mine=1 hides " .. hidden .. " waiting on the maintainer (owed, or held by the maintainer)") end
   print("queue: " .. #q.items .. " open of " .. CAP .. " (" .. join(counts, ", ") .. "); " .. mode_line(q, t))
 end
@@ -535,17 +647,14 @@ function arg_title(A)
   return s
 end
 
-function arg_kind(A)
-  local k = get(A, "kind", "")
-  if not has_item(KINDS, k) then fail("queue: kind=" .. k .. ": give one of " .. join(KINDS, ", ")) end
-  return k
-end
-
--- `high`, or `normal` (the default, when `priority=` is not given).
-function arg_priority(A)
-  local p = get(A, "priority", "normal")
-  if p ~= "high" and p ~= "normal" then fail("queue: priority=" .. p .. ": give high or normal") end
-  return p
+-- A `word` field's launch value: one of its words, or its default (which is
+-- also what a launch that leaves it out reads as).
+function arg_word(A, row)
+  local arg = row.args[1]
+  local v = get(A, arg, get(row, "unset", ""))
+  local given = get(row, "give", "one of " .. join(row.words, ", "))
+  if not has_item(row.words, v) and not (has_key(row, "default") and v == row.default) then fail("queue: " .. arg .. "=" .. v .. ": give " .. given) end
+  return v
 end
 
 -- The holder, "" for `none` or when `holder=` is not given.
@@ -605,10 +714,88 @@ function cap_remedies(q, t)
   return join(out, "\n")
 end
 
+-- The launch values `cmd` (add or update) takes, in the table's order.
+function field_args(cmd)
+  local out = {}
+  for row in ITEM_FIELDS do
+    if has_key(row, "args") and has_key(row, cmd) then
+      for a in row.args do push(out, a) end
+    end
+  end
+  return out
+end
+
+-- The text of add's refusal when a required value is missing: every
+-- value it takes, the optional ones last.
+function add_takes()
+  local need = {}
+  local may = {}
+  for row in ITEM_FIELDS do
+    if get(row, "add", "") == "required" then
+      for a in row.args do push(need, a) end
+    elseif get(row, "add", "") == "optional" then
+      for a in row.args do push(may, a) end
+    end
+  end
+  local tail = may[#may]
+  if #may > 1 then tail = join(take(may, #may - 1), ", ") .. " and " .. may[#may] end
+  return join(need, ", ") .. "; " .. tail .. " optional"
+end
+
+-- One launch value read into the item, by its field's form. `id` is the
+-- item's, which a link may not name.
+function apply_arg(q, A, t, it, row, arg)
+  local f = row.form
+  if f == "title" then
+    it.title = arg_title(A)
+  elseif f == "word" then
+    it[row.name] = arg_word(A, row)
+  elseif f == "int" or f == "ints" then
+    it[arg] = arg_int(A, arg, row.lo, row.hi)
+  elseif f == "deadline" then
+    it.deadline = arg_deadline(A, t)
+  elseif f == "holder" then
+    it.holder = arg_holder(A)
+  elseif f == "parent" then
+    it.parent = ""
+    local p = arg_ids(q, A, "parent", it.id)
+    if #p > 1 then fail("queue: parent= names one item") end
+    if #p == 1 then it.parent = p[1] end
+  elseif f == "blockers" then
+    local b = arg_blockers(q, A, it.id)
+    it.blocked_by = b.ids
+    it.condition = b.condition
+  else
+    it.body = arg_body(A)
+  end
+end
+
+-- Reads the launch values of the rows in `phase`: the ones add takes (every
+-- required one, and an optional one not left at its unset value), or, for
+-- update, the ones given.
+function apply_phase(q, A, t, it, phase, adding)
+  for row in ITEM_FIELDS do
+    if get(row, "phase", 1) == phase and has_key(row, "args") then
+      for arg in row.args do
+        if adding then
+          local how = get(row, "add", "")
+          if how == "required" or (how == "optional" and get(A, arg, row.unset) ~= row.unset) then apply_arg(q, A, t, it, row, arg) end
+        elseif get(row, "update", false) and has_key(A, arg) then
+          apply_arg(q, A, t, it, row, arg)
+        end
+      end
+    end
+  end
+end
+
 -- The new item's id; stops past the cap with the remedies.
 function add_item(q, A, t)
-  for need in {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours"} do
-    if get(A, need, "") == "" then fail("queue: add needs " .. need .. "= (title, kind, value, attention, tokens, box, deadline_hours; parent, blocked_by, priority, holder and body optional)") end
+  for row in ITEM_FIELDS do
+    if get(row, "add", "") == "required" then
+      for need in row.args do
+        if get(A, need, "") == "" then fail("queue: add needs " .. need .. "= (" .. add_takes() .. ")") end
+      end
+    end
   end
   if #q.items >= CAP then
     print(cap_remedies(q, t))
@@ -616,17 +803,11 @@ function add_item(q, A, t)
   end
   if q.next >= MAX_NEXT then fail("queue: the ids are used up (next=" .. q.next .. ", the most the header holds is " .. MAX_NEXT .. "); nothing added") end
   local id = "q" .. q.next
-  local it = {id = id, title = arg_title(A), kind = arg_kind(A), value = arg_int(A, "value", 1, 5), attention = arg_int(A, "attention", 0, 5), tokens = arg_int(A, "tokens", 0, 5), box = arg_int(A, "box", 0, 5), deadline = arg_deadline(A, t), parent = "", blocked_by = {}, condition = "", priority = arg_priority(A), holder = arg_holder(A), added = t, body = arg_body(A), line = 0, parent_line = 0, blocked_line = 0}
-  if get(A, "parent", "none") ~= "none" then
-    local p = arg_ids(q, A, "parent", id)
-    if #p ~= 1 then fail("queue: parent= names one item") end
-    it.parent = p[1]
+  local it = {id = id, added = t, parent = "", blocked_by = {}, condition = "", body = {}, line = 0, parent_line = 0, blocked_line = 0}
+  for row in ITEM_FIELDS do
+    if has_key(row, "default") then it[row.name] = row.default end
   end
-  if get(A, "blocked_by", "") ~= "" then
-    local b = arg_blockers(q, A, id)
-    it.blocked_by = b.ids
-    it.condition = b.condition
-  end
+  for phase in {1, 3, 2} do apply_phase(q, A, t, it, phase, true) end
   push(q.items, it)
   q.next = q.next + 1
   return id
@@ -644,28 +825,7 @@ end
 function update_item(file, q, A, t)
   local it = find_item(q, get(A, "id", ""))
   local changed = {}
-  if has_key(A, "title") then it.title = arg_title(A) end
-  if has_key(A, "kind") then it.kind = arg_kind(A) end
-  for f in {"value", "attention", "tokens", "box"} do
-    local lo = 0
-    if f == "value" then lo = 1 end
-    if has_key(A, f) then it[f] = arg_int(A, f, lo, 5) end
-  end
-  if has_key(A, "deadline_hours") then it.deadline = arg_deadline(A, t) end
-  if has_key(A, "priority") then it.priority = arg_priority(A) end
-  if has_key(A, "holder") then it.holder = arg_holder(A) end
-  if has_key(A, "parent") then
-    it.parent = ""
-    local p = arg_ids(q, A, "parent", it.id)
-    if #p > 1 then fail("queue: parent= names one item") end
-    if #p == 1 then it.parent = p[1] end
-  end
-  if has_key(A, "blocked_by") then
-    local b = arg_blockers(q, A, it.id)
-    it.blocked_by = b.ids
-    it.condition = b.condition
-  end
-  if has_key(A, "body") then it.body = arg_body(A) end
+  for phase in {1, 2, 3} do apply_phase(q, A, t, it, phase, false) end
   for k in keys(A) do
     if k ~= "id" and k ~= "do" and k ~= "file" then push(changed, k) end
   end

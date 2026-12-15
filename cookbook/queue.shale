@@ -147,26 +147,32 @@
 -- lock constants) in cookbook/queue_lock.shale, since one file passed
 -- Shale's 64 KiB source budget; the write and the commands live here. The
 -- self-test is its own script, cookbook/queue_self_test.shale, which
--- `self_test=1` runs as a child.
+-- `self_test=1` runs as a child. An item's fields are one table in
+-- queued_items.shale (ITEM_FIELDS): the file's lines, the launch values and
+-- the `list` columns all read it.
 
 use("./queued_items.shale")
 use("./queue_lock.shale")
 
 const DEFAULT_FILE = "build:queue/queue.txt"
-const FIELDS = {"kind", "value", "expense", "deadline", "parent", "blocked-by", "added"}
 
--- Which launch values each command takes, beside `do` and `file`.
-const COMMAND_ARGS = {
-  add = {"title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "holder", "body"},
-  owe = {"what"},
-  update = {"id", "title", "kind", "value", "attention", "tokens", "box", "deadline_hours", "parent", "blocked_by", "priority", "holder", "body"},
-  done = {"id", "force"},
-  link = {"id", "blocked_by"},
-  list = {"mine"},
-  next = {},
-  show = {"id"},
-  mode = {"mode", "hours"},
-}
+-- Which launch values each command takes, beside `do` and `file`: add's and
+-- update's are the field table's (queued_items.shale).
+function command_args()
+  local m = {
+    owe = {"what"},
+    done = {"id", "force"},
+    link = {"id", "blocked_by"},
+    list = {"mine"},
+    next = {},
+    show = {"id"},
+    mode = {"mode", "hours"},
+  }
+  m["add"] = field_args("add")
+  m["update"] = {"id"}
+  for a in field_args("update") do push(m["update"], a) end
+  return m
+end
 
 -- ── the lock and the write ────────────────────────────────────────────────
 
@@ -267,10 +273,11 @@ end
 -- One command, `A` its launch values.
 function queue_command(file, A, t)
   local cmd = get(A, "do", "")
-  if not has_key(COMMAND_ARGS, cmd) then fail("queue: do=" .. cmd .. ": give one of add, owe, update, done, link, list, next, show, mode") end
+  local takes = command_args()
+  if not has_key(takes, cmd) then fail("queue: do=" .. cmd .. ": give one of add, owe, update, done, link, list, next, show, mode") end
   for k in keys(A) do
-    if k ~= "do" and k ~= "file" and not has_item(COMMAND_ARGS[cmd], k) then
-      fail("queue: do=" .. cmd .. " takes " .. join(COMMAND_ARGS[cmd], "=, ") .. "=; not " .. k .. "=")
+    if k ~= "do" and k ~= "file" and not has_item(takes[cmd], k) then
+      fail("queue: do=" .. cmd .. " takes " .. join(takes[cmd], "=, ") .. "=; not " .. k .. "=")
     end
   end
   if cmd == "mode" and has_key(A, "hours") and not has_key(A, "mode") then fail("queue: do=mode hours= needs mode=sleeping") end
@@ -294,19 +301,25 @@ function queue_command(file, A, t)
   return change_locked(file, cmd, A, t)
 end
 
--- The launch's values that were given, by name.
+-- The launch's values that were given, by name: the table's, and the
+-- commands' own.
 function launch_args()
-  local all = {
-    file = arg("file", ""), title = arg("title", ""), kind = arg("kind", ""),
-    value = arg("value", ""), attention = arg("attention", ""), tokens = arg("tokens", ""), box = arg("box", ""),
-    deadline_hours = arg("deadline_hours", ""), parent = arg("parent", ""), blocked_by = arg("blocked_by", ""),
-    body = arg("body", ""), id = arg("id", ""), force = arg("force", ""), mode = arg("mode", ""), hours = arg("hours", ""),
-    what = arg("what", ""), priority = arg("priority", ""), holder = arg("holder", ""), mine = arg("mine", ""),
-  }
-  all["do"] = arg("do", "")
+  local names = {"file"}
+  for row in ITEM_FIELDS do
+    if has_key(row, "args") then
+      for a in row.args do push(names, a) end
+    end
+  end
+  for n in {"id", "force", "mode", "hours", "what", "mine", "do"} do push(names, n) end
+  local all = {}
+  for n in names do all[n] = arg(n, "") end
   local A = {}
   for n in arg_names() do
-    if has_key(all, n) then A[n] = all[n] end
+    if has_key(all, n) then
+      A[n] = all[n]
+    elseif n ~= "self_test" then
+      fail("queue: " .. n .. "= is given, and the recipe takes no such value: it takes " .. join(names, ", ") .. ", self_test")
+    end
   end
   return A
 end
