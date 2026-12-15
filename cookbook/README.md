@@ -190,6 +190,8 @@ A door launched at the top level is the one that reads its secret: a nested
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `queued_items.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test. `use("./queued_items.shale")`
+- `queue_lock.shale` (library): `queue.shale`'s file lock. `use("./queue_lock.shale")`
+- `queue_self_test.shale`: `queue.shale`'s self-test (`queue.shale self_test=1` runs it)
 - `work_log.shale`: keeps an orchestrating agent's work log, the last three
   days of what git can't see (`started`, `dropped`, `deployed`, `box`), one
   line each in `build:work_log/work_log.txt`, committed on every change.
