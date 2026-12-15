@@ -110,6 +110,33 @@ function check_stdout_failed(t, build)
   return #cases
 end
 
+-- The C `shale` under `build`, its output streamed: a run that prints a
+-- line and then waits has that line in its log while it still runs, and
+-- the log ends the same as the run's whole output. Gives how many runs.
+function check_streaming(t, build)
+  local dir = OUT .. "/command/streaming"
+  if exists(dir) then remove_tree(dir) end
+  mkdir(dir .. "/root")
+  local env = {SHALE_PRELUDE = "", SHALE_MOUNTS = real(OUT .. "/command/mounts")}
+  local log = dir .. "/run.log"
+  local src = "print(\"ready\")\nlocal n = 0\nwhile not exists(\"go\") and n < 500 do\n  sleep(20)\n  n = n + 1\nend\nprint(\"done\")\n"
+  local job = job_start({real(OUT .. "/" .. build .. "/shale"), "-e", src}, {log = log, cwd = dir .. "/root", env = env, want = WANT})
+  local seen = job_wait(job, {timeout_ms = 10000, contains = "ready\n"})
+  local before = read(log)
+  local alive = job_alive(job)
+  create(dir .. "/root/go", "")
+  local w = job_wait(job, {timeout_ms = 20000})
+  if seen.ended ~= "found" or not alive or before ~= "ready\n" then
+    fail("`" .. build .. "`'s shale held its printed line back: waiting for it ended " .. seen.ended .. ", the run alive " .. tostring(alive) .. ", its log:\n" .. before)
+  end
+  local after = read(log)
+  if w.ended ~= "exited" or get(w, "code", -1) ~= 0 or after ~= "ready\ndone\n" then
+    fail("`" .. build .. "`'s streamed run ended " .. w.ended .. " (" .. get(w, "code", -1) .. ") and its log is:\n" .. after)
+  end
+  remove_tree(dir)
+  return 1
+end
+
 -- The usage `--help` prints, its docs line and its CPUs' lines, as the
 -- golden case cli-help froze them (tests/golden/cli-help/expected/1.out):
 -- {usage, head, docs}, `docs` the docs line and the CPUs'. The rest of that
@@ -194,7 +221,8 @@ function command_block(t)
     check_command(t, b)
     local helps = check_help(t, b)
     local failed = check_stdout_failed(t, b)
-    print("command " .. b .. ": c/out/" .. b .. "/shale built; its --check holds a script that parses, one that stops and one past the source budget; " .. helps .. " --help runs held to their expected text, --version to its mode and --secrets off a terminal to its refusal; " .. failed .. " runs whose stdout refuses its writes exit 1 and say so")
+    local streamed = check_streaming(t, b)
+    print("command " .. b .. ": c/out/" .. b .. "/shale built; its --check holds a script that parses, one that stops and one past the source budget; " .. helps .. " --help runs held to their expected text, --version to its mode and --secrets off a terminal to its refusal; " .. failed .. " runs whose stdout refuses its writes exit 1 and say so; " .. streamed .. " run's printed line is in its log while it runs")
   end
   if not t.full then return nil end
   run_plants(t, "parse plants", PARSE_PLANTS)
