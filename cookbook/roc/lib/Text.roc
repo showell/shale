@@ -116,6 +116,33 @@ Text := [].{
 			"${folder}/${name}"
 		}
 
+	## A short folder name for a long text such as a path: its letters and
+	## digits kept and the rest made underscores, for its last 40 bytes, then
+	## two checksums of the whole text. Two paths that end alike still get two
+	## names, and no name nears a file system's limit on one name's length
+	## (255 bytes).
+	short_name : Str -> Str
+	short_name = |text| {
+		bytes = text.to_utf8()
+		is_kept = |byte| Text.is_capital(byte) or Text.is_small_letter(byte) or Text.is_digit(byte)
+		safe = bytes.map(|byte| if is_kept(byte) { byte } else { '_' })
+		cut = if safe.len() > 40 {
+			safe.len() - 40
+		} else {
+			0
+		}
+		tail = Str.from_utf8_lossy(safe.sublist({ start: cut, len: 40 }))
+		$first : U64
+		var $first = 5381
+		$second : U64
+		var $second = 7
+		for byte in bytes {
+			$first = ($first * 33 + byte.to_u64()) % 4294967291
+			$second = ($second * 31 + byte.to_u64()) % 4294967279
+		}
+		"${tail}_${$first.to_str()}_${$second.to_str()}"
+	}
+
 	## A name's words, lowercased: split at its underscores and before each
 	## capital that follows a letter or digit, so `TiltStep` and `tilt_step`
 	## both give `tilt` and `step` (cookbook/roc/declared.shale's

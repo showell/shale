@@ -26,13 +26,14 @@ Rewrite := [].{
 	max_passes = 8
 
 	## The work copy of folder `dir`: the self-test's is a name of its own,
-	## any other's is named for the folder's OS path.
+	## any other's is named for the folder's OS path, cut to a short name
+	## (Text.short_name), since a checkout's path can be long.
 	work_of! : Str, { self_test : Bool, work_base : Str } => Str
 	work_of! = |dir, given|
 		if given.self_test {
 			Text.path_under(given.work_base, "roc_commas_work/self_test")
 		} else {
-			named = Shale.re_replace!(Shale.real!(dir), "[^A-Za-z0-9]", "_")
+			named = Text.short_name(Shale.real!(dir))
 			Text.path_under(given.work_base, "roc_commas_work/${named}")
 		}
 
