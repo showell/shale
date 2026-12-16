@@ -125,6 +125,9 @@ says what to write:
 - **One value at a time:** no `local a, b = ...`, no multiple assignment, no
   multiple returns (return a list or a map).
 - **Integers only:** `/` and float literals are refused; `//` divides.
+- **String escapes** are only `\n`, `\t`, `\r`, `\0`, `\xHH`, `\\`, `\"` and
+  `\'`; any other (`\$`, `\(`) stops the run. Inside a heredoc a shell
+  command's `$` needs no escape.
 - **Long strings are `[=[ ... ]=]`**; Lua's `[[ ... ]]` is refused.
 - **Patterns are regular expressions**, not Lua's `%d` (`"\\d+"`). `grep` is
   a literal, so `grep(p, "%(")` finds nothing and doesn't complain.
@@ -143,6 +146,10 @@ The ones agents use:
 - `scratch:` the session's temporary files (`fresh_dir("scratch:", "x")`)
 - `cookbook:` Shale's recipes and libraries
 - `memory:` the memory folder
+
+Every part of a path is a name: `./x` stops the run (`.` is not a name);
+write `x`, and for a folder that may be the root, build the path without a
+leading `./`.
 
 Refused: an absolute path (`/etc/x`; when a mount holds it, the stop
 names the `name:path` to write), `..`, any symbolic link, a secrets mount's files, and a write
