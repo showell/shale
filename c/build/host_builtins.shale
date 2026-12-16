@@ -21,7 +21,7 @@ use("build:lib.shale")
 -- faults below planted in a copy of c/ (`run_plants`), each caught by its
 -- `aim` tests.
 
-const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 17, ["c/tests/host_builtins/test_run_guards.c"] = 30, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
+const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 17, ["c/tests/host_builtins/test_run_guards.c"] = 31, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
 const HOST_BUILTINS_PLANTS = {
   -- `run`'s `cpus`: the set given, and each refusal.
   {name = "a program is not put on its cpus", file = "spawn_child.c", dir = "host", caught_by = "host_builtins/test_host_run",

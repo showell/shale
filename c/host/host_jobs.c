@@ -266,6 +266,7 @@ static STATUS_MUST_USE Status host_job_start(Host *h, Run *r, Pos pos, ConstValu
     }
     SpawnStrs argv = {NULL, 0};
     TRY(host_argv_arg(r, pos, S("job_start"), &at(args, 0), &argv));
+    TRY(host_refuse_mount_args(h, r, pos, S("job_start"), argv));
     HostJobOpts o;
     TRY(host_job_opts(r, pos, &at(args, 1), &o));
     TRY(run_charge(r, pos, argv.len));

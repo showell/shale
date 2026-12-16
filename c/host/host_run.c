@@ -479,6 +479,29 @@ static STATUS_MUST_USE Status host_argv_arg(Run *r, Pos pos, Str who, const Valu
     return OK;
 }
 
+// Stops `run` or `job_start` (`who`) at an argument that starts with one of
+// the script's mounts and a `:` (`build:x/y.wasm`). The program is handed the
+// text as it is and fails on its own ENOENT, naming a path that is no file;
+// `real("build:x/y.wasm")` is the path it can open. Not a mount's name
+// (`HEAD:path`, `user@host:path`, `a:b`): left alone. A secrets mount has no
+// real path, so its name is left alone as well. There is no way to pass
+// such an argument as it is: a program argument that begins with a mount's
+// name and a colon, and is not a path there, is vanishingly rare, and
+// `real` or a different spelling reaches it.
+static STATUS_MUST_USE Status host_refuse_mount_args(const Host *h, Run *r, Pos pos, Str who, SpawnStrs argv) {
+    for (size_t i = 1; i < argv.len; i++) { // argv[0] has guards of its own
+        Str a = at(argv, i).s;
+        for (size_t k = 0; k < h->paths.mounts.len; k++) {
+            const Mount *m = &at(h->paths.mounts, k);
+            if (m->secrets) continue;
+            if (a.len <= m->name.len || !str_starts_with(a, m->name) || str_byte(a, m->name.len) != ':') continue;
+            return host_fail(r, pos, CLASS_ARGUMENT, S("`{s}`: argument {d}, \"{s}\", starts with the mount `{s}:`, which a program cannot open: pass real(\"{s}\")"),
+                             MESSAGE_ARGS(MESSAGE_FROM_HOST(who), MESSAGE_FROM_HOST(run_unum(r, i + 1)), MESSAGE_FROM_SCRIPT(a), MESSAGE_FROM_HOST(m->name), MESSAGE_FROM_SCRIPT(a)));
+        }
+    }
+    return OK;
+}
+
 // The argv as one line, its parts by spaces: the time line's and the
 // records' name for a program.
 static STATUS_MUST_USE Status host_argv_joined(Run *r, Pos pos, SpawnStrs argv, Str *out) {
@@ -775,6 +798,7 @@ static STATUS_MUST_USE Status host_run_program(Host *h, Run *r, Pos pos, ConstVa
     }
     SpawnStrs argv = {NULL, 0};
     TRY(host_argv_arg(r, pos, S("run"), &at(args, 0), &argv));
+    TRY(host_refuse_mount_args(h, r, pos, S("run"), argv));
     RunOpts o;
     TRY(host_read_opts(r, pos, &at(args, 1), &o));
     TRY(run_charge(r, pos, argv.len));
