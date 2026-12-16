@@ -29,7 +29,7 @@ TEST(every_way_out_of_the_root_is_refused_before_the_file_system_is_asked) {
     } Escape;
     static const Escape escapes[] = {
         {"read", "../auth/secret", false}, {"read", "chat/../../auth/secret", false}, {"read", "/etc/passwd", false},
-        {"read", "./top.txt", false}, {"read", "chat//a.md", false}, {"read", "chat/", false}, {"ls", "..", true},
+        {"read", "../top.txt", false}, {"read", "./chat//a.md", false}, {"read", "chat/./", false}, {"read", "./..", false}, {"read", "chat//a.md", false}, {"read", "chat/", false}, {"ls", "..", true},
         {"remove_tree", "", false}, {"remove", "", false}, {"replace", "", false}, {"mkdir", "", false},
         {"append", "../auth/secret", false}, {"remove_tree", "..", false}, {"remove", "../auth/secret", false},
         {"read", "", false}, {"read", "a\\b", false}, {"read", "chat/a.md:x", false},
@@ -47,9 +47,24 @@ TEST(every_way_out_of_the_root_is_refused_before_the_file_system_is_asked) {
     CheckedPath p;
     EXPECT(fixture_said(&f, path_arg(&f.run, fixture_pos(), S("read"), S("../auth/secret"), false, &p), CLASS_ARGUMENT,
                    S("`read`: \"../auth/secret\" climbs out of the root with `..`: a folder beside it is reached through a mount, such as `repos:<name>/...` (`shale --help` lists this box's mounts)")));
+    // A `.` part is dropped, so `a/./b` is `a/b`; its near misses stay refused.
     fixture_again(&f);
-    EXPECT(fixture_said(&f, path_arg(&f.run, fixture_pos(), S("read"), S("a/./b"), false, &p), CLASS_ARGUMENT,
-                   S("`read`: \"a/./b\" has a part (\".\") that is not a name: no `.`, `..`, empty parts or characters a strict name refuses")));
+    EXPECT_OK_IN(&f.ctx, path_arg(&f.run, fixture_pos(), S("read"), S("chat/./a.md"), false, &p));
+    EXPECT_STR(p.rel, S("chat/a.md"));
+    EXPECT_STR(p.full.s, fixture_r(&f, "R/chat/a.md"));
+    fixture_again(&f);
+    EXPECT_OK_IN(&f.ctx, path_arg(&f.run, fixture_pos(), S("read"), S("./top.txt"), false, &p));
+    EXPECT_STR(p.rel, S("top.txt"));
+    EXPECT_STR(p.full.s, fixture_r(&f, "R/top.txt"));
+    fixture_again(&f);
+    EXPECT_OK_IN(&f.ctx, path_arg(&f.run, fixture_pos(), S("ls"), S("./."), true, &p));
+    EXPECT_STR(p.rel, S(""));
+    fixture_again(&f);
+    EXPECT(fixture_said(&f, path_arg(&f.run, fixture_pos(), S("read"), S("a//b"), false, &p), CLASS_ARGUMENT,
+                   S("`read`: \"a//b\" has a part (\"\") that is not a name: no `.`, `..`, empty parts or characters a strict name refuses")));
+    fixture_again(&f);
+    EXPECT(fixture_said(&f, path_arg(&f.run, fixture_pos(), S("read"), S("./a/../b"), false, &p), CLASS_ARGUMENT,
+                   S("`read`: \"a/../b\" climbs out of the root with `..`: a folder beside it is reached through a mount, such as `repos:<name>/...` (`shale --help` lists this box's mounts)")));
     fixture_again(&f);
     EXPECT(fixture_said(&f, path_arg(&f.run, fixture_pos(), S("mkdir"), S(""), false, &p), CLASS_ARGUMENT, S("`mkdir(\"\")` would act on the whole root: name a path of at least one part")));
     // With metal's hook, the absolute stop is the root's alone.

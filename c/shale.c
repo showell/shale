@@ -407,6 +407,7 @@ static STATUS_MUST_USE Status load_library(void *ctx, Arena *into, Str path, Str
     bool done = rest.len == 0;
     Str part = {0};
     while (cli_split(&left, &done, '/', &part)) {
+        if (str_eq(part, S("."))) continue; // a `.` part names the folder it is in
         if (str_eq(part, S(".."))) return reader_why(why, got, 3, a, S("\""), path, S("\" climbs out of its mount with `..`: a folder beside it is reached through a mount of its own (`shale --help` lists this box's mounts)"));
         if (!path_strict_name(part)) return reader_why(why, got, 5, a, S("\""), path, S("\" has a part (\""), part, S("\") that is not a name: no `.`, `..`, empty parts or characters a strict name refuses"));
     }

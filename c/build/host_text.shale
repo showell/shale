@@ -51,6 +51,22 @@ print(attempt(shale_tokens, "bad.shale").error, attempt(shale_tokens, "nope.shal
 ]==]},
 }
 
+-- A `.` part of a path is dropped (`./x` is `x`); `..`, an empty part and a
+-- pattern of `.` alone stay refused. Each accepted form beside its near miss.
+-- Appended to HOST_TEXT_SCRIPTS below.
+const HOST_TEXT_DOT_SCRIPT = {name = "dot_parts", source = [==[
+function ex(p) return exists(p) end
+function gl(p) return glob(p) end
+create("a.txt", "x")
+mkdir("d")
+create("d/b.txt", "y")
+print(exists("./a.txt"), exists("d/./b.txt"), exists("."), read("./d/./b.txt"), is_dir("./d/."))
+print(json_write(glob("*.txt")), json_write(glob("./*.txt")), json_write(glob("d/./*.txt")), json_write(glob("./d/*.txt")))
+for p in {"./..", "d/../a.txt", "a//b", "d//b.txt", "./d//./b.txt"} do print(attempt(ex, p).error) end
+print(attempt(gl, ".").error)
+print(attempt(gl, "./../*.txt").error)
+]==]}
+
 const HOST_TEXT_PLANTS = {
   {name = "a newline counts as a column", file = "host_json.c", dir = "host", caught_by = "text/test_host_text",
    aim = "json_read_refuses_a_malformed_text_naming_its_byte_line_and_column",
@@ -165,11 +181,14 @@ end
 function host_text_block(t, refreeze)
   local n = test_count(HOST_TEXT_TEST)
   if n ~= HOST_TEXT_TESTS then fail(HOST_TEXT_TEST .. " has " .. n .. " TEST(s), and HOST_TEXT_TESTS says " .. HOST_TEXT_TESTS) end
-  host_text_scripts(t, OUT .. "/host_text", HOST_TEXT_SCRIPTS, "", refreeze)
+  local scripts = {}
+  for s in HOST_TEXT_SCRIPTS do push(scripts, s) end
+  push(scripts, HOST_TEXT_DOT_SCRIPT)
+  host_text_scripts(t, OUT .. "/host_text", scripts, "", refreeze)
   local tools = attempt(real, "tools:.")
   if not tools.ok then fail("the host text block needs the `tools` mount, where roc-ast and go-ast are installed") end
   host_text_scripts(t, OUT .. "/host_text_tree", HOST_TEXT_TREE_SCRIPTS, "tools = " .. tools.value .. " ro tools\n", refreeze)
-  print("host text: " .. (#HOST_TEXT_SCRIPTS + #HOST_TEXT_TREE_SCRIPTS) .. " scripts held to their frozen output, under " .. #t.builds .. " build(s)")
+  print("host text: " .. (#HOST_TEXT_SCRIPTS + 1 + #HOST_TEXT_TREE_SCRIPTS) .. " scripts held to their frozen output, under " .. #t.builds .. " build(s)")
   if not t.full then return nil end
   run_plants(t, "host text plants", host_text_plants())
   return nil

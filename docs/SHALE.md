@@ -1065,7 +1065,8 @@ print(TIMES_KEPT)                    -- and its const
 
 **Paths are confined to the root:**
 - A script's path is joined to the root.
-- Every part must be a name FAT holds, so `.`, `..`, empty parts and a
+- A `.` part is dropped (`./x` is `x`, `a/./b` is `a/b`, `.` the root);
+  every other part must be a name FAT holds, so `..`, empty parts and a
   leading `/` are refused before the store is asked.
 - The stop for a leading `/` says how to write the path where the host
   knows a folder that holds it (`PathHook.absolute_hint`). On Linux that is

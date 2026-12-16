@@ -79,12 +79,15 @@ function glob(pattern, opts?)
     mount = named.group
     rest = sub(pattern, #mount + 1)
   end
-  local parts = split(rest, "/")
+  local parts = {}
   local base = {}
-  -- A `.` or `..` part names no path: refused, as every store call does.
-  for p in parts do
-    if p == "." or p == ".." then fail("`glob`: \"" .. pattern .. "\" has a part (\"" .. p .. "\") that is not a name") end
+  -- A `.` part is dropped, as every store call drops it; a `..` part names
+  -- no path, and a pattern of `.` alone has nothing left: both refused.
+  for p in split(rest, "/") do
+    if p == ".." or (p == "." and rest == ".") then fail("`glob`: \"" .. pattern .. "\" has a part (\"" .. p .. "\") that is not a name") end
+    if p ~= "." then push(parts, p) end
   end
+  rest = join(parts, "/")
   -- A shell's `[...]` or `{a,b}` would match nothing here, quietly.
   if contains(rest, "[") or contains(rest, "{") then
     fail("`glob`: \"" .. pattern .. "\" holds a `[` or a `{`, which glob does not read: its wildcards are `**`, `*` and `?` alone (a glob for each pattern, or `walk_all` and a test of each path)")

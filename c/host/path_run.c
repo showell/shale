@@ -338,11 +338,47 @@ static STATUS_MUST_USE Status path_absolute_stop(PathRun *r, Pos pos, Str who, S
     return path_fail(r, pos, CLASS_ARGUMENT, S("`{s}`: \"{s}\" is absolute: it's under the data root, so write \"{s}\""), MESSAGE_ARGS(MESSAGE_FROM_HOST(who), MESSAGE_FROM_SCRIPT(abs), MESSAGE_FROM_HOST(hint.spelled)));
 }
 
+// `given` without its `.` parts: `./x` is `x`, `a/./b` is `a/b`, `.` alone is
+// the root (`""`) and `m:.` the mount `m` (`m:`). A `.` part names the folder
+// it is in, so it is harmless; `..`, empty parts and the rest are left for the
+// checks that refuse them. A mount's `m:` is no part, as the mount's checks
+// read it. A path with no `.` part is returned as it is.
+static STATUS_MUST_USE Status path_drop_dots(PathRun *r, Pos pos, Str given, Str *out) {
+    *out = given;
+    size_t head = 0;
+    size_t first_end = path_part_end(given, 0);
+    const char *colon = str_find_byte(str_sub(given, 0, first_end), ':');
+    if (colon != NULL) head = (size_t)(colon - given.ptr) + 1;
+    Str rest = str_sub(given, head, given.len);
+    bool dotted = false;
+    for (size_t from = 0; from <= rest.len; ) {
+        size_t to = path_part_end(rest, from);
+        if (str_eq(str_sub(rest, from, to), S("."))) dotted = true;
+        from = to + 1;
+    }
+    if (!dotted) return OK;
+    Buf b = buf_make(r->ctx->values);
+    if (buf_str(&b, str_sub(given, 0, head)) != OK) return run_oom(r->ctx, pos);
+    bool any = false;
+    for (size_t from = 0; from <= rest.len; ) {
+        size_t to = path_part_end(rest, from);
+        Str part = str_sub(rest, from, to);
+        if (!str_eq(part, S("."))) {
+            if (any && buf_byte(&b, '/') != OK) return run_oom(r->ctx, pos);
+            if (buf_str(&b, part) != OK) return run_oom(r->ctx, pos);
+            any = true;
+        }
+        from = to + 1;
+    }
+    *out = buf_view(&b);
+    return OK;
+}
+
 // `given`, the path a call `who` was given, confined (Zig's `pathArg`, its
-// string already checked by the caller): `.` is the root and `m:.` the mount
-// `m`; the hook resolves a mount's path; `""` is the root only when
-// `allow_root`; a leading `/`, a `..` and a part that is no strict name each
-// stop. The steps charged are the path's bytes.
+// string already checked by the caller): its `.` parts are dropped (`.` is
+// the root and `m:.` the mount `m`); the hook resolves a mount's path; `""`
+// is the root only when `allow_root`; a leading `/`, a `..` and a part that
+// is no strict name each stop. The steps charged are the path's bytes.
 // DRAGON: the file system's boundaries. Every path a builtin hands the file
 // system comes through here, so a path that skipped it could name anything the
 // process can reach; the hook's answer is trusted whole.
@@ -350,12 +386,8 @@ static STATUS_MUST_USE Status path_absolute_stop(PathRun *r, Pos pos, Str who, S
 // below, and paths.c checks a mount's every part itself; test_paths plants
 // each.
 static STATUS_MUST_USE Status path_arg(PathRun *r, Pos pos, Str who, Str given, bool allow_root, CheckedPath *out) {
-    Str rel = given;
-    if (str_eq(given, S("."))) {
-        rel = S("");
-    } else if (given.len >= 2 && str_eq(str_sub(given, given.len - 2, given.len), S(":.")) && str_find_byte(given, '/') == NULL) {
-        rel = str_sub(given, 0, given.len - 1);
-    }
+    Str rel = S("");
+    TRY(path_drop_dots(r, pos, given, &rel));
     TRY(path_charge(r, pos, given.len));
     bool resolved = false;
     Str full = S("");

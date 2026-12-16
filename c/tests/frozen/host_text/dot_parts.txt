@@ -1,0 +1,10 @@
+exit 0
+true	true	true	y	true
+["a.txt"]	["a.txt"]	["d/b.txt"]	["d/b.txt"]
+`exists`: ".." climbs out of the root with `..`: a folder beside it is reached through a mount, such as `repos:<name>/...` (`shale --help` lists this box's mounts)
+`exists`: "d/../a.txt" climbs out of the root with `..`: a folder beside it is reached through a mount, such as `repos:<name>/...` (`shale --help` lists this box's mounts)
+`exists`: "a//b" has a part ("") that is not a name: no `.`, `..`, empty parts or characters a strict name refuses
+`exists`: "d//b.txt" has a part ("") that is not a name: no `.`, `..`, empty parts or characters a strict name refuses
+`exists`: "d//b.txt" has a part ("") that is not a name: no `.`, `..`, empty parts or characters a strict name refuses
+`glob`: "." has a part (".") that is not a name
+`glob`: "./../*.txt" has a part ("..") that is not a name

@@ -72,6 +72,9 @@ print(must(r).out)       -- must(r) stops the run unless the program exited 0
   `re_lines` for `grep`; `edit` for `sed -i`; `sort` and `unique` for `sort |
   uniq`; and `run`'s own `tail` and `re` for `cmd | tail` and `cmd | grep`.
 - **Mount paths in an argv are not resolved:** pass `real("cookbook:x")`.
+  An argument (not the program) that starts with one of the script's
+  mounts and a `:` (`build:x/y.wasm`) stops the run, naming `real(...)`;
+  `HEAD:path`, `user@host:path` and `a:b` pass untouched.
   Keep `timeout_ms` under the Bash call's own timeout (120 s unless raised).
 
 ## The builtins used most
@@ -126,8 +129,9 @@ says what to write:
   multiple returns (return a list or a map).
 - **Integers only:** `/` and float literals are refused; `//` divides.
 - **String escapes** are only `\n`, `\t`, `\r`, `\0`, `\xHH`, `\\`, `\"` and
-  `\'`; any other (`\$`, `\(`) stops the run. Inside a heredoc a shell
-  command's `$` needs no escape.
+  `\'`; any other (`\$`, `\(`) stops the run. A `$` needs no backslash, not even
+  inside a heredoc: a shell command's `$` is written bare (the stop for `\$`
+  says so).
 - **Long strings are `[=[ ... ]=]`**; Lua's `[[ ... ]]` is refused.
 - **Patterns are regular expressions**, not Lua's `%d` (`"\\d+"`). `grep` is
   a literal, so `grep(p, "%(")` finds nothing and doesn't complain.
@@ -147,9 +151,8 @@ The ones agents use:
 - `cookbook:` Shale's recipes and libraries
 - `memory:` the memory folder
 
-Every part of a path is a name: `./x` stops the run (`.` is not a name);
-write `x`, and for a folder that may be the root, build the path without a
-leading `./`.
+A `.` part is dropped, so `./x` is `x`, `a/./b` is `a/b` and `.` is the
+root; every other part is a name, so `..`, `a//b` and `x/` stop the run.
 
 Refused: an absolute path (`/etc/x`; when a mount holds it, the stop
 names the `name:path` to write), `..`, any symbolic link, a secrets mount's files, and a write
