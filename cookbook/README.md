@@ -197,7 +197,8 @@ A door launched at the top level is the one that reads its secret: a nested
   days of what git can't see (`started`, `dropped`, `deployed`, `box`), one
   line each in `build:work_log/work_log.txt`, committed on every change.
   `do=orient` prints the log, the queue's top items, each named repo's main
-  branch, worktrees and unmerged branches, and flags stale started lines,
+  branch, worktrees, and each unmerged branch with its commits ahead of main,
+  and flags stale started lines,
   unlogged worktrees and old scratch nothing names.
   `shale cookbook:work_log.shale do=orient` (`--args-stdin` for an `add`)
 - `read_wants.shale`: reads back the log of shell escapes past the gate, with

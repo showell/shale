@@ -209,7 +209,14 @@ function print_repo(repo, log, flags)
   end
   print(must(run({"git", "-C", os, "log", "--format=%h %ad %s", "--date=short", "-5", main.name}, {timeout_ms = 30000, head = 5})).out)
   local un = must(run({"git", "-C", os, "branch", "--no-merged", main.name, "--format=%(refname:short)"}, {timeout_ms = 30000, head = 40}))
-  if trim(un.out) ~= "" then print("unmerged branches: " .. join(words(un.out), " ")) end
+  -- Each lane's own progress: its commits ahead of main, newest first.
+  for b in words(un.out) do
+    local range = main.name .. ".." .. b
+    local n = must(run({"git", "-C", os, "rev-list", "--count", range}, {timeout_ms = 30000, head = 1}))
+    print("branch " .. b .. ": " .. trim(n.out) .. " ahead of " .. main.name)
+    local ahead = must(run({"git", "-C", os, "log", "--format=%h %ad %s", "--date=short", "-5", range}, {timeout_ms = 30000, head = 5}))
+    for l in lines(ahead.out) do print("  " .. l) end
+  end
   local wt = must(run({"git", "-C", os, "worktree", "list", "--porcelain"}, {timeout_ms = 30000, head = 200}))
   local first = true
   for l in lines(wt.out) do
