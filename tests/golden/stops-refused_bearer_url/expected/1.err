@@ -1,4 +1,4 @@
-── stopped at the prelude:285:3 (in `the prelude's bearer_url_held`): fail: `http`'s `bearer` goes only to https://api.github.com/ or https://chat.lynrummy.com/, not https://api.github.com.example/x: a token sent elsewhere is a token given away (1075 steps)
+── stopped at the prelude:288:3 (in `the prelude's bearer_url_held`): fail: `http`'s `bearer` goes only to https://api.github.com/ or https://chat.lynrummy.com/, not https://api.github.com.example/x: a token sent elsewhere is a token given away (1075 steps)
    called from the Linux prelude:115:37 (in `the Linux prelude's curl_http`)
    called from the Linux prelude:199:10 (in `the Linux prelude's http`)
    called from {base}/case/refused_bearer_url.shale:5:1
