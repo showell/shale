@@ -141,10 +141,11 @@ function as_path(w, repos)
   for d in DATA_ROOTS do
     if starts_with(w, d) and #w > #d then return {skip = "a host's data"} end
   end
-  -- a traversal shown as an example (`1/../2`, `data/../x`);
+  -- a traversal shown as an example (`1/../2`, `data/../x`), or a path with a
+  -- `.` part (`a/./b`, `a/.`), which Shale's paths drop;
   local inner = w
   while starts_with(inner, "../") do inner = sub(inner, 4) end
-  if contains(inner, "/../") or ends_with(inner, "/..") then return {skip = "a traversal example"} end
+  if contains(inner, "/../") or ends_with(inner, "/..") or contains(inner, "/./") or ends_with(inner, "/.") then return {skip = "a traversal example"} end
   -- `./auth` with no extension is a folder too, but only a trailing `/` comes
   -- off: `./ops/check_zig` is the file `ops/check_zig` (metal-vmm QUEUE 307).
   local folder = ends_with(w, "/") or (dotted and not has_ext(w))
@@ -659,7 +660,7 @@ function self_test()
       "Made up: `src/a.zig`'s `Inner.bogus`, and `ghost` (src/a.zig), which only a comment names. Broken: `src/bad.zig`'s `x`.\n" ..
       "Not paths: `zig build test`, `a/b`, `src/**/*.zig`, `~/.config/x`, `https://x.y/z.md`, `repos:roc-chat`.\n" ..
       "Whose: `src/both.zig`, on a line naming no repo.\n" ..
-      "Passed by: `.zig`, `_test.zig`, `std.json`, `1/../2`, `data/`, `./auth`; built: `zig-out/bin/x.elf`; a sibling itself: `../repo-b`, `angry-gopher/`.\n" ..
+      "Passed by: `.zig`, `_test.zig`, `std.json`, `1/../2`, `a/./b`, `data/`, `./auth`; built: `zig-out/bin/x.elf`; a sibling itself: `../repo-b`, `angry-gopher/`.\n" ..
       "```\nsrc/in_a_fence.zig\n```\n" ..
       "A host's: `data/chat/x.md`, `claude-steve/random1.md`, `chat/channel/general.channel`, `host.conf`; but a data file alone, `random1.md`, and `chat/gone.md`, beside a data root.\n" ..
       "repo-b builds `probe/out.elf`.\n" ..
@@ -724,7 +725,7 @@ function self_test()
   expect(contains(gn, "src/bad.zig does not parse as Zig"), "a file that does not parse is a finding, not a stop")
   expect(m.names == 9 and m.by_word == 2, "names by the parser; a member (`Inner.depth`) and a nested one alone by declaration or field")
   expect(m.ignored == 2, "a path the repo's .gitignore covers, or a named sibling's, is a build's, passed by")
-  expect(get(m.skipped, "an extension or a suffix", 0) == 2 and get(m.skipped, "Zig's std", 0) == 1 and get(m.skipped, "a traversal example", 0) == 1 and get(m.skipped, "a folder named alone", 0) == 2 and get(m.skipped, "a host's data", 0) == 3 and get(m.skipped, "a host's config", 0) == 1, "each rule passes its own by, and counts it")
+  expect(get(m.skipped, "an extension or a suffix", 0) == 2 and get(m.skipped, "Zig's std", 0) == 1 and get(m.skipped, "a traversal example", 0) == 2 and get(m.skipped, "a folder named alone", 0) == 2 and get(m.skipped, "a host's data", 0) == 3 and get(m.skipped, "a host's config", 0) == 1, "each rule passes its own by, and counts it")
   expect(m.lines == 2 and m.line_named == 2 and m.line_wrong == 1, "`file:N` counted, and its line checked beside a name")
   remove(fix .. "/repo-a/src/both.zig")
   local again = check_all(fix .. "/", {"repo-a", "repo-b", "angry-gopher"})
