@@ -134,6 +134,8 @@ TEST(each_lua_construct_refused_by_name) {
         {S("repeat x = 1 until x"), S("repeat")}, {S("x = a & b"), S("bitwise")}, {S("x = a << 1"), S("bitwise")},
         {S("x = ~a"), S("bitwise")}, {S("x = 2 ^ 3"), S("exponent")}, {S("x = \"\\q\""), S("escape")},
         {S("x = \"\\1\""), S("decimal")}, {S("x = \"\\u{41}\""), S("UTF-8")}, {S("x = \"\\z\""), S("ends on its line")},
+        // `\$` says a `$` needs no backslash, and still lists the escapes.
+        {S("x = \"a\\$b\""), S("a `$` needs no backslash in a Shale string")}, {S("x = \"a\\$b\""), S("\\n, \\t, \\r, \\0, \\xHH")},
     };
     SaysCases all = {cases, sizeof cases / sizeof(SaysCase)};
     LexRun r;

@@ -413,6 +413,8 @@ static inline STATUS_MUST_USE Status lex_string(Lexer *lx, uint32_t line, uint32
             return lex_fail(lx, e_line, e_col, true, S("`\\u{...}` is not in this language: strings are bytes; write UTF-8's bytes as \\xHH"));
         case 'z':
             return lex_fail(lx, e_line, e_col, true, S("`\\z` is not in this language: a string ends on its line"));
+        case '$':
+            return lex_fail(lx, e_line, e_col, true, S("an escape this language does not have: `\\$` (a `$` needs no backslash in a Shale string, not even inside a heredoc; write it bare). The escapes are only \\n, \\t, \\r, \\0, \\xHH, \\\\, \\\" and \\'"));
         default:
             return lex_fail(lx, e_line, e_col, true, S("an escape this language does not have: only \\n, \\t, \\r, \\0, \\xHH, \\\\, \\\" and \\'"));
         }
