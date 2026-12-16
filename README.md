@@ -130,7 +130,7 @@ Each is a one-line stop, so it costs a retry, never a wrong answer:
   code being edited is full of `]]`.
 - **A mount path is not resolved inside argv.** `run({"ls",
   "cookbook:zig"}, ...)` hands `ls` the literal `cookbook:zig`; use
-  `real("cookbook:zig")` for the OS path.
+  `real("cookbook:zig")` for the OS path (a nested `shale` is exempt: it resolves mount paths itself).
 - **`for x in` a map is refused**; walk `keys(m)`. And a missing key is a
   stop, not nil: `has_key(m, k)` or `get(m, k, default)`.
 

@@ -1545,7 +1545,24 @@ TEST(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_res
     ran_free(&x);
 }
 
-TEST_PART(run_guards, TEST_CASE(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_resolve), TEST_CASE(a_program_writes_and_reads_only_where_the_mounts_allow),
+// A nested `shale` reads mount paths itself, so the mount-argument stop lets it
+// through (bare, by a path, by a relative path); a program whose last part only
+// resembles it (`shale-gate`, `myshale`, `shale/echo`) is stopped as any other.
+TEST(a_nested_shale_is_not_stopped_at_a_mount_argument_but_a_program_that_only_resembles_it_is) {
+    static Ran x;
+    guards_ran_with(&x, "fake = D/fakebin ro\n", false);
+    ran_run(&x, S("function c(a) return host(\"run\", a, {timeout_ms = 10000, tail = 5}) end\n"
+                  "function stopped(a) return contains(get(attempt(c, a), \"error\", \"none\"), \"starts with the mount\") end\n"
+                  "print(stopped({\"shale\", \"fake:x.shale\", \"data=fake:\"}), stopped({\"/usr/local/bin/shale\", \"fake:x\"}), stopped({\"c/out/release/shale\", \"fake:x\"}))\n"
+                  "print(stopped({\"shale-gate\", \"fake:x\"}), stopped({\"myshale\", \"fake:x\"}), stopped({\"/bin/echo\", \"fake:x\"}), stopped({\"shale/echo\", \"fake:x\"}))\n"),
+           ran_budgets());
+    EXPECT(x.parsed);
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(buf_view(&x.r.out), S("false\tfalse\tfalse\ntrue\ttrue\ttrue\ttrue\n"));
+    ran_free(&x);
+}
+
+TEST_PART(run_guards, TEST_CASE(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_resolve), TEST_CASE(a_nested_shale_is_not_stopped_at_a_mount_argument_but_a_program_that_only_resembles_it_is), TEST_CASE(a_program_writes_and_reads_only_where_the_mounts_allow),
           TEST_CASE(a_program_may_not_list_a_folder_above_the_root_but_mkdir_there_says_it_exists), TEST_CASE(git_commits_in_a_mount_and_a_build_writes_its_out_folder_confined),
           TEST_CASE(an_env_that_picks_the_program_needs_a_want), TEST_CASE(a_refused_program_by_another_name_is_refused_by_the_one_it_reaches),
           TEST_CASE(each_kind_of_refused_program_is_refused_by_its_other_names), TEST_CASE(copy_mode_gives_a_copy_its_source_s_bits_and_a_read_only_mount_refuses_it),

@@ -484,11 +484,15 @@ static STATUS_MUST_USE Status host_argv_arg(Run *r, Pos pos, Str who, const Valu
 // text as it is and fails on its own ENOENT, naming a path that is no file;
 // `real("build:x/y.wasm")` is the path it can open. Not a mount's name
 // (`HEAD:path`, `user@host:path`, `a:b`): left alone. A secrets mount has no
-// real path, so its name is left alone as well. There is no way to pass
+// real path, so its name is left alone as well. A nested `shale` (argv[0]'s
+// last part is exactly `shale`) is let through whole: it reads mount paths
+// itself, so `shale cookbook:x.shale data=essays:` is how a recipe is called.
+// There is no way to pass
 // such an argument as it is: a program argument that begins with a mount's
 // name and a colon, and is not a path there, is vanishingly rare, and
 // `real` or a different spelling reaches it.
 static STATUS_MUST_USE Status host_refuse_mount_args(const Host *h, Run *r, Pos pos, Str who, SpawnStrs argv) {
+    if (argv.len > 0 && str_eq(path_basename(at(argv, 0).s), S("shale"))) return OK;
     for (size_t i = 1; i < argv.len; i++) { // argv[0] has guards of its own
         Str a = at(argv, i).s;
         for (size_t k = 0; k < h->paths.mounts.len; k++) {

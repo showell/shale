@@ -71,7 +71,7 @@ print(must(r).out)       -- must(r) stops the run unless the program exited 0
   `take` and `last` for `head` and `tail`; `grep`, `grep_tree` and
   `re_lines` for `grep`; `edit` for `sed -i`; `sort` and `unique` for `sort |
   uniq`; and `run`'s own `tail` and `re` for `cmd | tail` and `cmd | grep`.
-- **Mount paths in an argv are not resolved:** pass `real("cookbook:x")`.
+- **Mount paths in an argv are not resolved:** pass `real("cookbook:x")`; `run` stops at one. A nested `shale` is exempt, since it resolves mount paths itself.
   An argument (not the program) that starts with one of the script's
   mounts and a `:` (`build:x/y.wasm`) stops the run, naming `real(...)`;
   `HEAD:path`, `user@host:path` and `a:b` pass untouched.
