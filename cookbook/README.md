@@ -219,6 +219,8 @@ A door launched at the top level is the one that reads its secret: a nested
   remote by the records, and `remove_lane.shale` asks first and then
   deletes such a branch.
   `use("cookbook:remote_tags.shale")`
+- `remove_lane_self_test.shale`: `remove_lane.shale`'s self-test, its
+  plants judged by child runs (`remove_lane.shale self_test=1` runs it)
 - `rename_words.shale`: renames a word across a project's files, whole words
   only. `shale cookbook:rename_words.shale from=fetchUser to=loadUser in=src ext=ts,tsx`
 - `retire_checkout.shale`: says whether a checkout can be deleted, CLEAR or
