@@ -27,8 +27,8 @@ print(must(run({"git", "log", "--oneline"}, {timeout_ms = 10000, tail = 3})).out
 EOF
 ```
 
-In this checkout it prints `… 1294 lines left out …` and the three oldest
-commits. `must` stops the script if the program exits non-zero.
+It prints a line saying how many lines were left out, then the three
+oldest commits. `must` stops the script if the program exits non-zero.
 
 Every line under `c/host` that mentions `job_alive`, with its file and line
 number:
@@ -91,8 +91,9 @@ Fork it. Shale is small on purpose, and it was built for one development
 box's workflow, so yours will want different builtins, different refusals
 and different recipes. That is the point. Point your agents at your fork,
 tell them what you want, and let them change it: the language, the gate,
-the cookbook. Every feature here was added that way, and the golden tests
-and the build's tiers are there to catch a change that breaks something.
+the cookbook. The code here was written by Claude, with human supervision,
+and the golden tests and the build's tiers are there to catch a change that
+breaks something.
 The escape log tells you what your agents keep reaching for; teach Shale
 that next.
 
