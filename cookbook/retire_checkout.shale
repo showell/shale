@@ -437,9 +437,10 @@ end
 -- 5: each sibling checkout's tracked files that name the folder by a path.
 function check_names(v, root, os, forms)
   local greps = {"grep", "-n", "-I", "--null", "-F"}
+  -- Each pattern is attached to its -e: a form such as `build:lanes/x`
+  -- would otherwise be an argument starting with a mount, which run stops.
   for f in forms do
-    push(greps, "-e")
-    push(greps, f.lead .. f.tail)
+    push(greps, "-e" .. f.lead .. f.tail)
   end
   local checked = 0
   local named = 0
