@@ -32,8 +32,10 @@ checkouts, and `<lanes>` the one that holds your lanes.
   `retire_checkout.shale` on the lane and goes on only at a plain CLEAR;
   then it removes the worktree (or a standalone clone's folder) and deletes
   the lane's branch, here and on origin, once it is merged (or, unmerged,
-  once a tag on origin holds it, as a parked lane's does). Use it in place
-  of a bare `git worktree remove`.
+  once a tag on origin holds it, as a parked lane's does), and last its
+  scratch folder, `build:scratch/<lane>/`; it refuses, nothing removed,
+  while an open queue item, a work log line or another lane names that
+  folder by its path. Use it in place of a bare `git worktree remove`.
   `cd <lanes> && shale cookbook:remove_lane.shale dir=<lane>`
 - `push_rocco_fork.shale`: for "push that branch to our Rocco fork". It
   pushes one work branch of a Rocco checkout to its `fork` remote, only when
@@ -218,6 +220,11 @@ A door launched at the top level is the one that reads its secret: a nested
   BLOCKED with the reasons, and only reports.
   `cd <repos> && shale cookbook:retire_checkout.shale dir=<checkout>`
   (`remove_lane.shale` runs it first.)
+- `scratch_mentions.shale` (library): the places still in use that name a
+  lane's scratch folder, `build:scratch/<name>/`, by its path (the queue's
+  open items, the work log's lines, the other lanes' files), which
+  `remove_lane.shale` refuses on and `work_log.shale do=orient` flags by.
+  `use("cookbook:scratch_mentions.shale")`
 - `run.shale`: runs a command line and prints how each program ended, its
   time and the lines that matter. `shale cookbook:run.shale --args-stdin` (cmd, grep)
 - `run_zig_build.shale`: runs `zig build STEP` and prints its verdict: the
