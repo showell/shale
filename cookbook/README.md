@@ -155,6 +155,10 @@ A door launched at the top level is the one that reads its secret: a nested
 - `folder_names.shale` (library): when a text names a folder, as a name
   standing alone.
   `use("cookbook:folder_names.shale")`
+- `lane_scratch.shale`: prints a lane's scratch folder,
+  `build:scratch/<lane>/`, and its `review/` and `fixes/` subfolders, Shale
+  path and folder on disk, so a brief gets its paths from it.
+  `shale cookbook:lane_scratch.shale lane=<lane>`
 - `listen.shale`: listens to a roc-chat conversation for the posts meant for
   one agent. `shale cookbook:listen.shale site=https://chat.lynrummy.com conv=3 me=agent:2 key=keys:<file> once=1`
 - `local_main_branch.shale` (library): a remoteless repo's main branch
@@ -201,7 +205,7 @@ A door launched at the top level is the one that reads its secret: a nested
   `do=orient` prints the log, the queue's top items, each named repo's main
   branch, worktrees, and each unmerged branch with its commits ahead of main,
   and flags stale started lines,
-  unlogged worktrees and old scratch nothing names.
+  unlogged worktrees and scratch folders past a day that nothing names.
   `shale cookbook:work_log.shale do=orient` (`--args-stdin` for an `add`)
 - `read_wants.shale`: reads back the log of shell escapes past the gate, with
   counts by kind, tag and session. `shale cookbook:read_wants.shale since=<date>`

@@ -40,17 +40,24 @@
 -- **do=orient** prints the log, the queue's top items, and for each repo in
 -- the header its newest main-branch commits, worktrees and unmerged
 -- branches. Then it flags: started lines past three days, worktrees no
--- started line names, and the build:scratch entries past three days that
--- no log line or queue item names (prune candidates: scratch keeps the
--- log's three days too).
+-- started line names, and the build:scratch folders past a day that
+-- nothing still in use names (prune candidates). A folder's age is its
+-- newest change, the folder's own or an entry's one deep. Named means: a
+-- lane in build:lanes has its name, a log line has it as its name, or a
+-- queue item, a log line or a lane's files name it by its path
+-- (`scratch_mentions.shale`, the rule's one home).
 
 use("./local_main_branch.shale")
+use("./scratch_mentions.shale")
 
 const DEFAULT_FILE = "build:work_log/work_log.txt"
 const QUEUE_FILE = "build:queue/queue.txt"
 const SCRATCH = "build:scratch"
+const LANES = "build:lanes"
 const KINDS = {"started", "dropped", "deployed", "box"}
 const KEEP_SECONDS = 259200
+-- A scratch folder unchanged this long, and named by nothing, is flagged.
+const SCRATCH_OLD_SECONDS = 86400
 const SCRATCH_SHOWN = 12
 const QUEUE_LINE_SHOWN = 150
 const COMMAND_ARGS = {
@@ -189,13 +196,37 @@ function show_log(log, clock)
   end
 end
 
--- Every word a log line or the queue file says, to judge whether a
--- scratch folder or a worktree is named anywhere.
-function named_anywhere(log, name)
-  for e in log.entries do
-    if contains(e.pointer, name) or contains(e.text, name) or e.name == name then return true end
+-- The folders in `places.scratch` unchanged for SCRATCH_OLD_SECONDS at
+-- `clock` that nothing names (the header's rule), by name. `places` as
+-- `scratch_mentions.shale` takes them, with `scratch` the folder of
+-- scratch folders.
+function old_scratch(places, log, clock)
+  local old = {}
+  if not is_dir(places.scratch) then return old end
+  local lanes = {}
+  if is_dir(places.lanes) then
+    for w in walk(places.lanes, {depth = 1}) do push(lanes, basename(w.path)) end
   end
-  return contains(read_or(QUEUE_FILE, ""), name)
+  local found = nil
+  for w in walk(places.scratch, {depth = 1}) do
+    local name = basename(w.path)
+    local newest = w.modified
+    if w.kind == "directory" then
+      for e in walk(w.path, {depth = 1}) do
+        if e.modified > newest then newest = e.modified end
+      end
+    end
+    local named = has_item(lanes, name)
+    for e in log.entries do
+      if e.name == name then named = true end
+    end
+    if not named and clock - newest > SCRATCH_OLD_SECONDS then
+      -- The places are read once, and only when a folder is old.
+      if found == nil then found = scratch_lines(places, "scratch/") end
+      if #mentions_in(found, name) == 0 then push(old, name) end
+    end
+  end
+  return old
 end
 
 function print_repo(repo, log, flags)
@@ -250,16 +281,11 @@ function orient(file, clock)
   end
   if #log.repos == 0 then push(flags, "the log names no repos: do=repos repos=a,b") end
   for repo in log.repos do print_repo(repo, log, flags) end
-  if is_dir(SCRATCH) then
-    local old = {}
-    for w in walk(SCRATCH, {depth = 1}) do
-      if clock - w.modified > KEEP_SECONDS and not named_anywhere(log, basename(w.path)) then push(old, basename(w.path)) end
-    end
-    if #old > 0 then
-      local shown = join(take(old, SCRATCH_SHOWN), " ")
-      if #old > SCRATCH_SHOWN then shown = shown .. " ..." end
-      push(flags, #old .. " entries in " .. SCRATCH .. " are past 3 days and named by no log line or queue item, so they are prune candidates: " .. shown)
-    end
+  local old = old_scratch({scratch = SCRATCH, lanes = LANES, queue = QUEUE_FILE, work_log = file, skip = ""}, log, clock)
+  if #old > 0 then
+    local shown = join(take(old, SCRATCH_SHOWN), " ")
+    if #old > SCRATCH_SHOWN then shown = shown .. " ..." end
+    push(flags, #old .. " entries in " .. SCRATCH .. " are past a day and named by no lane, log line or queue item, so they are prune candidates: " .. shown)
   end
   print("")
   print("== flags")
@@ -289,11 +315,33 @@ function check(what, ok)
   print("ok " .. what)
 end
 
+-- old_scratch's plants: scratch folders, each named one way or by
+-- nothing, judged a day on (all old) and now (none old).
+function old_scratch_test(dir)
+  local places = {scratch = dir .. "/scratch", lanes = dir .. "/lanes", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", skip = ""}
+  for name in {"by-lane", "by-started", "by-queue", "by-log", "by-file", "unnamed", "near"} do mkdir(places.scratch .. "/" .. name) end
+  create(places.scratch .. "/unnamed/notes.txt", "notes\n")
+  mkdir(places.lanes .. "/by-lane")
+  must(run({"git", "init", "-q", real(places.lanes .. "/by-lane")}, {timeout_ms = 30000, whole = 10000}))
+  create(places.lanes .. "/by-lane/brief.md", "results go to ~/build/scratch/by-file/\n")
+  create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nsee build:scratch/by-queue/x.md and build:scratch/near-old/ and build:scratch/near.md\n")
+  create(places.work_log, "# work_log repos=\n2026-12-10T00:00:00Z started by-started: a lane\n2026-12-10T00:00:00Z box probe: kept in /home/x/build/scratch/by-log\n")
+  local log = read_log(places.work_log)
+  local later = now() + 2 * 86400
+  local old = old_scratch(places, log, later)
+  check("old scratch: only the unnamed and the near miss flagged (" .. join(old, " ") .. ")", join(sort(old), " ") == "near unnamed")
+  check("old scratch: none flagged within a day", #old_scratch(places, log, now()) == 0)
+  replace(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nsee build:scratch/unnamed/notes.txt\n")
+  check("old scratch: a queue item naming it unflags it", join(old_scratch(places, log, later), " ") == "by-queue near")
+end
+
 function self_test()
   -- C's full tier runs self-tests with a `scratch` mount and no `build`.
-  local parent = "build:scratch/shale-work-log"
-  if not attempt(real, "build:.").ok then parent = "scratch:shale-work-log" end
-  local dir = fresh_dir(parent, "self_test")
+  -- A folder of its own straight under scratch, so removing it leaves
+  -- nothing behind.
+  local parent = "build:scratch"
+  if not attempt(real, "build:.").ok then parent = "scratch:" end
+  local dir = fresh_dir(parent, "shale-work-log-self-test")
   -- Inside a repo (C's full tier keeps scratch in the checkout), the first
   -- write would refuse to nest one: make it here.
   local inside = run({"git", "-C", real(dir), "rev-parse", "--show-toplevel"}, {timeout_ms = 30000, whole = 10000})
@@ -325,6 +373,7 @@ function self_test()
   check("close refuses an unknown name", not attempt(close_entry, file, {name = "nothing"}, t4).ok)
   replace(file, "# work_log repos=\n2026-12-10T00:00:00Z lesson x: y\n")
   check("a stop names a bad kind", not attempt(read_log, file).ok)
+  old_scratch_test(dir)
   remove_tree(dir)
   print("self-test: passed")
 end

@@ -4,12 +4,14 @@
 -- `/home/<user>/build/scratch/<name>` or `~/build/scratch/<name>` spells it),
 -- with the name ending where a folder's name ends: the byte after it is
 -- no letter, digit, `_` or `-`, nor a dot and a letter, so
--- `build:scratch/x86` never names `x86-mod` and `build:scratch/x86.txt`
--- names a file (`folder_names.shale`'s rule for a name's end; a library
+-- `build:scratch/<name>` never names `<name>-mod` and
+-- `build:scratch/<name>.txt` names a file (`folder_names.shale`'s rule for a name's end; a library
 -- uses no other, so it is spelled here).
 --
 -- `scratch_mentions(name, places)` gives every place that names it, one
--- line each, an empty list when nothing does. It looks in three kinds of
+-- line each, an empty list when nothing does. To judge many folders, read
+-- the places once (`scratch_lines(places, "scratch/")`) and ask
+-- `mentions_in(found, name)` of each. It looks in three kinds of
 -- place, the ones that say a folder is still in use:
 --
 -- - **the queue file** (`places.queue`): it holds only open items, so any
@@ -27,7 +29,7 @@
 -- nothing names.
 --
 --   use("cookbook:scratch_mentions.shale")
---   local said = scratch_mentions("x86", {queue = QUEUE, work_log = LOG, lanes = "build:lanes", skip = ""})
+--   local said = scratch_mentions(name, {queue = QUEUE, work_log = LOG, lanes = "build:lanes", skip = ""})
 
 -- The spellings of a scratch folder's path.
 function scratch_paths(name)
@@ -62,38 +64,51 @@ function shown_line(l)
   return t
 end
 
--- The places that name the scratch folder `name`, a line each.
-function scratch_mentions(name, places)
-  local said = {}
+-- The lines of the places (above) that hold `needle`, each `{where,
+-- text}`: `where` says the place (a queue item's id, a file's line, a
+-- lane's file and line). A caller judges each by `names_scratch`.
+function scratch_lines(places, needle)
+  local found = {}
   local id = ""
   local n = 0
   for l in lines(read_or(places.queue, "")) do
     n = n + 1
     local m = re_find(l, "^## (q[0-9]+) ")
     if m ~= nil then id = m.groups[1] end
-    if names_scratch(l, name) then push(said, "queue item " .. id .. " (" .. places.queue .. ":" .. n .. "): " .. shown_line(l)) end
+    if contains(l, needle) then push(found, {where = "queue item " .. id .. " (" .. places.queue .. ":" .. n .. ")", text = l}) end
   end
   n = 0
   for l in lines(read_or(places.work_log, "")) do
     n = n + 1
-    if names_scratch(l, name) then push(said, "work log line (" .. places.work_log .. ":" .. n .. "): " .. shown_line(l)) end
+    if contains(l, needle) then push(found, {where = "work log line (" .. places.work_log .. ":" .. n .. ")", text = l}) end
   end
-  if not is_dir(places.lanes) then return said end
+  if not is_dir(places.lanes) then return found end
   for w in walk(places.lanes, {depth = 1}) do
-    local lane = basename(w.path)
-    if w.kind == "directory" and lane ~= places.skip then
-      if not exists(w.path .. "/.git") then fail("scratch_mentions: the lane " .. w.path .. " is no git checkout, so whether it names build:scratch/" .. name .. " is not known") end
-      -- Grepped for `scratch/<name>`, and each line judged here: `run`
-      -- refuses an argument spelled `build:...`, as a mount path.
-      local argv = {"git", "-C", real(w.path), "grep", "-n", "-I", "--untracked", "-F", "-e", "scratch/" .. name, "--", "."}
-      local r = run(argv, {timeout_ms = 120000, whole = 4000000, want = "nonzero: 1 is no match, said by the caller"})
+    if w.kind == "directory" and basename(w.path) ~= places.skip then
+      if not exists(w.path .. "/.git") then fail("scratch_mentions: the lane " .. w.path .. " is no git checkout, so what it names is not known") end
+      -- `run` refuses an argument spelled `build:...`, as a mount path, so
+      -- the needle is the path's tail, and each line is judged by the caller.
+      local r = run({"git", "-C", real(w.path), "grep", "-n", "-I", "--untracked", "-F", "-e", needle, "--", "."}, {timeout_ms = 120000, whole = 16000000, want = "nonzero: 1 is no match, said by the caller"})
       if r.code ~= 0 and r.code ~= 1 then fail("scratch_mentions: `git grep` in the lane " .. w.path .. " exited " .. r.code .. ": " .. trim(r.out)) end
       if r.code == 0 then
-        for l in lines(r.out) do
-          if names_scratch(l, name) then push(said, "the lane " .. w.path .. ": " .. shown_line(l)) end
-        end
+        for l in lines(r.out) do push(found, {where = "the lane " .. w.path, text = l}) end
       end
     end
   end
+  return found
+end
+
+-- Of `found` (`scratch_lines`), the ones that name the scratch folder
+-- `name`, a line each.
+function mentions_in(found, name)
+  local said = {}
+  for f in found do
+    if names_scratch(f.text, name) then push(said, f.where .. ": " .. shown_line(f.text)) end
+  end
   return said
+end
+
+-- The places that name the scratch folder `name`, a line each.
+function scratch_mentions(name, places)
+  return mentions_in(scratch_lines(places, "scratch/" .. name), name)
 end

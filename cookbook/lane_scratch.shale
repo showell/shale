@@ -1,0 +1,69 @@
+-- Prints a lane's scratch folder, `build:scratch/<lane>/`, and the
+-- subfolders a brief hands its agents, so a brief gets its paths from here
+-- and reviews and fixes land in their own subfolders by construction:
+--
+--   shale cookbook:lane_scratch.shale lane=<lane>
+--   shale cookbook/lane_scratch.shale self_test=1     (from Shale's root)
+--
+-- `<lane>` is the lane's folder name in `build:lanes`, so
+-- `remove_lane.shale` deletes the scratch folder with the lane. Each line
+-- is a role, its Shale path and its folder on disk:
+--
+--   folder: build:scratch/<lane>/ /home/<user>/build/scratch/<lane>/
+--   review: build:scratch/<lane>/review/ /home/<user>/build/scratch/<lane>/review/
+--   fixes: build:scratch/<lane>/fixes/ /home/<user>/build/scratch/<lane>/fixes/
+--
+-- then whether the lane's worktree is there yet. It only prints: nothing
+-- is made, and a writer makes a folder when it first writes there.
+
+const LANE = arg("lane", "")
+const SELF_TEST = arg("self_test", 0)
+const SCRATCH = "build:scratch"
+const LANES = "build:lanes"
+-- The subfolders, in the order printed.
+const SUBFOLDERS = {"review", "fixes"}
+
+-- The roles and paths for `lane`, under `scratch`: a list of {role, path}.
+function lane_scratch(scratch, lane)
+  if re_find(lane, "^[a-z0-9][a-z0-9._-]*$") == nil or contains(lane, "..") then fail("lane_scratch: lane=" .. lane .. ": give the lane's folder name in " .. LANES .. " (a-z, 0-9, . _ -)") end
+  local folder = scratch .. "/" .. lane
+  local said = {{role = "folder", path = folder}}
+  for s in SUBFOLDERS do push(said, {role = s, path = folder .. "/" .. s}) end
+  return said
+end
+
+function said_lines(scratch, lane)
+  local out = {}
+  for p in lane_scratch(scratch, lane) do push(out, p.role .. ": " .. p.path .. "/ " .. real(p.path) .. "/") end
+  return out
+end
+
+function check(what, ok)
+  if not ok then fail("lane_scratch self-test: " .. what) end
+  print("ok " .. what)
+end
+
+function self_test()
+  local root = "scratch:lane-scratch-self-test"
+  local out = said_lines(root, "x86-mod")
+  check("three lines", #out == 3)
+  check("the folder first", starts_with(out[1], "folder: " .. root .. "/x86-mod/ ") and ends_with(out[1], "/lane-scratch-self-test/x86-mod/"))
+  check("review", starts_with(out[2], "review: " .. root .. "/x86-mod/review/ "))
+  check("fixes", starts_with(out[3], "fixes: " .. root .. "/x86-mod/fixes/ "))
+  for bad in {"", "a/b", "../x", "X86", "-x", "a b"} do
+    check("refuses lane=" .. bad, not attempt(lane_scratch, root, bad).ok)
+  end
+  check("nothing made", not exists(root))
+  print("self-test: passed")
+end
+
+if SELF_TEST == 1 then
+  self_test()
+else
+  for l in said_lines(SCRATCH, LANE) do print(l) end
+  if is_dir(LANES .. "/" .. LANE) then
+    print("lane: " .. LANES .. "/" .. LANE .. " is there")
+  else
+    print("lane: " .. LANES .. "/" .. LANE .. " is not made yet")
+  end
+end
