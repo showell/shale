@@ -288,7 +288,7 @@ A door launched at the top level is the one that reads its secret: a nested
 - `roc/rewrite_closures_as_tags.shale`: inventories every closure passed to a named Roc
   function (`function=site_items`) and classes each easy, medium or hard to turn into
   a tag (defunctionalization), with its captures and their types from roc-types; writes
-  `inventory.tsv` and `summary.md` to `out=`. A Roc script (`roc/rewrite_closures_as_tags/`).
+  `<out>/inventory.tsv` and `<out>/summary.md` (`out=`). A Roc script (`roc/rewrite_closures_as_tags/`).
   `shale cookbook:roc/rewrite_closures_as_tags.shale self_test=1`
 - `roc/find_calls_nested_three_deep.shale`: finds calls nested three or more deep; the
   launcher of a Roc script (`roc/find_calls_nested_three_deep/`, on `roc_platform/`,
