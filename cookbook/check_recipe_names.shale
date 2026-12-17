@@ -25,6 +25,11 @@
 -- the header's opening sentence goes in front (`Finds ...` gives `find_`),
 -- else it says `<verb>_`. A library's leading verb moves to the end.
 --
+-- A break held by name in HELD (its path, the rules it breaks, the reason)
+-- is listed apart, `held`, and fails nothing; a hold that no longer
+-- matches its recipe's break (renamed, fixed, or breaking another rule)
+-- fails the run, so a hold never outlives its reason.
+--
 -- `self_test=1` judges the plants, then the cookbook itself, so C's full
 -- tier (its `cookbook` phase) fails on any break. COOKBOOK_ENFORCED false
 -- would only count the cookbook's breaks, on the last line.
@@ -34,6 +39,13 @@ use("./findings.shale")
 const COOKBOOK_ENFORCED = true
 
 const PLANTS = "cookbook/plants/check_recipe_names"
+
+-- The breaks held by name: `{path, rules, reason}`, each exactly as the
+-- check finds it.
+const HELD = {
+  {"cookbook/queue_lock.shale", "library_named_like_command", "renaming is the owner's call"},
+  {"cookbook/work_log.shale", "runnable_without_verb", "renaming is the owner's call"},
+}
 
 -- Each plant's name, its kind, the rules it breaks and the name suggested.
 const PLANT_VERDICTS = {
@@ -210,11 +222,24 @@ function recipes_in(dir)
   return found
 end
 
--- The verdict on the tree at `dir`: `{rows, breaks, summary}`, `rows` every
--- recipe's verdict and `breaks` those that break a rule.
+-- The hold of HELD for `path`, or nil.
+function hold_of(path)
+  for h in HELD do
+    if h[1] == path then return h end
+  end
+  return nil
+end
+
+-- The verdict on the tree at `dir`: `{rows, breaks, held, stale, summary}`,
+-- `rows` every recipe's verdict, `breaks` those that break a rule and are
+-- not held, `held` those HELD names with the rules they break, and `stale`
+-- each hold under `dir` that matches no break.
 function judged_tree(verbs, dir)
   local rows = {}
   local breaks = {}
+  local held = {}
+  local stale = {}
+  local matched = {}
   local by_kind = {}
   local by_rule = {}
   local paths = recipes_in(dir)
@@ -223,22 +248,37 @@ function judged_tree(verbs, dir)
     local v = judged_recipe(verbs, p)
     push(rows, v)
     incr(by_kind, v.kind)
-    if v.rules ~= "" then
+    local h = hold_of(p)
+    if v.rules ~= "" and h ~= nil and h[2] == v.rules then
+      push(held, {path = p, rules = v.rules, reason = h[3], suggested = v.suggested})
+      matched[p] = true
+    elseif v.rules ~= "" then
       push(breaks, v)
       for r in split(v.rules, ",") do incr(by_rule, r) end
     end
     yield()
   end
+  for h in HELD do
+    if starts_with(h[1], dir .. "/") and not has_key(matched, h[1]) then push(stale, h[1] .. " (held for " .. h[2] .. ": " .. h[3] .. ") breaks no longer as held") end
+  end
   local rule_counts = {}
   for r in {"not_snake_case", "runnable_without_verb", "library_named_like_command"} do push(rule_counts, r .. " " .. get(by_rule, r, 0)) end
-  local summary = "check_recipe_names: " .. dir .. ": " .. #breaks .. " of " .. #rows .. " recipes break the naming standard (" .. get(by_kind, "runnable", 0) .. " runnable, " .. get(by_kind, "library", 0) .. " libraries); " .. join(rule_counts, ", ")
-  return {rows = rows, breaks = breaks, summary = summary}
+  local summary = "check_recipe_names: " .. dir .. ": " .. #breaks .. " of " .. #rows .. " recipes break the naming standard (" .. get(by_kind, "runnable", 0) .. " runnable, " .. get(by_kind, "library", 0) .. " libraries); " .. join(rule_counts, ", ") .. "; " .. #held .. " held by name"
+  return {rows = rows, breaks = breaks, held = held, stale = stale, summary = summary}
 end
 
 -- The breaks as a table's lines, for print_findings.
 function break_lines(breaks)
   if #breaks == 0 then return {} end
   return split(table(breaks, {"path", "kind", "rules", "suggested"}), "\n")
+end
+
+-- The held breaks, each on a line, and each stale hold; a stale hold fails.
+function said_holds(tree)
+  for h in tree.held do print("held: " .. h.path .. "  " .. h.rules .. "  (" .. h.reason .. "; suggested " .. h.suggested .. ")") end
+  for s in tree.stale do print("STALE HOLD: " .. s) end
+  if #tree.stale > 0 then fail("check_recipe_names: " .. #tree.stale .. " holds in HELD match no break: drop or correct them") end
+  return nil
 end
 
 if arg("self_test", "") ~= "" then
@@ -261,16 +301,18 @@ if arg("self_test", "") ~= "" then
   for w in wrong do print("FAIL " .. w) end
   if #wrong > 0 then fail(tostring(#wrong) .. " check_recipe_names plants wrong") end
   local cookbook = judged_tree(verbs, "cookbook")
+  said_holds(cookbook)
   if COOKBOOK_ENFORCED and #cookbook.breaks > 0 then
     print_findings(cookbook.summary, break_lines(cookbook.breaks))
     fail(cookbook.summary)
   end
   local mode = "enforced"
   if not COOKBOOK_ENFORCED then mode = "report mode, COOKBOOK_ENFORCED false" end
-  print("check_recipe_names: " .. #PLANT_VERDICTS .. " plants as they say; the cookbook: " .. #cookbook.breaks .. " of " .. #cookbook.rows .. " recipes break the standard (" .. mode .. ")")
+  print("check_recipe_names: " .. #PLANT_VERDICTS .. " plants as they say; the cookbook: " .. #cookbook.breaks .. " of " .. #cookbook.rows .. " recipes break the standard, " .. #cookbook.held .. " held by name (" .. mode .. ")")
 else
   local verbs = verb_table(arg("verbs", "cookbook/recipe_verbs.txt"))
   local tree = judged_tree(verbs, arg("dir", "cookbook"))
   print_findings(tree.summary, break_lines(tree.breaks))
+  said_holds(tree)
   if #tree.breaks > 0 and arg("report", "") == "" then fail(tree.summary) end
 end
