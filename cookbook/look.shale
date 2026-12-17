@@ -53,10 +53,19 @@ const REV = arg("rev", "")
 const REPO = arg("repo", ".")
 not_option("look", "rev", REV)
 
+-- `rev` as its commit's hash, for `git show`'s `rev:path`: a rev named
+-- like a mount (a branch `build`) would make `build:path`, which `run`
+-- refuses as a mount path.
+function rev_commit()
+  if REV == "" then return "" end
+  return trim(git_call(REPO, {"rev-parse", "--verify", "-q", REV .. "^{commit}"}, nil, true, nil).out)
+end
+const REV_COMMIT = rev_commit()
+
 -- A file's text: as the disk holds it, or as `rev` does.
 function text_of(path)
   if REV == "" then return read(path) end
-  return git_show(REPO, REV .. ":" .. path)
+  return git_show(REPO, REV_COMMIT .. ":" .. path)
 end
 
 -- The files under `place` at `rev` (`place` itself when it is a file there).
@@ -74,7 +83,7 @@ end
 -- {{line, text}, ...}}`, from one `git grep` (a `git show` a file would
 -- spend a program on each file). It exits 1 when nothing is found.
 function grep_at_rev(place)
-  local argv = {"git", "-c", "color.ui=never", "--no-optional-locks", "grep", "-n", "-I", "-F", "-e", FIND, REV, "--"}
+  local argv = {"git", "-c", "color.ui=never", "--no-optional-locks", "grep", "-n", "-I", "-F", "-e" .. FIND, REV, "--"}
   if place ~= "." then push(argv, place) end
   local r = run(argv, {cwd = REPO, timeout_ms = 60000, whole = 16777216})
   if r.code ~= 0 and r.code ~= 1 then fail("look: `git grep` at " .. REV .. " exited " .. r.code .. ": " .. sub(r.out, 1, 200)) end

@@ -61,7 +61,10 @@ end
 function judge(dir, path, name, rev)
   local at = path_under(dir, path)
   local prefix_from_repo_top = trim(must(run({"git", "rev-parse", "--show-prefix"}, {cwd = dir, timeout_ms = 10000, whole = 4096})).out)
-  local old_source = must(run({"git", "show", rev .. ":" .. prefix_from_repo_top .. path}, {cwd = dir, timeout_ms = 30000, whole = 16777216})).out
+  -- `rev` as its commit's hash: a rev named like a mount (a branch
+  -- `scratch`) would make `scratch:x.zig`, which `run` refuses as a mount path.
+  local commit = trim(must(run({"git", "rev-parse", "--verify", "-q", rev .. "^{commit}"}, {cwd = dir, timeout_ms = 10000, whole = 4096})).out)
+  local old_source = must(run({"git", "show", commit .. ":" .. prefix_from_repo_top .. path}, {cwd = dir, timeout_ms = 30000, whole = 16777216})).out
   local new_source = read(at)
   local test_path = path_under(dirname(at), "zz_const_judge_test.zig")
   if exists(test_path) then fail("check_const_unchanged: " .. test_path .. " is there already: a judge left behind? remove it") end
@@ -71,8 +74,7 @@ function judge(dir, path, name, rev)
   local result = run({"zig", "test", real(test_path)}, {timeout_ms = 300000, tail = 8000})
   remove(test_path)
   if result.code ~= 0 then
-    print(result.out)
-    fail("check_const_unchanged: `" .. name .. "` in " .. path .. " is not the bytes it was at " .. rev)
+    fail("check_const_unchanged: `" .. name .. "` in " .. path .. " is not the bytes it was at " .. rev .. "; zig said:\n" .. result.out)
   end
   print("check_const_unchanged: `" .. name .. "` in " .. path .. " is the same bytes as at " .. rev)
   return nil
@@ -92,6 +94,12 @@ function git_in(dir, words_of_git)
   must(run(argv, {cwd = dir, timeout_ms = 30000, tail = 5}))
 end
 
+-- Whether this machine runs `zig`: the judging cases need it.
+function zig_runs()
+  local a = attempt(run, {"zig", "version"}, {timeout_ms = 30000, tail = 2, want = "tool: whether this machine has zig"})
+  return a.ok and a.value.ended == "exit" and a.value.code == 0
+end
+
 function self_test()
   -- Finding it: either form, first in the file or below, on one line or more.
   local want = "pub const zz = \"x\";\n"
@@ -107,6 +115,10 @@ function self_test()
 
   -- Judged by Zig: dropping the `pub` and moving the text behind a `pub` import
   -- keeps the bytes; the same declarations with one byte changed do not.
+  if not zig_runs() then
+    print("check_const_unchanged self_test: SKIPPED: the judging cases (no runnable zig here); the finding cases passed")
+    return nil
+  end
   local dir = fresh_dir("scratch:", "check_const_unchanged")
   git_in(dir, {"init", "-q"})
   replace(dir .. "/x.zig", "pub const page = \"ab\";\n")
@@ -115,11 +127,17 @@ function self_test()
   replace(dir .. "/parts.zig", "pub const a = \"ab\";\npub const c = \"ac\";\n")
   replace(dir .. "/x.zig", "pub const parts = @import(\"parts.zig\");\nconst page = parts.a;\n")
   judge(dir, "x.zig", "page", "HEAD")
+  -- A rev named like a mount is read as a rev, not refused as a mount path.
+  git_in(dir, {"branch", "scratch"})
+  judge(dir, "x.zig", "page", "scratch")
   replace(dir .. "/x.zig", "pub const parts = @import(\"parts.zig\");\npub const page = parts.c;\n")
-  expect_stop("a changed constant", attempt(judge, dir, "x.zig", "page", "HEAD"), "`page` in x.zig is not the bytes it was at HEAD")
+  local changed = attempt(judge, dir, "x.zig", "page", "HEAD")
+  expect_stop("a changed constant", changed, "`page` in x.zig is not the bytes it was at HEAD")
+  -- Zig's own comparison failed it, not a build or a missing tool.
+  expect_stop("a changed constant, by Zig's comparison", changed, "TestExpectedEqual")
   expect("the throwaway test", tostring(exists(dir .. "/zz_const_judge_test.zig")), "false")
   remove_tree(dir)
-  print("check_const_unchanged self_test: PASS (const and pub const found and judged, same bytes pass, changed bytes and a missing constant stop)")
+  print("check_const_unchanged self_test: PASS (const and pub const found and judged, same bytes pass, a rev named like a mount read as a rev, changed bytes and a missing constant stop)")
   return nil
 end
 
