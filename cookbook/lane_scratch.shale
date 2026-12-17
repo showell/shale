@@ -6,7 +6,9 @@
 --   shale cookbook/lane_scratch.shale self_test=1     (from Shale's root)
 --
 -- `<lane>` is the lane's folder name in `build:lanes`, so
--- `remove_lane.shale` deletes the scratch folder with the lane. Each line
+-- `remove_lane.shale` deletes the scratch folder with the lane. A lane
+-- over two repos (two worktrees, one folder) names its folder on the last
+-- removal: `remove_lane.shale dir=<worktree> scratch=<lane>`. Each line
 -- is a role, its Shale path and its folder on disk:
 --
 --   folder: build:scratch/<lane>/ /home/<user>/build/scratch/<lane>/

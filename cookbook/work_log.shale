@@ -207,7 +207,7 @@ function old_scratch(places, log, clock)
   if is_dir(places.lanes) then
     for w in walk(places.lanes, {depth = 1}) do push(lanes, basename(w.path)) end
   end
-  local found = nil
+  local candidates = {}
   for w in walk(places.scratch, {depth = 1}) do
     local name = basename(w.path)
     local newest = w.modified
@@ -220,11 +220,13 @@ function old_scratch(places, log, clock)
     for e in log.entries do
       if e.name == name then named = true end
     end
-    if not named and clock - newest > SCRATCH_OLD_SECONDS then
-      -- The places are read once, and only when a folder is old.
-      if found == nil then found = scratch_lines(places, "scratch/") end
-      if #mentions_in(found, name) == 0 then push(old, name) end
-    end
+    if not named and clock - newest > SCRATCH_OLD_SECONDS then push(candidates, name) end
+  end
+  if #candidates == 0 then return old end
+  -- The places are read once, for every old folder's name at once.
+  local found = scratch_lines(places, candidates)
+  for name in candidates do
+    if #mentions_in(found, name) == 0 then push(old, name) end
   end
   return old
 end
@@ -319,13 +321,14 @@ end
 -- nothing, judged a day on (all old) and now (none old).
 function old_scratch_test(dir)
   local places = {scratch = dir .. "/scratch", lanes = dir .. "/lanes", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", skip = ""}
-  for name in {"by-lane", "by-started", "by-queue", "by-log", "by-file", "unnamed", "near"} do mkdir(places.scratch .. "/" .. name) end
-  create(places.scratch .. "/unnamed/notes.txt", "notes\n")
+  for name in {"by-lane", "by-started", "by-queue", "by-log", "by-file", "by-bare", "by-brief", "unnamed", "near"} do mkdir(places.scratch .. "/" .. name) end
+  create(places.scratch .. "/unnamed/notes.txt", "inputs in build:scratch/by-brief/\n")
+  create(places.scratch .. "/near/notes.txt", "my own: build:scratch/near\n")
   mkdir(places.lanes .. "/by-lane")
   must(run({"git", "init", "-q", real(places.lanes .. "/by-lane")}, {timeout_ms = 30000, whole = 10000}))
   create(places.lanes .. "/by-lane/brief.md", "results go to ~/build/scratch/by-file/\n")
-  create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nsee build:scratch/by-queue/x.md and build:scratch/near-old/ and build:scratch/near.md\n")
-  create(places.work_log, "# work_log repos=\n2026-12-10T00:00:00Z started by-started: a lane\n2026-12-10T00:00:00Z box probe: kept in /home/x/build/scratch/by-log\n")
+  create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nsee build:scratch/by-queue/x.md and build:scratch/near-old/ and build:scratch/near_v2\n")
+  create(places.work_log, "# work_log repos=\n2026-12-10T00:00:00Z started by-started: a lane\n2026-12-10T00:00:00Z box probe: kept in /home/x/build/scratch/by-log\n2026-12-10T00:00:00Z box card: by-bare stays until the card returns\n")
   local log = read_log(places.work_log)
   local later = now() + 2 * 86400
   local old = old_scratch(places, log, later)

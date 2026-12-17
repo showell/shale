@@ -5,6 +5,7 @@
 --
 --   cd ~/build/lanes && shale cookbook:remove_lane.shale dir=apps-list
 --   cd ~/build/lanes && shale cookbook:remove_lane.shale dirs=apps-list,x86-mod
+--   cd ~/build/lanes && shale cookbook:remove_lane.shale dir=housekeeping-shale scratch=housekeeping
 --   shale cookbook:remove_lane.shale self_test=1
 --
 -- The rule: a lane is removed only after `retire_checkout` clears it. A bare
@@ -14,12 +15,10 @@
 --
 -- In order:
 --
--- 0. **Check the lane's scratch folder**, `build:scratch/<lane>/`, when
---    there is one: anything still in use that names it by its path stops
---    the run, saying each place, with nothing removed. The places are the
---    queue's open items, the work log's lines and every other lane in the
---    root (`scratch_mentions.shale`, the rule's one home). Close or fix
---    what names it, then run again.
+-- 0. **Check the scratch folder** `build:scratch/<scratch>/`: `scratch=`,
+--    the lane's name by default (a lane over two repos names its one folder
+--    on the last removal; `dirs=` takes none). Anything in use naming it
+--    stops the run, nothing removed (`scratch_mentions.shale`, the rule).
 -- 1. **Fetch** the lane's origin (`git_fetch(lane, {remote = "origin",
 --    prune = true})`, from the lane, whose refs a worktree shares with its
 --    main checkout, so a fetch over ssh runs unconfined), so the checks
@@ -103,8 +102,8 @@
 --    from the lane before it goes, so a push over ssh runs unconfined) when
 --    one is left on origin and is merged, by the same rule; else it is
 --    kept, said.
--- 6. **Delete the lane's scratch folder**, checked at 0, once the lane is
---    gone; the outcome says so, or that the lane had none.
+-- 6. **Delete it** by `delete_scratch`, which checks again just before
+--    `remove_tree`: deleted, kept (why), or none.
 --
 -- Each step prints one line, and the last line is the outcome: `removed:
 -- <lane> (...)` naming what was deleted and what was kept.
@@ -115,10 +114,11 @@
 -- `memory:` in the scratch folder, `cookbook:` this one), so
 -- `retire_checkout` checks the plants and nothing of the box. A lane with an
 -- unpushed commit is refused and left whole, its branch too; a merged lane
--- whose scratch folder a planted queue item, then a log line, then a file
--- in another lane names is refused each time (and near misses, a longer
--- name and a file's, refuse nothing), then, with none left, is removed
--- with its branch here and on origin and its scratch folder; a lane pushed and not
+-- whose scratch folder a queue item, a log line or another lane names is
+-- refused each time (near misses refuse nothing), then removed with its
+-- branch here and on origin and its scratch folder (scratch_mentions'
+-- own plants run too: each spelling, briefs, a missing source, the
+-- allow-list, the late check); a lane pushed and not
 -- merged is removed and its branch kept on both sides; a lane rebased onto
 -- main (its commits picked there under new hashes) is removed with its
 -- branch on both sides; a lane with one of its two commits picked is
@@ -147,6 +147,7 @@ use("./scratch_mentions.shale")
 
 const DIR = arg("dir", "")
 const DIRS = arg("dirs", "")
+const SCRATCH_NAME = arg("scratch", "")
 const SELF_TEST = arg("self_test", 0)
 -- Where another clone of a submodule's project is looked for (step 3).
 const CLONES = {".", "repos:"}
@@ -538,6 +539,12 @@ function submodule_check(lane_os, repo_os, branch, base, places)
   return {count = #repos, said = " by `--force`, its " .. #repos .. " submodule " .. repositories(#repos) .. " clean, each commit on a remote" .. held .. ", its " .. named .. " " .. merged_said}
 end
 
+-- The places `scratch_mentions.shale` searches for the lane `dir`: its
+-- own worktree skipped.
+function lane_places(cfg, dir)
+  return {scratch = cfg.places.scratch, queue = cfg.places.queue, work_log = cfg.places.work_log, lanes = cfg.root, skip = dir}
+end
+
 -- The removal of the lane `dir` in the root `cfg.root`, `cfg.env` the
 -- child run's environment, `cfg.places` where scratch folders and the
 -- queue and work log files are (`box_places`, or the self-test's). Gives
@@ -547,14 +554,13 @@ function remove_lane(cfg)
   while ends_with(dir, "/") do dir = sub(dir, 1, #dir - 1) end
   if dir == "" then fail("remove_lane: name the lane, `dir=<lane>`, a folder in the root (run from the folder that holds the lanes)") end
   if starts_with(dir, "/") or starts_with(dir, "~") or contains(dir, ":") or contains(dir, "..") or contains(dir, "/") then fail("remove_lane: `dir=" .. dir .. "` must be a folder in the root, by its name (`dir=apps-list`): run from the folder that holds it") end
+  scratch_name(dir)
   local path = path_under(cfg.root, dir)
   if not exists(path) then fail("remove_lane: there is no folder " .. path) end
-  local scratch = path_under(cfg.places.scratch, dir)
-  if exists(scratch) then
-    if not is_dir(scratch) then fail("remove_lane: " .. scratch .. " is not a folder; nothing removed") end
-    local named = scratch_mentions(dir, {queue = cfg.places.queue, work_log = cfg.places.work_log, lanes = cfg.root, skip = dir})
-    if #named > 0 then fail("remove_lane: " .. dir .. "'s scratch folder " .. scratch .. " is named by what is still in use, so it is kept and nothing removed: " .. join(named, "; ")) end
-  end
+  local scratch_of = get(cfg, "scratch", "")
+  if scratch_of == "" then scratch_of = dir end
+  local early = scratch_verdict(lane_places(cfg, dir), scratch_of)
+  if #early.named > 0 then fail("remove_lane: " .. dir .. "'s scratch folder " .. early.folder .. " is named by what is still in use, so it is kept and nothing removed: " .. join(early.named, "; ")) end
   local lane_os = real(path)
   local is_clone = exists(path .. "/.git/HEAD")
   local is_worktree = not is_clone and exists(path .. "/.git")
@@ -619,12 +625,7 @@ function remove_lane(cfg)
     remove_tree(path)
     say(said, "deleted the clone " .. lane_os .. ", its local branches with it")
   end
-  if exists(scratch) then
-    remove_tree(scratch)
-    say(said, "deleted its scratch folder " .. scratch)
-  else
-    say(said, "no scratch folder " .. scratch)
-  end
+  say(said, delete_scratch(lane_places(cfg, dir), scratch_of))
   return "removed: " .. dir .. " (" .. join(said, "; ") .. ")"
 end
 
@@ -876,7 +877,7 @@ function self_test()
   local merged_scratch = places.scratch .. "/merged"
   mkdir(merged_scratch .. "/review")
   create(merged_scratch .. "/brief.md", "the brief\n")
-  local near = "see build:scratch/merged-old/ and build:scratch/merged.txt"
+  local near = "see build:scratch/merged-old/ and build:scratch/merged_v2/"
   local queue_head = "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: housekeeping\n"
   create(places.queue, queue_head .. near .. "\nits notes are in build:scratch/merged/brief.md\n")
   create(places.work_log, "# work_log repos=\n")
@@ -887,6 +888,12 @@ function self_test()
   expect("merged, a queue item names its scratch: still there", exists(L .. "/merged/b.txt"), true)
   expect("merged, a queue item names its scratch: its scratch still there", exists(merged_scratch .. "/brief.md"), true)
   print("refused as it should be: " .. by_queue.error)
+  local dot = attempt(remove_lane, {root = L, dir = "merged", scratch = ".", env = env, clones = clones, places = places})
+  expect("scratch=.: refused by the allow-list", not dot.ok and contains(dot.error, "is not a scratch folder's name"), true)
+  local dot_lane = attempt(remove_lane, {root = L, dir = ".", env = env, clones = clones, places = places})
+  expect("dir=.: refused by the allow-list", not dot_lane.ok and contains(dot_lane.error, "is not a scratch folder's name"), true)
+  expect("scratch=.: the scratch root still there", exists(merged_scratch .. "/brief.md"), true)
+  scratch_rule_self_test(T .. "/rule")
   replace(places.queue, queue_head .. near .. "\n")
   replace(places.work_log, "# work_log repos=\n2026-12-17T00:00:00Z started merged: a lane -> ~/build/scratch/merged/\n")
   local by_log = attempt(remove_lane, {root = L, dir = "merged", env = env, clones = clones, places = places})
@@ -916,8 +923,11 @@ function self_test()
   expect("pushed: the outcome says it had no scratch folder", contains(pushed, "; no scratch folder " .. places.scratch .. "/pushed)"), true)
   print(pushed)
 
-  local rebased = remove_lane({root = L, dir = "rebased", env = env, clones = clones, places = places})
+  mkdir(places.scratch .. "/shared-scratch")
+  local rebased = remove_lane({root = L, dir = "rebased", scratch = "shared-scratch", env = env, clones = clones, places = places})
   expect("rebased: gone", exists(L .. "/rebased"), false)
+  expect("rebased, scratch=shared-scratch: that folder deleted", exists(places.scratch .. "/shared-scratch"), false)
+  expect("rebased, scratch=shared-scratch: the outcome says so", contains(rebased, "; deleted its scratch folder " .. places.scratch .. "/shared-scratch)"), true)
   expect("rebased: its local branch gone", branch_there(M, "refs/heads/rebased"), false)
   expect("rebased: its branch on origin gone", git(Tos .. "/origin.git", {"rev-parse", "-q", "--verify", "refs/heads/rebased"}).code == 0, false)
   expect("rebased: the outcome says by patch", contains(rebased, "deleted remote rebased: rebased into origin/main, each of its 2 commits there by its patch"), true)
@@ -1024,7 +1034,7 @@ function self_test()
   print(solo)
 
   remove_tree(T)
-  print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a local tag alone holds (and one whose commit its remote's tag holds removed), one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane whose scratch folder a queue item, a log line or another lane names refused, then, with none left, removed with its branch here and on origin and its scratch folder; a pushed, unmerged lane removed and its branch kept; a rebased lane removed with its branch on both sides; a partly picked lane's branch kept; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
+    print("remove_lane self_test: PASS (each case the header's self_test paragraph names)")
   return nil
 end
 
@@ -1052,11 +1062,12 @@ if SELF_TEST == 1 then
   self_test()
 elseif DIRS ~= "" then
   if DIR ~= "" then fail("remove_lane: give `dir=` or `dirs=`, not both") end
+  if SCRATCH_NAME ~= "" then fail("remove_lane: `scratch=` goes with one lane, `dir=`, not `dirs=`") end
   local names = {}
   for n in split(DIRS, ",") do
     if trim(n) ~= "" then push(names, trim(n)) end
   end
   remove_lanes(names)
 else
-  print(remove_lane({root = ".", dir = DIR, env = {}, clones = CLONES, places = box_places()}))
+  print(remove_lane({root = ".", dir = DIR, scratch = SCRATCH_NAME, env = {}, clones = CLONES, places = box_places()}))
 end
