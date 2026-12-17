@@ -33,6 +33,10 @@
 -- by its words, not its place or its steps (`── stop: <words>`). A fresh scratch folder's
 -- name (`scratch:methods.XXXXXX`) the copy's own path and the `tools`
 -- mount's are masked, as they differ from run to run and box to runner.
+-- A case whose `pin` names a Roc this box lacks (`tools:roc-<pin>/roc`,
+-- which .github/actions/roc-deps installs on CI) is SKIPPED, said by name
+-- and counted on the last line, never passed; `write=1` refuses to run
+-- without it.
 -- budget: programs=400 reads=100000 steps=400000000 arena_bytes=1000000000 output_bytes=2000000 changes=20000 change_bytes=200000000
 use("cookbook:roc/pinned.shale")
 use("cookbook:roc/types.shale")
@@ -183,6 +187,12 @@ function section(c)
   return {text = join(ls, "\n"), ms = r.ms}
 end
 
+-- Why case `c` can't run on this box, or "": a `pin` whose Roc is missing.
+function missing_for(c)
+  if has_key(c, "pin") and not exists("tools:roc-" .. c.pin .. "/roc") then return "no tools:roc-" .. c.pin .. "/roc, the Roc its roc-version pins" end
+  return ""
+end
+
 function cases()
   local out = {}
   for c in CASES do push(out, c) end
@@ -210,6 +220,9 @@ end
 
 if WRITE then
   local all = {}
+  for c in cases() do
+    if missing_for(c) ~= "" then fail("check_goldens: write=1 needs every case's Roc: " .. missing_for(c)) end
+  end
   for c in cases() do push(all, section(c).text) end
   replace(GOLDENS, join(all, "\n") .. "\n")
   print("check_goldens: wrote " .. #all .. " cases to " .. GOLDENS)
@@ -217,8 +230,15 @@ else
   local golden = golden_sections()
   local wrong = 0
   local n = 0
+  local skipped = 0
   for c in cases() do
     n = n + 1
+    local missing = missing_for(c)
+    if missing ~= "" then
+      print("SKIPPED " .. trim(join(split(c.values, "\n"), " ")) .. ": " .. missing)
+      skipped = skipped + 1
+      continue
+    end
     local got = section(c)
     local head = lines(got.text)[1]
     local want = get(golden, head, nil)
@@ -244,6 +264,10 @@ else
       print("ok   " .. head .. " (" .. got.ms .. " ms)")
     end
   end
-  if wrong > 0 then fail("check_goldens: " .. wrong .. " of " .. n .. " cases differ from " .. GOLDENS) end
-  print("check_goldens: all " .. n .. " cases match " .. GOLDENS)
+  if wrong > 0 then fail("check_goldens: " .. wrong .. " of " .. n .. " cases differ from " .. GOLDENS .. ", " .. skipped .. " SKIPPED") end
+  if skipped > 0 then
+    print("check_goldens: " .. (n - skipped) .. " of " .. n .. " cases match " .. GOLDENS .. "; " .. skipped .. " SKIPPED (named above)")
+  else
+    print("check_goldens: all " .. n .. " cases match " .. GOLDENS)
+  end
 end
