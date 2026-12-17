@@ -43,10 +43,15 @@
 --   ignored ones, a build's output). A symbolic link there is no lane (on
 --   the box each points at a main checkout) and is passed by;
 -- - **every file in `places.scratch`** outside the folder judged
---   (`git grep --no-index`): briefs, reviews and fixes of the other lanes.
+--   (`git grep --no-index`): briefs, reviews and fixes of the other lanes;
+-- - **every file in `places.memory`**, the memory folder, by a path only
+--   (its `.git` passed by): a memory pointing at a scratch folder keeps it;
+-- - **with `places.halves`** (remove_lane's `scratch=` naming a folder
+--   other than the lane's), every other lane folder named `<name>-...`:
+--   the other half of a lane over two repos, still running.
 --
 -- **A source that can't be read fails closed:** a missing queue file,
--- work log file, lanes folder or scratch folder, a lane that is no git
+-- work log file, lanes folder, scratch folder or memory folder, a lane that is no git
 -- checkout, or a grep that fails stops the run, naming it, since a place
 -- not searched is not a place that names nothing.
 --
@@ -56,7 +61,7 @@
 -- `work_log.shale do=orient` flags old scratch folders nothing names.
 --
 --   use("cookbook:scratch_mentions.shale")
---   local said = scratch_mentions(name, {scratch = "build:scratch", queue = QUEUE, work_log = LOG, lanes = "build:lanes", skip = ""})
+--   local said = scratch_mentions(name, {scratch = "build:scratch", queue = QUEUE, work_log = LOG, lanes = "build:lanes", memory = "memory:", skip = "", halves = false})
 
 -- `name`, when the allow-list (above) holds it; else a stop.
 function scratch_name(name)
@@ -175,8 +180,22 @@ function scratch_claims(places, names)
   if not is_dir(places.lanes) then fail("scratch_mentions: no lanes folder " .. places.lanes .. "; nothing deleted") end
   -- A lane folder still there (a symbolic link too) is a reference by its
   -- name, as a log line's is: a running lane keeps its scratch folder.
+  -- With `places.halves` (a lane over two repos, its scratch folder named
+  -- apart from its folders), another lane named `<name>-...` is its other
+  -- half, still running: it claims `<name>` (`half_of`).
   for w in walk(places.lanes, {depth = 1}) do
-    if basename(w.path) ~= places.skip then push(found, {where = "the lane folder " .. w.path .. ", still there", text = basename(w.path), path_text = "", bare_text = basename(w.path), folder = ""}) end
+    local lane = basename(w.path)
+    if lane ~= places.skip then
+      local half_of = ""
+      if get(places, "halves", false) then
+        for nm in names do
+          if starts_with(lane, nm .. "-") then half_of = nm end
+        end
+      end
+      local where = "the lane folder " .. w.path .. ", still there"
+      if half_of ~= "" then where = where .. ", the other half of a lane over two repos" end
+      push(found, {where = where, text = lane, path_text = "", bare_text = lane, folder = "", half_of = half_of})
+    end
   end
   for w in walk(places.lanes, {depth = 1}) do
     if w.kind == "directory" and basename(w.path) ~= places.skip then
@@ -207,6 +226,22 @@ function scratch_claims(places, names)
       push(found, {where = "the scratch file " .. places.scratch .. "/" .. l, text = l, path_text = l, bare_text = "", folder = folder})
     end
   end
+  -- The memory folder (`places.memory`): a memory file pointing at a
+  -- scratch folder by its path keeps it. Its git repo's own files are no
+  -- memory and are passed by.
+  if not is_dir(places.memory) then fail("scratch_mentions: no memory folder " .. places.memory .. "; nothing deleted") end
+  local margv = {"git", "grep", "--no-index", "-n", "-I", "-F"}
+  for x in needles do push(margv, x) end
+  push(margv, "--")
+  push(margv, ".")
+  push(margv, ":(exclude).git")
+  local mr = run(margv, {timeout_ms = 120000, whole = 16000000, cwd = places.memory, want = "nonzero: 1 is no match, said by the caller"})
+  if mr.code ~= 0 and mr.code ~= 1 then fail("scratch_mentions: `git grep --no-index` in " .. places.memory .. " exited " .. mr.code .. ": " .. sub(trim(mr.out), 1, 500) .. "; nothing deleted") end
+  if mr.code == 0 then
+    local sep = "/"
+    if ends_with(places.memory, ":") then sep = "" end
+    for l in lines(mr.out) do push(found, {where = "the memory file " .. places.memory .. sep .. l, text = l, path_text = l, bare_text = "", folder = ""}) end
+  end
   return found
 end
 
@@ -215,8 +250,8 @@ end
 function mentions_in(found, name)
   local said = {}
   for f in found do
-    if f.folder ~= name and (names_scratch(f.path_text, name, false) or names_scratch(f.bare_text, name, true)) then
-      if f.folder == "" then push(said, f.where .. ": " .. shown_line(f.text)) else push(said, shown_line(f.where)) end
+    if f.folder ~= name and (names_scratch(f.path_text, name, false) or names_scratch(f.bare_text, name, true) or get(f, "half_of", "") == name) then
+      if f.folder ~= "" or starts_with(f.where, "the memory file ") then push(said, shown_line(f.where)) else push(said, f.where .. ": " .. shown_line(f.text)) end
     end
   end
   return said
@@ -257,8 +292,12 @@ end
 -- folder's brief names it, its own files don't; a missing source stops;
 -- the allow-list refuses; delete_scratch keeps a folder named since.
 function scratch_rule_self_test(dir)
-  local places = {scratch = dir .. "/scratch", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", lanes = dir .. "/lanes", skip = ""}
+  local places = {scratch = dir .. "/scratch", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", lanes = dir .. "/lanes", memory = dir .. "/memory", skip = "", halves = false}
   mkdir(places.lanes)
+  mkdir(places.memory)
+  must(run({"git", "init", "-q", real(places.memory)}, {timeout_ms = 30000, whole = 10000}))
+  create(places.memory .. "/.git/planted.txt", "not a memory: build:scratch/x/\n")
+  create(places.memory .. "/MEMORY.md", "- the x lane, said bare\n")
   mkdir(places.scratch .. "/x/review")
   create(places.scratch .. "/x/brief.md", "my own folder: build:scratch/x\n")
   create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\n")
@@ -311,6 +350,32 @@ function scratch_rule_self_test(dir)
   remove_tree(places.lanes .. "/runlane")
   local gone_lane = delete_scratch(places, "runlane")
   if exists(places.scratch .. "/runlane") then fail("scratch_rule_self_test: with its lane gone, build:scratch/runlane should go: " .. gone_lane) end
+  -- A memory file: a bare word claims nothing, a path does; the memory
+  -- repo's own .git is passed by (planted above).
+  mkdir(places.scratch .. "/mem")
+  create(places.memory .. "/project_mem.md", "the mem lane's notes\n")
+  local bare_mem = delete_scratch(places, "mem")
+  if exists(places.scratch .. "/mem") then fail("scratch_rule_self_test: a bare mem in a memory file should not keep build:scratch/mem: " .. bare_mem) end
+  mkdir(places.scratch .. "/mem")
+  create(places.memory .. "/project_mem2.md", "the design is in build:scratch/mem/design.md\n")
+  local path_mem = delete_scratch(places, "mem")
+  if not exists(places.scratch .. "/mem") or not contains(path_mem, "the memory file " .. places.memory .. "/project_mem2.md:1:") then fail("scratch_rule_self_test: a memory file's path should keep build:scratch/mem: " .. path_mem) end
+  remove(places.memory .. "/project_mem2.md")
+  local gone_mem = delete_scratch(places, "mem")
+  if exists(places.scratch .. "/mem") then fail("scratch_rule_self_test: with the memory gone, build:scratch/mem should go: " .. gone_mem) end
+  -- A lane over two repos: removing hk-shale with scratch=hk (halves), the
+  -- other half hk-kava keeps hk; with hk-kava gone, hk goes.
+  mkdir(places.lanes .. "/hk-kava")
+  must(run({"git", "init", "-q", real(places.lanes .. "/hk-kava")}, {timeout_ms = 30000, whole = 10000}))
+  mkdir(places.scratch .. "/hk")
+  local halves = {scratch = places.scratch, queue = places.queue, work_log = places.work_log, lanes = places.lanes, memory = places.memory, skip = "hk-shale", halves = true}
+  local half = delete_scratch(halves, "hk")
+  if not exists(places.scratch .. "/hk") or not contains(half, "the lane folder " .. places.lanes .. "/hk-kava, still there, the other half") then fail("scratch_rule_self_test: hk-kava should keep build:scratch/hk: " .. half) end
+  if #scratch_mentions("hk", places) ~= 0 then fail("scratch_rule_self_test: without halves, hk-kava should not claim hk") end
+  halves.skip = "hk-kava"
+  local last_half = delete_scratch(halves, "hk")
+  if exists(places.scratch .. "/hk") then fail("scratch_rule_self_test: removing hk-kava, its own half, should delete build:scratch/hk: " .. last_half) end
+  remove_tree(places.lanes .. "/hk-kava")
   -- The queue: the bare word names it.
   replace(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\nx stays until the card returns\n")
   said = scratch_mentions("x", places)

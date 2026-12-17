@@ -21,7 +21,8 @@
 --    allow-list refuses, or a place the rule can't read, stops the run with
 --    nothing removed; a claim on the folder never does: it keeps the
 --    folder at step 6, and the lane still goes (`scratch_mentions.shale`,
---    the rule).
+--    the rule). With `scratch=` other than the lane's name, any other lane
+--    named `<scratch>-...` is the other half, still running, and claims it.
 -- 1. **Fetch** the lane's origin (`git_fetch(lane, {remote = "origin",
 --    prune = true})`, from the lane, whose refs a worktree shares with its
 --    main checkout, so a fetch over ssh runs unconfined), so the checks
@@ -133,6 +134,8 @@ const CLONES = {".", "repos:"}
 const SCRATCH = "build:scratch"
 const QUEUE_FILE = "build:queue/queue.txt"
 const WORK_LOG_FILE = "build:work_log/work_log.txt"
+-- The memory folder, whose files may point at a scratch folder by its path.
+const MEMORY = "memory:"
 
 function git(dir_os, args)
   local argv = {"git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", dir_os}
@@ -514,10 +517,12 @@ function submodule_check(lane_os, repo_os, branch, base, places)
   return {count = #repos, said = " by `--force`, its " .. #repos .. " submodule " .. repositories(#repos) .. " clean, each commit on a remote" .. held .. ", its " .. named .. " " .. merged_said}
 end
 
--- The places `scratch_mentions.shale` searches for the lane `dir`: its
--- own worktree skipped.
-function lane_places(cfg, dir)
-  return {scratch = cfg.places.scratch, queue = cfg.places.queue, work_log = cfg.places.work_log, lanes = cfg.root, skip = dir}
+-- The places `scratch_mentions.shale` searches for the lane `dir`, whose
+-- scratch folder is `scratch_of`: its own worktree skipped. A folder named
+-- apart from the lane (`scratch=`, a lane over two repos) is claimed by
+-- the other half still there, any lane named `<scratch_of>-...`.
+function lane_places(cfg, dir, scratch_of)
+  return {scratch = cfg.places.scratch, queue = cfg.places.queue, work_log = cfg.places.work_log, lanes = cfg.root, memory = cfg.places.memory, skip = dir, halves = scratch_of ~= dir}
 end
 
 -- The removal of the lane `dir` in the root `cfg.root`, `cfg.env` the
@@ -536,7 +541,7 @@ function remove_lane(cfg)
   if scratch_of == "" then scratch_of = dir end
   -- Before anything goes: the name on the allow-list and every place the
   -- rule reads readable. What claims the folder is said at step 6.
-  scratch_verdict(lane_places(cfg, dir), scratch_of)
+  scratch_verdict(lane_places(cfg, dir, scratch_of), scratch_of)
   local lane_os = real(path)
   local is_clone = exists(path .. "/.git/HEAD")
   local is_worktree = not is_clone and exists(path .. "/.git")
@@ -601,13 +606,13 @@ function remove_lane(cfg)
     remove_tree(path)
     say(said, "deleted the clone " .. lane_os .. ", its local branches with it")
   end
-  say(said, delete_scratch(lane_places(cfg, dir), scratch_of))
+  say(said, delete_scratch(lane_places(cfg, dir, scratch_of), scratch_of))
   return "removed: " .. dir .. " (" .. join(said, "; ") .. ")"
 end
 
 -- The box's places for `cfg.places`.
 function box_places()
-  return {scratch = SCRATCH, queue = QUEUE_FILE, work_log = WORK_LOG_FILE}
+  return {scratch = SCRATCH, queue = QUEUE_FILE, work_log = WORK_LOG_FILE, memory = MEMORY}
 end
 
 -- The self-test: `url_project` here, then its own script as a child.

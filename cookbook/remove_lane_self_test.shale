@@ -124,7 +124,7 @@ function self_test()
   local env = {SHALE_MOUNTS = Tos .. "/mounts"}
   -- The box's places, planted: no lane's scratch folder here is the box's.
   -- The child sees them as the box's (`shown`), through the mounts file.
-  local places = {scratch = T .. "/build/scratch", queue = T .. "/build/queue/queue.txt", work_log = T .. "/build/work_log/work_log.txt"}
+  local places = {scratch = T .. "/build/scratch", queue = T .. "/build/queue/queue.txt", work_log = T .. "/build/work_log/work_log.txt", memory = T .. "/memory"}
   local shown = {scratch = "build:scratch", queue = "build:queue/queue.txt", work_log = "build:work_log/work_log.txt"}
   mkdir(T .. "/build/queue")
   mkdir(T .. "/build/work_log")
@@ -177,6 +177,9 @@ function self_test()
   git_ok(M, {"cherry-pick", "rebased~1", "rebased", "partly~1"})
   git_push(T .. "/main", {to = "main"})
   expect("rebased: its tip not an ancestor of main", git(M, {"merge-base", "--is-ancestor", "rebased", "main"}).code == 0, false)
+  -- A lane over two repos, its halves here both at main's tip: hk-shale
+  -- and hk-kava, one scratch folder hk between them.
+  for name in {"hk-shale", "hk-kava"} do git_ok(M, {"worktree", "add", "-q", "-b", name, Los .. "/" .. name}) end
   -- A clone on a branch pushed and merged.
   must(run({"git", "clone", "-q", Tos .. "/origin.git", Los .. "/clone"}, {timeout_ms = 30000, whole = 10000}))
   git_ok(Los .. "/clone", {"checkout", "-q", "-b", "cloned"})
@@ -380,6 +383,7 @@ function self_test()
   replace(places.work_log, history)
 
   mkdir(places.scratch .. "/shared-scratch")
+  create(places.memory .. "/project_shared.md", "the shared-scratch lane, said bare\n")
   local rebased = remove_lane({root = L, dir = "rebased", scratch = "shared-scratch", env = env, clones = clones, places = places})
   expect("rebased: gone", exists(L .. "/rebased"), false)
   expect("rebased, scratch=shared-scratch: that folder deleted", exists(places.scratch .. "/shared-scratch"), false)
@@ -389,13 +393,30 @@ function self_test()
   expect("rebased: the outcome says by patch", contains(rebased, "deleted remote rebased: rebased into origin/main, each of its 2 commits there by its patch"), true)
   print(rebased)
 
+  mkdir(places.scratch .. "/partly")
+  create(places.memory .. "/project_partly.md", "its design: build:scratch/partly/design.md\n")
   local partly = remove_lane({root = L, dir = "partly", env = env, clones = clones, places = places})
   expect("partly: gone", exists(L .. "/partly"), false)
   expect("partly: its local branch kept", branch_there(M, "refs/heads/partly"), true)
   expect("partly: its branch on origin kept", git(Tos .. "/origin.git", {"rev-parse", "-q", "--verify", "refs/heads/partly"}).code == 0, true)
   expect("partly: the outcome says why kept", contains(partly, "kept remote partly: 1 commit of 2 not in origin/main, the rest there by their patches"), true)
-  expect("partly: the outcome says it had no scratch folder", contains(partly, "; no scratch folder " .. shown.scratch .. "/partly)"), true)
+  expect("partly: its scratch folder kept by a memory file's path", exists(places.scratch .. "/partly"), true)
+  expect("partly: the outcome names the memory file", contains(partly, "; kept its scratch folder " .. shown.scratch .. "/partly, named by what is still in use: the memory file memory:project_partly.md:1:its design: build:scratch/partly/design.md"), true)
   print(partly)
+
+  -- A lane over two repos: the first half removed with scratch=hk keeps
+  -- the folder for the other half; the last half's removal deletes it.
+  mkdir(places.scratch .. "/hk/review")
+  local hk_shale = remove_lane({root = L, dir = "hk-shale", scratch = "hk", env = env, clones = clones, places = places})
+  expect("hk-shale: gone", exists(L .. "/hk-shale"), false)
+  expect("hk-shale, scratch=hk: the folder kept", exists(places.scratch .. "/hk/review"), true)
+  expect("hk-shale, scratch=hk: the outcome names hk-kava", contains(hk_shale, "; kept its scratch folder " .. shown.scratch .. "/hk, named by what is still in use: the lane folder ") and contains(hk_shale, "hk-kava, still there, the other half of a lane over two repos"), true)
+  print(hk_shale)
+  local hk_kava = remove_lane({root = L, dir = "hk-kava", scratch = "hk", env = env, clones = clones, places = places})
+  expect("hk-kava: gone", exists(L .. "/hk-kava"), false)
+  expect("hk-kava, scratch=hk: the folder deleted", exists(places.scratch .. "/hk"), false)
+  expect("hk-kava, scratch=hk: the outcome says so", contains(hk_kava, "; deleted its scratch folder " .. shown.scratch .. "/hk)"), true)
+  print(hk_kava)
 
   for name in {"parked-local", "parked-older"} do
     local r = attempt(remove_lane, {root = L, dir = name, env = env, clones = clones, places = places})
@@ -491,7 +512,7 @@ function self_test()
   print(solo)
 
   remove_tree(T)
-    print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a local tag alone holds (and one whose commit its remote's tag holds removed), one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane removed with its branch here and on origin, its scratch folder kept for another lane's claim and not for history; a pushed, unmerged lane removed and its branch kept, its scratch folder kept for an open queue item and an open started line; a rebased lane removed with its branch on both sides; a partly picked lane's branch kept; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
+    print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a local tag alone holds (and one whose commit its remote's tag holds removed), one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane removed with its branch here and on origin, its scratch folder kept for another lane's claim and not for history; a pushed, unmerged lane removed and its branch kept, its scratch folder kept for an open queue item and an open started line; a rebased lane removed with its branch on both sides and its scratch folder, a memory file's bare name no claim; a partly picked lane's branch kept, its scratch folder kept for a memory file's path; a lane over two repos whose first half's removal keeps the shared scratch folder for the other half and whose last half's deletes it; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
   return nil
 end
 

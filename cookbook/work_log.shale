@@ -279,7 +279,7 @@ function orient(file, clock)
   end
   if #log.repos == 0 then push(flags, "the log names no repos: do=repos repos=a,b") end
   for repo in log.repos do print_repo(repo, log, flags) end
-  local old = old_scratch({scratch = SCRATCH, lanes = LANES, queue = QUEUE_FILE, work_log = file, skip = ""}, log, clock)
+  local old = old_scratch({scratch = SCRATCH, lanes = LANES, queue = QUEUE_FILE, work_log = file, memory = "memory:", skip = "", halves = false}, log, clock)
   if #old > 0 then
     local shown = join(take(old, SCRATCH_SHOWN), " ")
     if #old > SCRATCH_SHOWN then shown = shown .. " ..." end
@@ -316,7 +316,8 @@ end
 -- old_scratch's plants: scratch folders, each named one way or by
 -- nothing, judged a day on (all old) and now (none old).
 function old_scratch_test(dir)
-  local places = {scratch = dir .. "/scratch", lanes = dir .. "/lanes", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", skip = ""}
+  local places = {scratch = dir .. "/scratch", lanes = dir .. "/lanes", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", memory = dir .. "/memory", skip = "", halves = false}
+  mkdir(places.memory)
   for name in {"by-lane", "by-started", "by-queue", "by-log", "by-file", "history", "by-brief", "unnamed", "near"} do mkdir(places.scratch .. "/" .. name) end
   create(places.scratch .. "/unnamed/notes.txt", "inputs in build:scratch/by-brief/\n")
   create(places.scratch .. "/near/notes.txt", "my own: build:scratch/near\n")
