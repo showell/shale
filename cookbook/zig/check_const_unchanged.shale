@@ -63,7 +63,9 @@ function judge(dir, path, name, rev)
   local prefix_from_repo_top = trim(must(run({"git", "rev-parse", "--show-prefix"}, {cwd = dir, timeout_ms = 10000, whole = 4096})).out)
   -- `rev` as its commit's hash: a rev named like a mount (a branch
   -- `scratch`) would make `scratch:x.zig`, which `run` refuses as a mount path.
-  local commit = trim(must(run({"git", "rev-parse", "--verify", "-q", rev .. "^{commit}"}, {cwd = dir, timeout_ms = 10000, whole = 4096})).out)
+  local found = run({"git", "rev-parse", "--verify", rev .. "^{commit}"}, {cwd = dir, timeout_ms = 10000, whole = 4096, want = "nonzero: said below"})
+  if found.code ~= 0 then fail("check_const_unchanged: rev " .. rev .. " is no commit here (git: " .. trim(found.out) .. ")") end
+  local commit = trim(found.out)
   local old_source = must(run({"git", "show", commit .. ":" .. prefix_from_repo_top .. path}, {cwd = dir, timeout_ms = 30000, whole = 16777216})).out
   local new_source = read(at)
   local test_path = path_under(dirname(at), "zz_const_judge_test.zig")
@@ -131,13 +133,14 @@ function self_test()
   git_in(dir, {"branch", "scratch"})
   judge(dir, "x.zig", "page", "scratch")
   replace(dir .. "/x.zig", "pub const parts = @import(\"parts.zig\");\npub const page = parts.c;\n")
+  expect_stop("a rev that is none", attempt(judge, dir, "x.zig", "page", "nope"), "rev nope is no commit here")
   local changed = attempt(judge, dir, "x.zig", "page", "HEAD")
   expect_stop("a changed constant", changed, "`page` in x.zig is not the bytes it was at HEAD")
   -- Zig's own comparison failed it, not a build or a missing tool.
   expect_stop("a changed constant, by Zig's comparison", changed, "TestExpectedEqual")
   expect("the throwaway test", tostring(exists(dir .. "/zz_const_judge_test.zig")), "false")
   remove_tree(dir)
-  print("check_const_unchanged self_test: PASS (const and pub const found and judged, same bytes pass, a rev named like a mount read as a rev, changed bytes and a missing constant stop)")
+  print("check_const_unchanged self_test: PASS (const and pub const found and judged, same bytes pass, a rev named like a mount read as a rev, a rev that is none named, changed bytes and a missing constant stop)")
   return nil
 end
 

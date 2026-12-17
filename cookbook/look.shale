@@ -29,7 +29,20 @@
 -- origin/master:QUEUE.md | awk`: every path of `at` and `in` is read as `rev` holds it, in the git checkout `repo` (default the
 -- root), through the git prelude; a folder of `in` is the files `git
 -- ls-tree` lists under it there, `like` as before. Its own argument, not a
--- `rev:path`, because a path's colon is already a mount's.
+-- `rev:path`, because a path's colon is already a mount's. `rev` is any
+-- tree-ish (a branch, a tag, `HEAD~1`, `HEAD:sub`); a branch named like a
+-- mount (`build`) is read as the branch, and a `find` that starts with a
+-- mount's name and a colon (`cookbook:`) or with `-` is looked for as
+-- written.
+--
+--   shale cookbook:look.shale self_test=1
+--
+-- `self_test=1` plants a git repo in a scratch folder and runs this recipe
+-- on it (`self=` names the recipe run, `cookbook:look.shale` unset): `at`
+-- at a branch named `build`, at `HEAD~1`, `HEAD` and a tree `HEAD:sub`;
+-- `find` of `cookbook:` and of `-e a`, at a rev and on the disk, at
+-- `HEAD:sub`, and of a literal that is nowhere; and a rev that is none,
+-- which stops naming it.
 --
 -- budget: steps=900000000 reads=100000 read_bytes=1000000000 arena_bytes=2000000000
 
@@ -53,19 +66,23 @@ const REV = arg("rev", "")
 const REPO = arg("repo", ".")
 not_option("look", "rev", REV)
 
--- `rev` as its commit's hash, for `git show`'s `rev:path`: a rev named
--- like a mount (a branch `build`) would make `build:path`, which `run`
--- refuses as a mount path.
-function rev_commit()
-  if REV == "" then return "" end
-  return trim(git_call(REPO, {"rev-parse", "--verify", "-q", REV .. "^{commit}"}, nil, true, nil).out)
+const SELF_TEST = arg("self_test", 0)
+const SELF = arg("self", "cookbook:look.shale")
+
+-- `rev`'s object (a commit, a tag or a tree) as its hash, for `git show`'s
+-- `rev:path`: a rev named like a mount (a branch `build`) would make
+-- `build:path`, which `run` refuses as a mount path. Asked only where a
+-- `rev:path` is made; `find` hands `rev` to git as it is.
+function rev_object()
+  local r = run({"git", "-C", real(REPO), "rev-parse", "--verify", "--end-of-options", REV}, {timeout_ms = 30000, whole = 10000, want = "nonzero: said below"})
+  if r.code ~= 0 then fail("look: rev " .. REV .. " is no revision in " .. REPO .. " (git: " .. trim(r.out) .. ")") end
+  return trim(r.out)
 end
-const REV_COMMIT = rev_commit()
 
 -- A file's text: as the disk holds it, or as `rev` does.
 function text_of(path)
   if REV == "" then return read(path) end
-  return git_show(REPO, REV_COMMIT .. ":" .. path)
+  return git_show(REPO, rev_object() .. ":" .. path)
 end
 
 -- The files under `place` at `rev` (`place` itself when it is a file there).
@@ -101,7 +118,7 @@ function grep_at_rev(place)
   return by_path
 end
 
-if AT == "" and FIND == "" then fail("look: give at=path:first-last[,...] or find=TEXT [in=dirs] [ext=zig]") end
+if AT == "" and FIND == "" and SELF_TEST ~= 1 then fail("look: give at=path:first-last[,...] or find=TEXT [in=dirs] [ext=zig]") end
 
 -- `path:first-last` or `path:n`, split at the last colon.
 function range_of(spec)
@@ -182,3 +199,63 @@ if FIND ~= "" then
   if cut then print("(a folder's search stopped at grep_tree's 10,000 hits: narrow in=)") end
   print(found .. " lines in " .. files .. " files")
 end
+
+-- ── the self-test ──────────────────────────────────────────────────────
+
+-- One run of the recipe on the plant repo `repo`, its values on stdin.
+function look_run(repo, values)
+  push(values, "repo=" .. repo)
+  return run({"shale", real(SELF), "--args-stdin"}, {stdin = join(values, "\n") .. "\n", timeout_ms = 60000, whole = 400000, want = "nonzero: said by the case"})
+end
+
+function look_git(d, args)
+  local argv = {"git", "-C", real(d), "-c", "user.email=t@t", "-c", "user.name=t"}
+  for a in args do push(argv, a) end
+  must(run(argv, {timeout_ms = 30000, whole = 10000}))
+  return nil
+end
+
+-- Whether a run's exit and output are as a case wants; a line for a wrong one.
+function look_case(wrong, name, r, code, has, lacks)
+  local bad = ""
+  if r.code ~= code then bad = "exited " .. r.code .. ", want " .. code end
+  if has ~= "" and not contains(r.out, has) then bad = bad .. " no `" .. has .. "`" end
+  if lacks ~= "" and contains(r.out, lacks) then bad = bad .. " has `" .. lacks .. "`" end
+  if bad ~= "" then
+    push(wrong, name .. ":" .. bad .. "\n" .. trim(r.out))
+  else
+    print("ok   " .. name)
+  end
+  return nil
+end
+
+function self_test()
+  local d = fresh_dir("scratch:", "look")
+  look_git(d, {"init", "-q", "-b", "main"})
+  replace(d .. "/f.txt", "old line\n")
+  mkdir(d .. "/sub")
+  replace(d .. "/sub/g.txt", "in sub\n")
+  look_git(d, {"add", "-A"})
+  look_git(d, {"commit", "-q", "-m", "one"})
+  replace(d .. "/f.txt", "new line\ncookbook: a mount-like line\n-e a dash line\n")
+  look_git(d, {"commit", "-q", "-a", "-m", "two"})
+  look_git(d, {"branch", "build", "HEAD~1"})
+  local wrong = {}
+  look_case(wrong, "at a branch named like a mount", look_run(d, {"rev=build", "at=f.txt:1"}), 0, "1\told line", "new line")
+  look_case(wrong, "at HEAD~1", look_run(d, {"rev=HEAD~1", "at=f.txt:1"}), 0, "1\told line", "new line")
+  look_case(wrong, "at HEAD, the other side", look_run(d, {"rev=HEAD", "at=f.txt:1"}), 0, "1\tnew line", "old line")
+  look_case(wrong, "at a tree, HEAD:sub", look_run(d, {"rev=HEAD:sub", "at=g.txt:1"}), 0, "1\tin sub", "")
+  look_case(wrong, "find spelled like a mount, at a rev", look_run(d, {"rev=HEAD", "find=cookbook: a", "in=."}), 0, "f.txt:2: cookbook: a mount-like line", "")
+  look_case(wrong, "find starting with -, at a rev", look_run(d, {"rev=HEAD", "find=-e a", "in=."}), 0, "f.txt:3: -e a dash line", "")
+  look_case(wrong, "find spelled like a mount, on the disk", look_run(d, {"find=cookbook: a", "in=" .. d}), 0, "f.txt:2: cookbook: a mount-like line", "")
+  look_case(wrong, "find at a tree, HEAD:sub", look_run(d, {"rev=HEAD:sub", "find=in sub", "in=."}), 0, "g.txt:1: in sub", "")
+  look_case(wrong, "find at a branch, of a literal that is nowhere", look_run(d, {"rev=build", "find=cookbook: a", "in=."}), 0, "0 lines in 2 files", "mount-like")
+  look_case(wrong, "a rev that is none", look_run(d, {"rev=nope", "at=f.txt:1"}), 1, "look: rev nope is no revision in", "")
+  remove_tree(d)
+  for w in wrong do print("FAIL " .. w) end
+  if #wrong > 0 then fail("look self-test: " .. #wrong .. " cases wrong") end
+  print("look self-test: all cases right")
+  return nil
+end
+
+if SELF_TEST == 1 then self_test() end

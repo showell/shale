@@ -222,9 +222,9 @@ function recipes_in(dir)
   return found
 end
 
--- The hold of HELD for `path`, or nil.
-function hold_of(path)
-  for h in HELD do
+-- The hold of `holds` (HELD, or a self-test's) for `path`, or nil.
+function hold_of(holds, path)
+  for h in holds do
     if h[1] == path then return h end
   end
   return nil
@@ -233,8 +233,9 @@ end
 -- The verdict on the tree at `dir`: `{rows, breaks, held, stale, summary}`,
 -- `rows` every recipe's verdict, `breaks` those that break a rule and are
 -- not held, `held` those HELD names with the rules they break, and `stale`
--- each hold under `dir` that matches no break.
-function judged_tree(verbs, dir)
+-- each hold under `dir` that matches no break. `holds` is HELD, or a
+-- self-test's own.
+function judged_tree(verbs, dir, holds)
   local rows = {}
   local breaks = {}
   local held = {}
@@ -248,7 +249,7 @@ function judged_tree(verbs, dir)
     local v = judged_recipe(verbs, p)
     push(rows, v)
     incr(by_kind, v.kind)
-    local h = hold_of(p)
+    local h = hold_of(holds, p)
     if v.rules ~= "" and h ~= nil and h[2] == v.rules then
       push(held, {path = p, rules = v.rules, reason = h[3], suggested = v.suggested})
       matched[p] = true
@@ -258,7 +259,7 @@ function judged_tree(verbs, dir)
     end
     yield()
   end
-  for h in HELD do
+  for h in holds do
     if starts_with(h[1], dir .. "/") and not has_key(matched, h[1]) then push(stale, h[1] .. " (held for " .. h[2] .. ": " .. h[3] .. ") breaks no longer as held") end
   end
   local rule_counts = {}
@@ -296,11 +297,28 @@ if arg("self_test", "") ~= "" then
     end
   end
   -- Every plant is in the table above, so a new one can't pass unjudged.
-  local tree = judged_tree(verbs, PLANTS)
+  local tree = judged_tree(verbs, PLANTS, {})
   if #tree.rows ~= #PLANT_VERDICTS then push(wrong, PLANTS .. " holds " .. #tree.rows .. " plants, the table " .. #PLANT_VERDICTS) end
+  -- The holds: one on a plant's break is held, shown and not a break; one
+  -- on a plant that breaks nothing is stale, and stops the run.
+  local holds = {
+    {PLANTS .. "/totals.shale", "runnable_without_verb", "a plant held"},
+    {PLANTS .. "/find_negatives.shale", "runnable_without_verb", "a hold matching no break"},
+  }
+  local h = judged_tree(verbs, PLANTS, holds)
+  if #h.held ~= 1 or h.held[1].path ~= PLANTS .. "/totals.shale" then push(wrong, "holds: want totals.shale held alone, got " .. #h.held .. " held") end
+  for b in h.breaks do
+    if b.path == PLANTS .. "/totals.shale" then push(wrong, "holds: totals.shale held and still a break") end
+  end
+  if #h.breaks ~= #tree.breaks - 1 then push(wrong, "holds: want " .. (#tree.breaks - 1) .. " breaks, got " .. #h.breaks) end
+  if #h.stale ~= 1 or not contains(h.stale[1], "find_negatives.shale") then push(wrong, "holds: want find_negatives.shale's hold stale alone, got " .. #h.stale .. " stale") end
+  local stopped = attempt(said_holds, h)
+  if stopped.ok or not contains(stopped.error, "1 holds in HELD match no break") then push(wrong, "holds: a stale hold did not stop the run") end
+  local shown = attempt(said_holds, judged_tree(verbs, PLANTS, {holds[1]}))
+  if not shown.ok then push(wrong, "holds: a hold matching its break stopped the run: " .. shown.error) end
   for w in wrong do print("FAIL " .. w) end
   if #wrong > 0 then fail(tostring(#wrong) .. " check_recipe_names plants wrong") end
-  local cookbook = judged_tree(verbs, "cookbook")
+  local cookbook = judged_tree(verbs, "cookbook", HELD)
   said_holds(cookbook)
   if COOKBOOK_ENFORCED and #cookbook.breaks > 0 then
     print_findings(cookbook.summary, break_lines(cookbook.breaks))
@@ -311,7 +329,7 @@ if arg("self_test", "") ~= "" then
   print("check_recipe_names: " .. #PLANT_VERDICTS .. " plants as they say; the cookbook: " .. #cookbook.breaks .. " of " .. #cookbook.rows .. " recipes break the standard, " .. #cookbook.held .. " held by name (" .. mode .. ")")
 else
   local verbs = verb_table(arg("verbs", "cookbook/recipe_verbs.txt"))
-  local tree = judged_tree(verbs, arg("dir", "cookbook"))
+  local tree = judged_tree(verbs, arg("dir", "cookbook"), HELD)
   print_findings(tree.summary, break_lines(tree.breaks))
   said_holds(tree)
   if #tree.breaks > 0 and arg("report", "") == "" then fail(tree.summary) end

@@ -36,7 +36,10 @@
 -- A case whose `pin` names a Roc this box lacks (`tools:roc-<pin>/roc`,
 -- which .github/actions/roc-deps installs on CI) is SKIPPED, said by name
 -- and counted on the last line, never passed; `write=1` refuses to run
--- without it.
+-- without it. The Pin case's golden names the roc-types CI installs (the
+-- default `tools:roc-types`, built for Roc 0.1.0_RC1, SELF_TEST_PIN): on a
+-- box whose default roc-types is built for another Roc, that case fails,
+-- its stop naming that Roc. The fix is the box's, not the golden's.
 -- budget: programs=400 reads=100000 steps=400000000 arena_bytes=1000000000 output_bytes=2000000 changes=20000 change_bytes=200000000
 use("cookbook:roc/pinned.shale")
 use("cookbook:roc/types.shale")
