@@ -1,52 +1,108 @@
-# shale
+# Shale
 
-Shale is a small scripting language for working on code. One line greps a
-whole repo. A short script refactors one. Every run is budgeted, confined,
-readable. Agents write it in place of bash, in place of Python.
+Shale is a small scripting language that AI coding agents write and run in
+place of bash and Python scripts. An agent that needs to search a repo, edit
+a few files or run a test suite writes a short Shale script, and Shale runs
+it with limits: every program it starts has a timeout, every run has
+budgets, and a script reads and writes only the folders it is given.
 
-The code here was written by AI coding agents (Claude), with human supervision.
-Point an agent at this repo to extend it.
+Nothing in it is exotic to a human reader. Scripts look like Lua, with
+loops, functions, strings, lists and maps, and a set of builtins for the
+usual shell work: files, folders, programs, git, text and JSON. If you can
+read a shell script or a Python script, you can read what your agent wrote.
 
-Shale scripts look like Lua. A C runtime reads each one, compiles it to
-bytecode and runs it on a small virtual machine. Its builtins cover the
-common Linux work: reading, editing and searching files, walking folders,
-running programs and background jobs, git, text and JSON. The whole runtime
-builds as one C file, links only the C library, and weighs under a
-megabyte. It runs on Linux x86-64, as the only shell on our development
-box: every command our agents issue goes through it.
+It is for people who already work with Claude Code and want to hand it more
+of the shell. It runs on Linux x86-64, as the only shell on the box where it
+is developed: every command the agents there issue goes through it. The code
+here was written by Claude, with human supervision.
 
-## Why use it instead of bash or Python
+## What it looks like
 
-Every script runs inside guard rails:
+A program, run with a timeout, keeping only the last three lines of its
+output:
 
-- **`run` is bounded.** A program runs with a timeout and a keep (`head`,
-  `tail` or `whole`), so a hung test is stopped and a megabyte of build log
-  comes back as its last 40 lines.
-- **Every run has budgets**: steps, reads, bytes read and bytes printed
-  (64 KiB unset). A run that hits one stops and says which; `--budget
-  NAME=N` raises it.
-- **A stop is one line** that says where and why, with a class (`type`,
-  `index`, `refused`, `budget reads`).
-- **It is confined.** A script reads and writes only under the folder it
-  runs in and the mounts you name (`name:path`): no `..`, no absolute
-  paths. A program it runs is held to the same mounts by the kernel
-  (Landlock), and so is everything that program starts.
-- **It refuses the risky shortcut, by name.** `run` refuses a program at a
-  path git does not track (a script just written, not yet read), a shell or
-  an interpreter (`bash`, `python3`, `node`), and a text tool Shale already
-  has (`grep`, `sed`); `{want = "tag: why"}` runs one anyway, logged. A
-  misspelled `name=value` argument, one the script never reads, stops the
-  run before it starts.
-- **Changes are undoable.** Work in a git checkout and `git diff` shows
-  what a run did. `--undo-on-stop` puts back every file a stopped run
-  changed. `git_merge` that hits a conflict aborts the merge and stops,
-  naming the paths, so the checkout stays whole.
+```
+shale <<'EOF'
+print(must(run({"git", "log", "--oneline"}, {timeout_ms = 10000, tail = 3})).out)
+EOF
+```
+
+In this checkout it prints `… 1294 lines left out …` and the three oldest
+commits. `must` stops the script if the program exits non-zero.
+
+Every line under `c/host` that mentions `job_alive`, with its file and line
+number:
+
+```lua
+for p in glob("c/host/*.c") do
+  for g in grep(p, "job_alive") do
+    print(p .. ":" .. g.line .. ": " .. trim(g.text))
+  end
+end
+```
+
+A rename across a TypeScript tree, whole words only, passing by
+`node_modules`:
+
+```lua
+for e in walk_all(".", {kind = "file", like = "*.ts", skip = "node_modules"}) do
+  if #grep(e.path, "fetchUser") > 0 then
+    edit(e.path, "fetchUser", "loadUser", {all = true, word = true})
+  end
+end
+```
+
+Each `edit` prints what it changed (`edit src/app.ts: 2 hunks, -2 +2
+lines`), and `git diff` shows the rest.
+
+A ready recipe from the cookbook, with its arguments as `name=value`:
+
+    shale cookbook:look.shale find=job_alive in=c/host ext=c
+
+When a script asks for something Shale won't do, it stops with one line
+that says why and what to do instead:
+
+    ── stopped at stdin:1:7: argument: `read`: "../secret.txt" climbs out of the root with `..`: a folder beside it is reached through a mount, such as `repos:<name>/...` (`shale --help` lists this box's mounts)
+
+## Why use it with Claude
+
+A bash one-liner or a Python script can do anything your account can.
+Shale keeps the scripting and adds limits:
+
+| | what Shale does |
+|---|---|
+| **Bounded runs** | `run` needs a timeout and a keep (`head`, `tail` or `whole`), so a hung test is stopped and a megabyte of build log comes back as its last 40 lines. |
+| **Budgets** | Every run has budgets for steps, reads, bytes read and bytes printed (64 KiB unless raised). A run that hits one stops and says which; `--budget NAME=N` raises it. |
+| **Stops that say why** | An error is one line with the place and a class (`type`, `index`, `refused`, `budget reads`), usually with the fix. |
+| **Confinement** | A script reaches only the folder it runs in and the mounts you name (`name:path`): no `..`, no absolute paths. A program it runs is held to the same folders by the kernel (Landlock), and so is everything that program starts. |
+| **Refusals by name** | `run` refuses a shell or an interpreter (`bash`, `python3`, `node`), a text tool Shale already has (`grep`, `sed`), and a program at a path git does not track. `{want = "tag: why"}` runs one anyway, and the reason is logged. A misspelled `name=value` argument stops the run before it starts. |
+| **Undo** | Work in a git checkout and `git diff` shows what a run did. `--undo-on-stop` puts back every file a stopped run changed. A `git_merge` that hits a conflict aborts and names the paths. |
+| **The gate** | A Claude Code hook lets through only a `shale` launch (or a logged escape), so an agent stays on Shale instead of drifting back to bash. |
+
+The escapes are logged on purpose: the log is the list of what Shale should
+learn next ([docs/SHALE-WANTS.md](docs/SHALE-WANTS.md)). Where Shale is
+weaker than the tools it replaces is in
+[docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md), "Where Shale is worse, said
+plainly".
+
+## Make it yours
+
+Fork it. Shale is small on purpose, and it was built for one development
+box's workflow, so yours will want different builtins, different refusals
+and different recipes. That is the point. Point your agents at your fork,
+tell them what you want, and let them change it: the language, the gate,
+the cookbook. Every feature here was added that way, and the golden tests
+and the build's tiers are there to catch a change that breaks something.
+The escape log tells you what your agents keep reaching for; teach Shale
+that next.
 
 ## Install
 
 **The source is C, in [c/](c/)**: the runtime (`c/shale.c`, `c/script`,
 `c/host`, `c/foundation`), the gate (`c/shale_gate.c`, `c/gate`) and the
-preludes (`c/preludes`). It needs Linux on x86-64, GCC and TCC.
+preludes (`c/preludes`). It needs Linux on x86-64, GCC and TCC. The whole
+runtime builds as one C file, links only the C library, and weighs under a
+megabyte.
 
 `shale c/install.shale` from a clean checkout builds the release binary,
 runs the fast tier and a smoke test, copies it to `~/tools/shale/bin/shale`
@@ -56,15 +112,21 @@ scripts are themselves Shale, so the first install on a new machine builds
 one by hand with TCC and GCC: [c/docs/building.md](c/docs/building.md),
 "First install on a new machine". The tests are under "Checks", below.
 
+Zig's own parser stands behind the builtins `zig_decls`, `zig_move` and
+`zig_rename`: [zig-ast](https://github.com/showell/zig-ast), a program in a
+repo of its own that the host asks. `shale install.shale` in its checkout
+installs it where the host looks, `~/tools/zig-ast/bin/zig-ast` under the
+`tools` mount. You need it only for Zig work.
+
 ## Run a script
 
 A script's root is the folder `shale` runs in. Three ways to start one:
 
     shale <<'EOF'                         # a heredoc: the usual way
-    print("hello from " .. #glob("src/**/*") .. " files")
+    print("hello from " .. #glob("c/**/*.c") .. " C files")
     EOF
 
-    shale find.shale pattern=job_alive    # a file, with name=value arguments
+    shale cookbook:look.shale at=README.md:1-3   # a file, with name=value arguments
 
     shale -e 'print(1 + 1)'               # a one-liner (refused by the gate: outside it only)
 
@@ -79,96 +141,6 @@ ro` after the path for a read-only mount. With
     cookbook = /ABSOLUTE/PATH/TO/shale/cookbook
 
 the recipes launch from any checkout, as `shale cookbook:look.shale ...`.
-
-## A real task
-
-Every line holding a literal under a tree, with its file and line number,
-saved as a file named find.shale:
-
-```lua
--- find.shale: every line holding a literal, with its file and line number
-local pat = arg("pattern", "TODO")
-local dir = arg("dir", "c")
-local hits = 0
-for p in glob(dir .. "/**/*.c") do
-  for g in grep(p, pat) do
-    print(p .. ":" .. g.line .. ": " .. g.text)
-    hits = hits + 1
-  end
-end
-print(hits .. " lines hold " .. pat)
-```
-
-Run in this checkout,
-
-    shale find.shale pattern=job_alive dir=c/host
-
-prints each hit as `c/host/host_jobs.c:LINE: ...`, then the count. (`shale
-cookbook:look.shale find=job_alive in=c/host ext=c` is the same search as a
-ready recipe.)
-
-Running a program and keeping its tail:
-
-```lua
-print(must(run({"git", "log", "--oneline"}, {timeout_ms = 10000, tail = 3})).out)
-```
-
-prints `… N lines left out …` and the three oldest commits. `run` returns
-`{code, out, ms, ...}` whatever the exit; `must(r)` stops on a non-zero
-one, printing the output and naming the program.
-
-## The traps a newcomer hits first
-
-Each is a one-line stop, so it costs a retry, never a wrong answer:
-
-- **`run` needs `timeout_ms` and a keep**: `run({"zig", "build"},
-  {timeout_ms = 600000, tail = 40})`.
-- **A function is declared above where it is called.** `print(f(1))` before
-  `function f(x)` stops: "no function `f` above this line". Functions are
-  top-level `function name(...)`; there are no closures.
-- **A long string is `[=[ ... ]=]`.** Lua's `[[ ... ]]` is refused, because
-  code being edited is full of `]]`.
-- **A mount path is not resolved inside argv.** `run({"ls",
-  "cookbook:zig"}, ...)` hands `ls` the literal `cookbook:zig`; use
-  `real("cookbook:zig")` for the OS path (a nested `shale` is exempt: it resolves mount paths itself).
-- **`for x in` a map is refused**; walk `keys(m)`. And a missing key is a
-  stop, not nil: `has_key(m, k)` or `get(m, k, default)`.
-
-The rest of Lua's habits, the quiet ones first (patterns are regular
-expressions, not Lua's `%d`), are in
-[docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md), "If you write Lua".
-
-## Where to go next
-
-- **[docs/SHALE-QUICK.md](docs/SHALE-QUICK.md)**, for an agent, first: the
-  launch, `run`, the common builtins and the refusals, in one short page.
-- **[docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md)**, for an agent: its
-  "Before you reach for the shell" table gives the Shale form of each shell
-  habit (`grep -rn`, `sed -n`, `git`, `curl`, a build's errors), then the
-  Linux prelude (`run`, jobs, git, http) and the traps.
-- **[cookbook/](cookbook/README.md)**, recipes to run or copy, one line
-  each in its README, `look.shale` first. Hunts over a Zig, Roc or Go tree
-  are in its `zig/`, `roc/` and `go/` folders.
-- **[The tutorial](https://lynrummy.com/shale/tutorial.html)**: lessons
-  that run in the browser, the language from the start (Zig Shale's
-  browser build, `legacy_zig/web/`).
-- **[docs/SHALE.md](docs/SHALE.md)**, the reference: the language, every
-  builtin with its cost and errors, the budgets, the runner's flags.
-
----
-
-The rest of this README is for running Shale as Claude Code's shell on your
-own project, and for working on Shale itself.
-
-## Where it runs
-
-On our development box, the `shale` CLI is every top-level shell call an
-agent makes (`tools/shale-gate.sh` is the hook;
-[docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md)). Zig's own parser stands
-behind `zig_decls`, `zig_move` and `zig_rename`:
-[zig-ast](https://github.com/showell/zig-ast), a program in a repo of its
-own that the host asks. `shale install.shale` in its checkout installs it
-where the host looks, `~/tools/zig-ast/bin/zig-ast` under the `tools` mount.
 
 ## Using Shale with Claude Code on your project
 
@@ -260,6 +232,28 @@ end
 and comments too: read the summary, then `git diff`. `glob("**/*.ts")`
 enters `node_modules`; `walk_all` with `skip` passes it by. The `zig/` and
 `roc/` cookbooks are for those languages only.
+
+## Where to go next
+
+- **[docs/SHALE-QUICK.md](docs/SHALE-QUICK.md)**, for an agent, first: the
+  launch, `run`, the common builtins and the refusals, in one short page.
+  Point your agent here.
+- **[docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md)**, for an agent: its
+  "Before you reach for the shell" table gives the Shale form of each shell
+  habit (`grep -rn`, `sed -n`, `git`, `curl`, a build's errors), then the
+  Linux prelude (`run`, jobs, git, http) and the traps.
+- **[cookbook/](cookbook/README.md)**, recipes to run or copy, one line
+  each in its README, `look.shale` first. Hunts over a Zig, Roc or Go tree
+  are in its `zig/`, `roc/` and `go/` folders.
+- **[The tutorial](https://lynrummy.com/shale/tutorial.html)**: lessons
+  that run in the browser, the language from the start (Zig Shale's
+  browser build, `legacy_zig/web/`).
+- **[docs/SHALE.md](docs/SHALE.md)**, the reference: the language, every
+  builtin with its cost and errors, the budgets, the runner's flags.
+
+---
+
+The rest of this README is for working on Shale itself.
 
 ## Checks
 

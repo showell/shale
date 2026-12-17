@@ -132,7 +132,8 @@ says what to write:
   `\'`; any other (`\$`, `\(`) stops the run. A `$` needs no backslash, not even
   inside a heredoc: a shell command's `$` is written bare (the stop for `\$`
   says so).
-- **Long strings are `[=[ ... ]=]`**; Lua's `[[ ... ]]` is refused.
+- **Long strings are `[=[ ... ]=]`**; Lua's `[[ ... ]]` is refused, because
+  code being edited is full of `]]`.
 - **Patterns are regular expressions**, not Lua's `%d` (`"\\d+"`). `grep` is
   a literal, so `grep(p, "%(")` finds nothing and doesn't complain.
 - **No `error`, `pcall`, `type`, `require` or metatables:** use `fail`,
