@@ -226,10 +226,10 @@ A door launched at the top level is the one that reads its secret: a nested
   `cd <repos> && shale cookbook:retire_checkout.shale dir=<checkout>`
   (`remove_lane.shale` runs it first.)
 - `scratch_mentions.shale` (library): the places still in use that name a
-  lane's scratch folder, `build:scratch/<name>/`, by its name standing
-  alone (the queue's open items, the work log's lines, the other lanes'
-  files, every other file in scratch; a source it can't read stops the
-  run), and `delete_scratch`, the only way a recipe deletes one, checking
+  lane's scratch folder, `build:scratch/<name>/` (in the queue's open
+  items and the work log's lines its bare name counts; in the other lanes'
+  files and every other file in scratch only a path ending in
+  `scratch/<name>`; a source it can't read stops the run), and `delete_scratch`, the only way a recipe deletes one, checking
   just before the delete. `remove_lane.shale` deletes by it and
   `work_log.shale do=orient` flags by it.
   `use("cookbook:scratch_mentions.shale")`

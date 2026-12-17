@@ -1,15 +1,22 @@
 -- This library holds the rule for when something still in use names a
 -- lane's scratch folder, `build:scratch/<name>/`, so a recipe deletes no
--- folder anything points at. The rule errs toward keeping: a reference is
--- the folder's name standing alone anywhere, the byte before it and the
--- byte after it each no letter, digit, `_` or `-` (`folder_names.shale`'s
--- `stands_alone`, spelled again here: a library uses no other). Every way
--- of writing the folder's path ends in its name standing alone, so
--- `build:scratch/x`, `build:scratch//x`, `build:scratch/./x`,
--- `scratch/x/`, `~/build/scratch/x`, `/home/<user>/build/scratch/x`,
--- `cd ~/build/scratch && ls x/` and a bare `x` in a sentence all name x;
--- `x-old`, `x_v2` and `xy` do not. A file's name (`x.txt`) counts too:
--- keeping by mistake costs a flag, deleting by mistake a folder.
+-- folder anything points at. The rule errs toward keeping. The name must
+-- stand alone (the byte before it and the byte after it each no letter,
+-- digit, `_` or `-`: `folder_names.shale`'s `stands_alone`, spelled
+-- again here, since a library uses no other), so `x-old`, `x_v2` and
+-- `xy` never name x; a file's name (`x.txt`) counts, since keeping by
+-- mistake costs a flag and deleting by mistake a folder. Then:
+--
+-- - **in the queue and the work log**, lines people write about folders,
+--   the bare name counts (`x stays until the card returns`);
+-- - **in files** (lanes' and other scratch folders'), only a path does: a
+--   reference whose path, normalised, ends in `scratch/<name>`, that is
+--   `scratch` and then slashes and `./` parts before the name. So
+--   `build:scratch/x`, `build:scratch//x`, `build:scratch/./x`,
+--   `scratch/x/`, `~/build/lanes/../scratch/x` and
+--   `/home/<user>/build/scratch/x` name x, and the word `x86` in a
+--   compiler's source never names `build:scratch/x86`. A path built in two
+--   steps (`cd ~/build/scratch && ls x/`) is a bare name to this rule.
 --
 -- `scratch_name(name)` holds a folder's name to the allow-list
 -- (`^[a-z0-9][a-z0-9._-]*$`, no `..`), the one `lane_scratch.shale` uses,
@@ -51,8 +58,32 @@ function namey(ch)
   return ch == "-" or re_find(ch, "^[A-Za-z0-9_]$") ~= nil
 end
 
--- Whether `name` stands alone somewhere in `text` (the rule above).
-function names_scratch(text, name)
+-- Whether the name at `at` ends a path whose normalised form ends in
+-- `scratch/<name>`: back over slashes and `./` parts (one slash at
+-- least) to `scratch`, itself standing at a name's start.
+function after_scratch(text, at)
+  local i = at - 1
+  if sub(text, i, i) ~= "/" then return false end
+  while i >= 1 do
+    local ch = sub(text, i, i)
+    if ch == "/" then
+      i = i - 1
+    elseif ch == "." and i > 1 and sub(text, i - 1, i - 1) == "/" then
+      i = i - 1
+    else
+      break
+    end
+  end
+  if i < 7 or sub(text, i - 6, i) ~= "scratch" then return false end
+  local before = ""
+  if i > 7 then before = sub(text, i - 7, i - 7) end
+  return not namey(before)
+end
+
+-- Whether `text` names the scratch folder `name` (the rule above):
+-- standing alone and, unless `bare` (a queue or work log line), at a
+-- path's end.
+function names_scratch(text, name, bare?)
   local from = 1
   while true do
     local at = find(text, name, from)
@@ -60,7 +91,9 @@ function names_scratch(text, name)
     local before = ""
     if at > 1 then before = sub(text, at - 1, at - 1) end
     local after = sub(text, at + #name, at + #name)
-    if not namey(before) and not namey(after) then return true end
+    if not namey(before) and not namey(after) then
+      if bare == true or after_scratch(text, at) then return true end
+    end
     from = at + 1
   end
 end
@@ -89,7 +122,7 @@ function scratch_lines(places, names)
     n = n + 1
     local m = re_find(l, "^## (q[0-9]+) ")
     if m ~= nil then id = m.groups[1] end
-    if not starts_with(l, "kind: ") then push(found, {where = "queue item " .. id .. " (" .. places.queue .. ":" .. n .. ")", text = l, folder = ""}) end
+    if not starts_with(l, "kind: ") then push(found, {where = "queue item " .. id .. " (" .. places.queue .. ":" .. n .. ")", text = l, folder = "", bare = true}) end
   end
   n = 0
   for l in lines(source_text(places.work_log, "work log file")) do
@@ -97,7 +130,7 @@ function scratch_lines(places, names)
     local judged = l
     local m = re_find(l, "^\\S+ [a-z]+ (.*)$")
     if m ~= nil and n > 1 then judged = m.groups[1] end
-    push(found, {where = "work log line (" .. places.work_log .. ":" .. n .. ")", text = judged, folder = ""})
+    push(found, {where = "work log line (" .. places.work_log .. ":" .. n .. ")", text = judged, folder = "", bare = true})
   end
   local needles = {}
   for nm in names do
@@ -115,7 +148,7 @@ function scratch_lines(places, names)
       local r = run(argv, {timeout_ms = 120000, whole = 16000000, want = "nonzero: 1 is no match, said by the caller"})
       if r.code ~= 0 and r.code ~= 1 then fail("scratch_mentions: `git grep` in the lane " .. w.path .. " exited " .. r.code .. ": " .. trim(r.out) .. "; nothing deleted") end
       if r.code == 0 then
-        for l in lines(r.out) do push(found, {where = "the lane " .. w.path, text = l, folder = ""}) end
+        for l in lines(r.out) do push(found, {where = "the lane " .. w.path, text = l, folder = "", bare = false}) end
       end
     end
   end
@@ -131,7 +164,7 @@ function scratch_lines(places, names)
       local slash = find(l, "/")
       local folder = ""
       if slash ~= nil then folder = sub(l, 1, slash - 1) end
-      push(found, {where = "the scratch file " .. places.scratch .. "/" .. l, text = l, folder = folder})
+      push(found, {where = "the scratch file " .. places.scratch .. "/" .. l, text = l, folder = folder, bare = false})
     end
   end
   return found
@@ -142,7 +175,7 @@ end
 function mentions_in(found, name)
   local said = {}
   for f in found do
-    if f.folder ~= name and names_scratch(f.text, name) then
+    if f.folder ~= name and names_scratch(f.text, name, f.bare) then
       if f.folder == "" then push(said, f.where .. ": " .. shown_line(f.text)) else push(said, shown_line(f.where)) end
     end
   end
@@ -188,16 +221,41 @@ function scratch_rule_self_test(dir)
   create(places.scratch .. "/x/brief.md", "my own folder: build:scratch/x\n")
   create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\n")
   create(places.work_log, "# work_log repos=\n2026-12-17T00:00:00Z box x: a log line named x by its kind and name only\n")
-  for form in {"build:scratch/x/brief.md", "scratch/x/", "build:scratch//x/y", "build:scratch/./x", "~/build/lanes/../scratch/x", "/home/u/build/scratch/x", "cd ~/build/scratch && ls x/", "x stays until the card returns", "build:scratch/x.txt"} do
-    if not names_scratch(form, "x") then fail("scratch_rule_self_test: " .. form .. " should name x") end
+  for form in {"build:scratch/x/brief.md", "scratch/x/", "build:scratch//x/y", "build:scratch/./x", "~/build/lanes/../scratch/x", "/home/u/build/scratch/x", "build:scratch/x.txt", "(build:scratch/x)"} do
+    if not names_scratch(form, "x", false) then fail("scratch_rule_self_test: the path " .. form .. " should name x") end
+  end
+  for bare_only in {"x stays until the card returns", "cd ~/build/scratch && ls x/", "the x lane", "notscratch/x", "build/x"} do
+    if names_scratch(bare_only, "x", false) then fail("scratch_rule_self_test: " .. bare_only .. " names x in a file") end
+    if not names_scratch(bare_only, "x", true) then fail("scratch_rule_self_test: " .. bare_only .. " names x in a queue or log line") end
   end
   for near in {"build:scratch/x-old/", "build:scratch/x_v2", "xy", "build:scratch/ax"} do
-    if names_scratch(near, "x") then fail("scratch_rule_self_test: " .. near .. " should not name x") end
+    if names_scratch(near, "x", true) then fail("scratch_rule_self_test: " .. near .. " should not name x") end
   end
   local said = scratch_mentions("x", places)
   if #said ~= 1 or not starts_with(said[1], "work log line") then fail("scratch_rule_self_test: only the log line's name should count, not the queue's kind: line nor x's own files: " .. join(said, "; ")) end
   replace(places.work_log, "# work_log repos=\n")
   if #scratch_mentions("x", places) ~= 0 then fail("scratch_rule_self_test: nothing should name x now") end
+  -- A lane's file: the bare word names nothing, a path does.
+  mkdir(places.lanes .. "/kava")
+  must(run({"git", "init", "-q", real(places.lanes .. "/kava")}, {timeout_ms = 30000, whole = 10000}))
+  create(places.lanes .. "/kava/backend.ml", "(* the x86 backend *)\nlet x86 = 1\n")
+  mkdir(places.scratch .. "/x86")
+  local bare_lane = delete_scratch(places, "x86")
+  if exists(places.scratch .. "/x86") then fail("scratch_rule_self_test: a bare x86 in a lane's file should not keep build:scratch/x86: " .. bare_lane) end
+  mkdir(places.scratch .. "/x86")
+  replace(places.lanes .. "/kava/backend.ml", "(* inputs in scratch/x86/ *)\n")
+  local path_lane = delete_scratch(places, "x86")
+  if not exists(places.scratch .. "/x86") or not contains(path_lane, "the lane " .. places.lanes .. "/kava") then fail("scratch_rule_self_test: scratch/x86/ in a lane's file should keep build:scratch/x86: " .. path_lane) end
+  remove_tree(places.scratch .. "/x86")
+  remove_tree(places.lanes .. "/kava")
+  -- The queue: the bare word names it.
+  replace(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\nx stays until the card returns\n")
+  said = scratch_mentions("x", places)
+  if #said ~= 1 or not starts_with(said[1], "queue item q1") then fail("scratch_rule_self_test: a bare x in a queue line should name x: " .. join(said, "; ")) end
+  replace(places.queue, "# queue next=2 mode=engaged until=none\n")
+  -- Another scratch folder's file: a bare word names nothing, a path does.
+  create(places.scratch .. "/other/notes.md", "the x lane\n")
+  if #scratch_mentions("x", places) ~= 0 then fail("scratch_rule_self_test: a bare x in another scratch file should name nothing") end
   create(places.scratch .. "/other/brief.md", "inputs in build:scratch/x/design.md\n")
   said = scratch_mentions("x", places)
   if #said ~= 1 or not contains(said[1], "the scratch file " .. places.scratch .. "/other/brief.md:1:") then fail("scratch_rule_self_test: another folder's brief should name x: " .. join(said, "; ")) end
