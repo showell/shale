@@ -42,10 +42,12 @@
 -- branches. Then it flags: started lines past three days, worktrees no
 -- started line names, and the build:scratch folders past a day that
 -- nothing still in use names (prune candidates). A folder's age is its
--- newest change, the folder's own or an entry's one deep. Named means: a
--- lane in build:lanes has its name, a log line has it as its name, or a
--- queue item, a log line or a lane's files name it by its path
--- (`scratch_mentions.shale`, the rule's one home).
+-- newest change, the folder's own or an entry's one deep. Named means
+-- claimed by something live: a lane in build:lanes has its name, a queue
+-- item names it, an open started line has it as its name or pointer or
+-- names its path, or a lane's or another scratch folder's files name its
+-- path; closed log lines are history (`scratch_mentions.shale`, the
+-- rule's one home).
 
 use("./local_main_branch.shale")
 use("./scratch_mentions.shale")
@@ -216,10 +218,9 @@ function old_scratch(places, log, clock)
   end
   if #candidates == 0 then return old end
   -- The places are read once, for every old folder's name at once, and
-  -- judged by delete_scratch's rule (a lane folder of the name, a log
-  -- line's name, a path in a file), so a folder orient leaves unflagged
-  -- is one remove_lane would keep.
-  local found = scratch_lines(places, candidates)
+  -- judged by delete_scratch's rule (`scratch_claims`), so a folder
+  -- orient leaves unflagged is one remove_lane would keep.
+  local found = scratch_claims(places, candidates)
   for name in candidates do
     if #mentions_in(found, name) == 0 then push(old, name) end
   end
@@ -316,21 +317,21 @@ end
 -- nothing, judged a day on (all old) and now (none old).
 function old_scratch_test(dir)
   local places = {scratch = dir .. "/scratch", lanes = dir .. "/lanes", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", skip = ""}
-  for name in {"by-lane", "by-started", "by-queue", "by-log", "by-file", "by-bare", "by-brief", "unnamed", "near"} do mkdir(places.scratch .. "/" .. name) end
+  for name in {"by-lane", "by-started", "by-queue", "by-log", "by-file", "history", "by-brief", "unnamed", "near"} do mkdir(places.scratch .. "/" .. name) end
   create(places.scratch .. "/unnamed/notes.txt", "inputs in build:scratch/by-brief/\n")
   create(places.scratch .. "/near/notes.txt", "my own: build:scratch/near\n")
   mkdir(places.lanes .. "/by-lane")
   must(run({"git", "init", "-q", real(places.lanes .. "/by-lane")}, {timeout_ms = 30000, whole = 10000}))
   create(places.lanes .. "/by-lane/brief.md", "results go to ~/build/scratch/by-file/\n")
   create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nsee build:scratch/by-queue/x.md and build:scratch/near-old/ and build:scratch/near_v2\n")
-  create(places.work_log, "# work_log repos=\n2026-12-10T00:00:00Z started by-started: a lane\n2026-12-10T00:00:00Z box probe: kept in /home/x/build/scratch/by-log\n2026-12-10T00:00:00Z box card: by-bare stays until the card returns\n")
+  create(places.work_log, "# work_log repos=\n2026-12-10T00:00:00Z started by-started: a lane\n2026-12-10T00:00:00Z started probe: kept in /home/x/build/scratch/by-log\n2026-12-10T00:00:00Z box card: history stays until the card returns, in build:scratch/history\n2026-12-10T00:00:00Z started notes: the history folder, said bare\n")
   local log = read_log(places.work_log)
   local later = now() + 2 * 86400
   local old = old_scratch(places, log, later)
-  check("old scratch: only the unnamed and the near miss flagged (" .. join(old, " ") .. ")", join(sort(old), " ") == "near unnamed")
+  check("old scratch: only the unnamed, the near miss and the one closed lines name flagged (" .. join(old, " ") .. ")", join(sort(old), " ") == "history near unnamed")
   check("old scratch: none flagged within a day", #old_scratch(places, log, now()) == 0)
   replace(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nsee build:scratch/unnamed/notes.txt\n")
-  check("old scratch: a queue item naming it unflags it", join(old_scratch(places, log, later), " ") == "by-queue near")
+  check("old scratch: a queue item naming it unflags it", join(sort(old_scratch(places, log, later)), " ") == "by-queue history near")
 end
 
 function self_test()

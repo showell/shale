@@ -17,12 +17,13 @@
 -- `memory:` in the scratch folder, `cookbook:` this one), so
 -- `retire_checkout` checks the plants and nothing of the box. A lane with an
 -- unpushed commit is refused and left whole, its branch too; a merged lane
--- whose scratch folder a queue item, a log line or another lane names is
--- refused each time (near misses refuse nothing), then removed with its
--- branch here and on origin and its scratch folder (scratch_mentions'
--- own plants run too: each spelling, briefs, a missing source, the
--- allow-list, the late check); a lane pushed and not
--- merged is removed and its branch kept on both sides; a lane rebased onto
+-- is removed with its branch here and on origin, its scratch folder kept
+-- because another lane's file names its path, while its own started line,
+-- closed log lines and near misses claim nothing (scratch_mentions'
+-- own plants run too: each spelling, open and closed log lines, briefs,
+-- a missing source, the allow-list, the late check); a lane pushed and not
+-- merged is removed and its branch kept on both sides, its scratch folder
+-- kept by an open queue item and another lane's open started line; a lane rebased onto
 -- main (its commits picked there under new hashes) is removed with its
 -- branch on both sides; a lane with one of its two commits picked is
 -- removed and its branch kept; a lane parked as a tag pushed to origin
@@ -330,57 +331,53 @@ function self_test()
   expect("unpushed: its branch still there", branch_there(M, "refs/heads/unpushed"), true)
   print("refused as it should be: " .. a.error)
 
-  -- The merged lane's scratch folder, and the places that may name it, each
-  -- planted in turn: each refuses, and with none left the folder goes with
-  -- the lane. Near misses name other folders: a longer name and a file.
+  -- The merged lane's scratch folder and the places that may claim it.
+  -- History never does: the lane's own started line, closed log lines
+  -- naming it bare and by path, near misses in the queue. Another lane's
+  -- file naming its path does: the lane goes and the folder stays, said.
   local merged_scratch = places.scratch .. "/merged"
   mkdir(merged_scratch .. "/review")
   create(merged_scratch .. "/brief.md", "the brief\n")
   local near = "see build:scratch/merged-old/ and build:scratch/merged_v2/"
   local queue_head = "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: housekeeping\n"
-  create(places.queue, queue_head .. near .. "\nits notes are in build:scratch/merged/brief.md\n")
-  create(places.work_log, "# work_log repos=\n")
-  local by_queue = attempt(remove_lane, {root = L, dir = "merged", env = env, clones = clones, places = places})
-  expect("merged, a queue item names its scratch: refused", by_queue.ok, false)
-  expect("merged, a queue item names its scratch: the refusal names the item", contains(by_queue.error, "is named by what is still in use, so it is kept and nothing removed: queue item q1 (" .. shown.queue .. ":6): its notes are in build:scratch/merged/brief.md"), true)
-  expect("merged, a queue item names its scratch: the near misses not counted", contains(by_queue.error, "merged-old"), false)
-  expect("merged, a queue item names its scratch: still there", exists(L .. "/merged/b.txt"), true)
-  expect("merged, a queue item names its scratch: its scratch still there", exists(merged_scratch .. "/brief.md"), true)
-  print("refused as it should be: " .. by_queue.error)
+  create(places.queue, queue_head .. near .. "\n")
+  local history = "# work_log repos=\n2026-12-17T00:00:00Z started merged: a lane -> ~/build/scratch/merged/\n2026-12-17T00:00:00Z box handoff: merged is merging; findings build:scratch/merged/review/\n2026-12-17T00:00:00Z dropped merged-idea: merged's side idea let go\n"
+  create(places.work_log, history)
   local dot = attempt(remove_lane, {root = L, dir = "merged", scratch = ".", env = env, clones = clones, places = places})
   expect("scratch=.: refused by the allow-list", not dot.ok and contains(dot.error, "is not a scratch folder's name"), true)
   local dot_lane = attempt(remove_lane, {root = L, dir = ".", env = env, clones = clones, places = places})
   expect("dir=.: refused by the allow-list", not dot_lane.ok and contains(dot_lane.error, "is not a scratch folder's name"), true)
   expect("scratch=.: the scratch root still there", exists(merged_scratch .. "/brief.md"), true)
+  expect("scratch=.: the lane still there", exists(L .. "/merged/b.txt"), true)
   scratch_rule_self_test(T .. "/rule")
-  replace(places.queue, queue_head .. near .. "\n")
-  replace(places.work_log, "# work_log repos=\n2026-12-17T00:00:00Z started merged: a lane -> ~/build/scratch/merged/\n")
-  local by_log = attempt(remove_lane, {root = L, dir = "merged", env = env, clones = clones, places = places})
-  expect("merged, a log line names its scratch: refused", by_log.ok, false)
-  expect("merged, a log line names its scratch: the refusal names the line", contains(by_log.error, "nothing removed: work log line (" .. shown.work_log .. ":2): "), true)
-  print("refused as it should be: " .. by_log.error)
-  replace(places.work_log, "# work_log repos=\n")
   create(L .. "/pushed/notes.txt", "results in /home/someone/build/scratch/merged\n")
-  local by_lane = attempt(remove_lane, {root = L, dir = "merged", env = env, clones = clones, places = places})
-  expect("merged, another lane names its scratch: refused", by_lane.ok, false)
-  print("refused as it should be: " .. by_lane.error)
-  expect("merged, another lane names its scratch: the refusal names the lane", contains(by_lane.error, "pushed: notes.txt:1:results in /home/someone/build/scratch/merged"), true)
-  remove(L .. "/pushed/notes.txt")
   local merged = remove_lane({root = L, dir = "merged", env = env, clones = clones, places = places})
+  remove(L .. "/pushed/notes.txt")
   expect("merged: gone", exists(L .. "/merged"), false)
-  expect("merged: its scratch folder gone", exists(merged_scratch), false)
-  expect("merged: the outcome says its scratch went", contains(merged, "; deleted its scratch folder " .. shown.scratch .. "/merged)"), true)
+  expect("merged, another lane claims its scratch: the folder kept", exists(merged_scratch .. "/brief.md"), true)
+  expect("merged, another lane claims its scratch: the outcome names the lane", contains(merged, "; kept its scratch folder " .. shown.scratch .. "/merged, named by what is still in use: the lane ") and contains(merged, "pushed: notes.txt:1:results in /home/someone/build/scratch/merged"), true)
+  expect("merged: history and near misses claim nothing", contains(merged, "work log line") or contains(merged, "queue item") or contains(merged, "merged-old"), false)
   expect("merged: its local branch gone", branch_there(M, "refs/heads/merged"), false)
   expect("merged: its branch on origin gone", git(Tos .. "/origin.git", {"rev-parse", "-q", "--verify", "refs/heads/merged"}).code == 0, false)
   print(merged)
 
+  -- An open queue item naming the folder bare and an open started line of
+  -- another lane naming its path each claim it: the lane goes, the folder
+  -- stays, both said.
+  mkdir(places.scratch .. "/pushed")
+  replace(places.queue, queue_head .. near .. "\npushed stays until the race reruns\n")
+  replace(places.work_log, history .. "2026-12-17T00:00:00Z started other-work: reads build:scratch/pushed/x.md\n")
   local pushed = remove_lane({root = L, dir = "pushed", env = env, clones = clones, places = places})
   expect("pushed: gone", exists(L .. "/pushed"), false)
   expect("pushed: its local branch kept", branch_there(M, "refs/heads/pushed"), true)
   expect("pushed: its branch on origin kept", git(Tos .. "/origin.git", {"rev-parse", "-q", "--verify", "refs/heads/pushed"}).code == 0, true)
   expect("pushed: the outcome says why kept", contains(pushed, "kept local pushed: 1 commit not in origin/main"), true)
-  expect("pushed: the outcome says it had no scratch folder", contains(pushed, "; no scratch folder " .. shown.scratch .. "/pushed)"), true)
+  expect("pushed, claimed: its scratch folder kept", exists(places.scratch .. "/pushed"), true)
+  expect("pushed, claimed: the outcome names the queue item", contains(pushed, "; kept its scratch folder " .. shown.scratch .. "/pushed, named by what is still in use: queue item q1 (" .. shown.queue .. ":6): pushed stays until the race reruns"), true)
+  expect("pushed, claimed: the outcome names the open line", contains(pushed, "work log line (" .. shown.work_log .. ":5): 2026-12-17T00:00:00Z started other-work: reads build:scratch/pushed/x.md"), true)
   print(pushed)
+  replace(places.queue, queue_head .. near .. "\n")
+  replace(places.work_log, history)
 
   mkdir(places.scratch .. "/shared-scratch")
   local rebased = remove_lane({root = L, dir = "rebased", scratch = "shared-scratch", env = env, clones = clones, places = places})
@@ -397,6 +394,7 @@ function self_test()
   expect("partly: its local branch kept", branch_there(M, "refs/heads/partly"), true)
   expect("partly: its branch on origin kept", git(Tos .. "/origin.git", {"rev-parse", "-q", "--verify", "refs/heads/partly"}).code == 0, true)
   expect("partly: the outcome says why kept", contains(partly, "kept remote partly: 1 commit of 2 not in origin/main, the rest there by their patches"), true)
+  expect("partly: the outcome says it had no scratch folder", contains(partly, "; no scratch folder " .. shown.scratch .. "/partly)"), true)
   print(partly)
 
   for name in {"parked-local", "parked-older"} do
@@ -493,7 +491,7 @@ function self_test()
   print(solo)
 
   remove_tree(T)
-    print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a local tag alone holds (and one whose commit its remote's tag holds removed), one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane whose scratch folder a queue item, a log line or another lane names refused, then, with none left, removed with its branch here and on origin and its scratch folder; a pushed, unmerged lane removed and its branch kept; a rebased lane removed with its branch on both sides; a partly picked lane's branch kept; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
+    print("remove_lane self_test: PASS (a merged lane holding a clean submodule removed by --force, and a pushed unmerged one removed with its branch kept; one parked as a tag and one whose submodule has a commit alone refused; a submodule's commit on a fork that another clone of its project has as a remote counts as on a remote, and one past the fork refused; a submodule deinitialized, one with a commit a local tag alone holds (and one whose commit its remote's tag holds removed), one with a worktree of its own, one whose commit only a `--shared` clone or a stale remote-tracking ref holds, each refused; a remoteless repo's merged lane removed with its branch and its unmerged one refused; an unpushed lane refused and left whole; a merged lane removed with its branch here and on origin, its scratch folder kept for another lane's claim and not for history; a pushed, unmerged lane removed and its branch kept, its scratch folder kept for an open queue item and an open started line; a rebased lane removed with its branch on both sides; a partly picked lane's branch kept; a lane parked as a tag on origin removed with its branch, and one whose tag is only local or behind its tip refused; a merged clone deleted with its remote branch)")
   return nil
 end
 

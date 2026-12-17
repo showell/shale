@@ -15,10 +15,13 @@
 --
 -- In order:
 --
--- 0. **Check the scratch folder** `build:scratch/<scratch>/`: `scratch=`,
---    the lane's name by default (a lane over two repos names its one folder
---    on the last removal; `dirs=` takes none). Anything in use naming it
---    stops the run, nothing removed (`scratch_mentions.shale`, the rule).
+-- 0. **Check the scratch folder's name and sources** `build:scratch/<scratch>/`:
+--    `scratch=`, the lane's name by default (a lane over two repos names
+--    its one folder on the last removal; `dirs=` takes none). A name the
+--    allow-list refuses, or a place the rule can't read, stops the run with
+--    nothing removed; a claim on the folder never does: it keeps the
+--    folder at step 6, and the lane still goes (`scratch_mentions.shale`,
+--    the rule).
 -- 1. **Fetch** the lane's origin (`git_fetch(lane, {remote = "origin",
 --    prune = true})`, from the lane, whose refs a worktree shares with its
 --    main checkout, so a fetch over ssh runs unconfined), so the checks
@@ -102,8 +105,9 @@
 --    from the lane before it goes, so a push over ssh runs unconfined) when
 --    one is left on origin and is merged, by the same rule; else it is
 --    kept, said.
--- 6. **Delete it** by `delete_scratch`, which checks again just before
---    `remove_tree`: deleted, kept (why), or none.
+-- 6. **Delete the scratch folder** by `delete_scratch`, which judges the
+--    claims just before `remove_tree`: deleted, kept (naming each claim
+--    that kept it), or none.
 --
 -- Each step prints one line, and the last line is the outcome: `removed:
 -- <lane> (...)` naming what was deleted and what was kept.
@@ -530,8 +534,9 @@ function remove_lane(cfg)
   if not exists(path) then fail("remove_lane: there is no folder " .. path) end
   local scratch_of = get(cfg, "scratch", "")
   if scratch_of == "" then scratch_of = dir end
-  local early = scratch_verdict(lane_places(cfg, dir), scratch_of)
-  if #early.named > 0 then fail("remove_lane: " .. dir .. "'s scratch folder " .. early.folder .. " is named by what is still in use, so it is kept and nothing removed: " .. join(early.named, "; ")) end
+  -- Before anything goes: the name on the allow-list and every place the
+  -- rule reads readable. What claims the folder is said at step 6.
+  scratch_verdict(lane_places(cfg, dir), scratch_of)
   local lane_os = real(path)
   local is_clone = exists(path .. "/.git/HEAD")
   local is_worktree = not is_clone and exists(path .. "/.git")
