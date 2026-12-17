@@ -28,6 +28,8 @@
 --   closed list: owed, housekeeping, reconcile, which names no folder);
 -- - **the work log file** (`places.work_log`): each line past its time
 --   and kind (its name, text and pointer);
+-- - **every lane folder's name** in `places.lanes` but `places.skip`: a
+--   lane of the folder's name still there keeps it, whatever its files say;
 -- - **every lane** in `places.lanes` (the folder that holds them) but
 --   `places.skip`: `git grep` of its tracked and untracked files (not the
 --   ignored ones, a build's output). A symbolic link there is no lane (on
@@ -138,6 +140,11 @@ function scratch_lines(places, names)
     push(needles, nm)
   end
   if not is_dir(places.lanes) then fail("scratch_mentions: no lanes folder " .. places.lanes .. "; nothing deleted") end
+  -- A lane folder still there (a symbolic link too) is a reference by its
+  -- name, as a log line's is: a running lane keeps its scratch folder.
+  for w in walk(places.lanes, {depth = 1}) do
+    if basename(w.path) ~= places.skip then push(found, {where = "the lane folder " .. w.path .. ", still there", text = basename(w.path), folder = "", bare = true}) end
+  end
   for w in walk(places.lanes, {depth = 1}) do
     if w.kind == "directory" and basename(w.path) ~= places.skip then
       if not exists(w.path .. "/.git") then fail("scratch_mentions: the lane " .. w.path .. " is no git checkout, so what it names is not known; nothing deleted") end
@@ -248,6 +255,16 @@ function scratch_rule_self_test(dir)
   if not exists(places.scratch .. "/x86") or not contains(path_lane, "the lane " .. places.lanes .. "/kava") then fail("scratch_rule_self_test: scratch/x86/ in a lane's file should keep build:scratch/x86: " .. path_lane) end
   remove_tree(places.scratch .. "/x86")
   remove_tree(places.lanes .. "/kava")
+  -- A live lane of the folder's name keeps it, though nothing names it.
+  mkdir(places.lanes .. "/runlane")
+  must(run({"git", "init", "-q", real(places.lanes .. "/runlane")}, {timeout_ms = 30000, whole = 10000}))
+  mkdir(places.scratch .. "/runlane")
+  create(places.scratch .. "/runlane/keep.txt", "kept\n")
+  local live = delete_scratch(places, "runlane")
+  if not exists(places.scratch .. "/runlane/keep.txt") or not contains(live, "the lane folder " .. places.lanes .. "/runlane, still there") then fail("scratch_rule_self_test: a live lane of its name should keep build:scratch/runlane: " .. live) end
+  remove_tree(places.lanes .. "/runlane")
+  local gone_lane = delete_scratch(places, "runlane")
+  if exists(places.scratch .. "/runlane") then fail("scratch_rule_self_test: with its lane gone, build:scratch/runlane should go: " .. gone_lane) end
   -- The queue: the bare word names it.
   replace(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\nx stays until the card returns\n")
   said = scratch_mentions("x", places)

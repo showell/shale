@@ -203,10 +203,6 @@ end
 function old_scratch(places, log, clock)
   local old = {}
   if not is_dir(places.scratch) then return old end
-  local lanes = {}
-  if is_dir(places.lanes) then
-    for w in walk(places.lanes, {depth = 1}) do push(lanes, basename(w.path)) end
-  end
   local candidates = {}
   for w in walk(places.scratch, {depth = 1}) do
     local name = basename(w.path)
@@ -216,14 +212,13 @@ function old_scratch(places, log, clock)
         if e.modified > newest then newest = e.modified end
       end
     end
-    local named = has_item(lanes, name)
-    for e in log.entries do
-      if e.name == name then named = true end
-    end
-    if not named and clock - newest > SCRATCH_OLD_SECONDS then push(candidates, name) end
+    if clock - newest > SCRATCH_OLD_SECONDS then push(candidates, name) end
   end
   if #candidates == 0 then return old end
-  -- The places are read once, for every old folder's name at once.
+  -- The places are read once, for every old folder's name at once, and
+  -- judged by delete_scratch's rule (a lane folder of the name, a log
+  -- line's name, a path in a file), so a folder orient leaves unflagged
+  -- is one remove_lane would keep.
   local found = scratch_lines(places, candidates)
   for name in candidates do
     if #mentions_in(found, name) == 0 then push(old, name) end
