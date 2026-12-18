@@ -154,6 +154,8 @@ end
 -- `folder` the scratch folder a scratch file is in ("" elsewhere). The
 -- rule's one home: `mentions_in` judges each for a folder's name, and
 -- `delete_scratch` and `work_log.shale`'s orient both read these.
+const SCRATCH_CLAIM_LINES = 2000
+
 function scratch_claims(places, names)
   local found = {}
   local id = ""
@@ -212,11 +214,15 @@ function scratch_claims(places, names)
     end
   end
   if not is_dir(places.scratch) then fail("scratch_mentions: no scratch folder " .. places.scratch .. "; nothing deleted") end
+  -- One name: its own folder's files never claim it, so they are not read.
+  -- Past the lines read, every name is claimed: what was not read was not
+  -- judged, so nothing is deleted on it.
   local argv = {"git", "grep", "--no-index", "-n", "-I", "-F"}
   for x in needles do push(argv, x) end
   push(argv, "--")
   push(argv, ".")
-  local r = run(argv, {timeout_ms = 300000, whole = 64000000, cwd = places.scratch, want = "nonzero: 1 is no match, said by the caller"})
+  if #names == 1 then push(argv, ":(exclude)" .. names[1]) end
+  local r = run(argv, {timeout_ms = 300000, head = SCRATCH_CLAIM_LINES, cwd = places.scratch, want = "nonzero: 1 is no match, said by the caller"})
   if r.code ~= 0 and r.code ~= 1 then fail("scratch_mentions: `git grep --no-index` in " .. places.scratch .. " exited " .. r.code .. ": " .. sub(trim(r.out), 1, 500) .. "; nothing deleted") end
   if r.code == 0 then
     for l in lines(r.out) do
@@ -225,6 +231,7 @@ function scratch_claims(places, names)
       if slash ~= nil then folder = sub(l, 1, slash - 1) end
       push(found, {where = "the scratch file " .. places.scratch .. "/" .. l, text = l, path_text = l, bare_text = "", folder = folder})
     end
+    if r.matched_lines > r.kept_lines then push(found, {where = "the scratch folder " .. places.scratch .. ", its mentions past the " .. SCRATCH_CLAIM_LINES .. " lines read, not judged", text = "", path_text = "", bare_text = "", folder = "", unread = true}) end
   end
   -- The memory folder (`places.memory`): a memory file pointing at a
   -- scratch folder by its path keeps it. Its git repo's own files are no
@@ -250,8 +257,8 @@ end
 function mentions_in(found, name)
   local said = {}
   for f in found do
-    if f.folder ~= name and (names_scratch(f.path_text, name, false) or names_scratch(f.bare_text, name, true) or get(f, "half_of", "") == name) then
-      if f.folder ~= "" or starts_with(f.where, "the memory file ") then push(said, shown_line(f.where)) else push(said, f.where .. ": " .. shown_line(f.text)) end
+    if get(f, "unread", false) or f.folder ~= name and (names_scratch(f.path_text, name, false) or names_scratch(f.bare_text, name, true) or get(f, "half_of", "") == name) then
+      if f.folder ~= "" or get(f, "unread", false) or starts_with(f.where, "the memory file ") then push(said, shown_line(f.where)) else push(said, f.where .. ": " .. shown_line(f.text)) end
     end
   end
   return said
@@ -387,6 +394,20 @@ function scratch_rule_self_test(dir)
   create(places.scratch .. "/other/brief.md", "inputs in build:scratch/x/design.md\n")
   said = scratch_mentions("x", places)
   if #said ~= 1 or not contains(said[1], "the scratch file " .. places.scratch .. "/other/brief.md:1:") then fail("scratch_rule_self_test: another folder's brief should name x: " .. join(said, "; ")) end
+  -- Past the lines read, the folder is kept; its own files are not read.
+  local flood = {}
+  for i = 1, SCRATCH_CLAIM_LINES + 1 do push(flood, "the x lane, build:scratch/x/") end
+  create(places.scratch .. "/x/flood.md", join(flood, "\n") .. "\n")
+  if #scratch_mentions("x", places) ~= 1 then fail("scratch_rule_self_test: x's own files are not read for x, past the lines read or not") end
+  remove(places.scratch .. "/x/flood.md")
+  local bare = {}
+  for i = 1, SCRATCH_CLAIM_LINES + 1 do push(bare, "the x lane") end
+  create(places.scratch .. "/other/flood.md", join(bare, "\n") .. "\n")
+  replace(places.scratch .. "/other/brief.md", "nothing here\n")
+  said = scratch_mentions("y", places)
+  if #said ~= 0 then fail("scratch_rule_self_test: a flood naming x should not claim y: " .. join(said, "; ")) end
+  said = scratch_mentions("x", places)
+  if #said ~= 1 or not contains(said[1], "not judged") then fail("scratch_rule_self_test: mentions past the lines read should keep x: " .. join(said, "; ")) end
   remove_tree(places.scratch .. "/other")
   remove(places.queue)
   local gone = attempt(scratch_mentions, "x", places)
