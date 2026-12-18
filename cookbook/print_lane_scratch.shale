@@ -2,8 +2,8 @@
 -- subfolders a brief hands its agents, so a brief gets its paths from here
 -- and reviews and fixes land in their own subfolders by construction:
 --
---   shale cookbook:lane_scratch.shale lane=<lane>
---   shale cookbook/lane_scratch.shale self_test=1     (from Shale's root)
+--   shale cookbook:print_lane_scratch.shale lane=<lane>
+--   shale cookbook/print_lane_scratch.shale self_test=1     (from Shale's root)
 --
 -- `<lane>` is the lane's folder name in `build:lanes`, so
 -- `remove_lane.shale` deletes the scratch folder with the lane. A lane

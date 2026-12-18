@@ -28,8 +28,10 @@ const DOCS = {"docs/SHALE.md", "docs/SHALE-AGENTS.md"}
 const WORK_PATH_BYTES = 160
 
 -- The wrapper that keeps a step's stdout and stderr apart: `run` gives the
--- two as one.
-const WRAP = [=[exec "$@" <"$GOLDEN_IN" >"$GOLDEN_OUT" 2>"$GOLDEN_ERR"]=]
+-- two as one. The step's arguments are the binary's, read from a file a line
+-- each: given to `sh`, `run` would hold them to sh's rules (a mount path
+-- stopped), though the shale under test reads them.
+const WRAP = [=[set --; while IFS= read -r a; do set -- "$@" "$a"; done <"$GOLDEN_ARGV"; exec "$GOLDEN_BIN" "$@" <"$GOLDEN_IN" >"$GOLDEN_OUT" 2>"$GOLDEN_ERR"]=]
 
 const PINNED_NOW = "1700000000"
 const PINNED_GIT_DATE = "2023-11-14T22:13:20+00:00"
@@ -429,9 +431,13 @@ function launch(cfg, inp, dest)
     cfg.env.GOLDEN_ERR = real(dest) .. "/" .. k .. ".err"
     cfg.env.SHALE_MOUNTS = cfg.mounts_real
     if has_key(step, "mounts_file") then cfg.env.SHALE_MOUNTS = step.mounts_file end
-    local argv = {"sh", "-c", WRAP, "golden", cfg.bin_real}
-    for a in step.argv do push(argv, a) end
-    local r = run(argv, {cwd = cfg.work .. "/root", timeout_ms = cfg.timeout_ms, tail = 5, env = cfg.env, want = "golden: the binary under test, its stdout and stderr kept apart"})
+    local lines_of = ""
+    for a in step.argv do
+      if contains(a, "\n") then fail("golden: a step's argument holds a newline, which the wrapper's argument file cannot: " .. a) end
+      lines_of = lines_of .. a .. "\n"
+    end
+    replace(cfg.cap .. "/argv", lines_of)
+    local r = run({"sh", "-c", WRAP, "golden"}, {cwd = cfg.work .. "/root", timeout_ms = cfg.timeout_ms, tail = 5, env = cfg.env, want = "golden: the binary under test, its stdout and stderr kept apart"})
     ms = ms + r.ms
     push(meta, k .. "\t" .. r.ended .. "\t" .. tostring(get(r, "code", "")) .. "\t" .. tostring(get(r, "signal", "")))
   end
@@ -690,6 +696,7 @@ function harness(base, cookbook_from)
   cfg.mounts = "cookbook = " .. real(base .. "/pinned/cookbook") .. " ro\n" .. "tools = " .. cfg.tools_real .. " ro tools\n" .. "scratch = " .. cfg.work_real .. "/scratch\n"
   replace_or_create(base .. "/mounts", cfg.mounts)
   replace_or_create(cfg.cap .. "/stdin", "")
+  replace_or_create(cfg.cap .. "/argv", "")
   cfg.mounts_real = real(base .. "/mounts")
   cfg.bin_real = real(cfg.bin) .. "/shale"
   cfg.timeout_ms = 300000
@@ -700,7 +707,7 @@ function harness(base, cookbook_from)
     PATH = real(cfg.bin) .. ":/usr/local/bin:/usr/bin:/bin", TZ = "UTC", LC_ALL = "C",
     GIT_CEILING_DIRECTORIES = cfg.base_real, GIT_CONFIG_NOSYSTEM = "1", GIT_CONFIG_GLOBAL = real(base .. "/gitconfig"),
     GIT_AUTHOR_DATE = PINNED_GIT_DATE, GIT_COMMITTER_DATE = PINNED_GIT_DATE,
-    GOLDEN_IN = real(cfg.cap .. "/stdin"), GOLDEN_OUT = "", GOLDEN_ERR = "",
+    GOLDEN_IN = real(cfg.cap .. "/stdin"), GOLDEN_ARGV = real(cfg.cap .. "/argv"), GOLDEN_BIN = cfg.bin_real, GOLDEN_OUT = "", GOLDEN_ERR = "",
   }
   return cfg
 end

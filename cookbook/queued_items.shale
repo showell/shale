@@ -132,6 +132,18 @@ function condition_problem(c)
   return ""
 end
 
+-- `none`, or ids parted by one space.
+function parse_ids(file, n, s)
+  if s == "none" then return {} end
+  local out = {}
+  for w in split(s, " ") do
+    if not is_id(w) then q_fail(file, n, "`" .. w .. "` is no id like q12 (ids are parted by one space; none is `none`)") end
+    if has_item(out, w) then q_fail(file, n, w .. " is named twice") end
+    push(out, w)
+  end
+  return out
+end
+
 -- The `blocked-by:` value: `none`, ids parted by one space, then at most
 -- one condition, `when:<text>`, last (its text may hold spaces).
 function parse_blockers(file, n, s, it)
@@ -154,6 +166,11 @@ function parse_blockers(file, n, s, it)
   it.blocked_by = parse_ids(file, n, ids)
 end
 
+function ids_text(l)
+  if #l == 0 then return "none" end
+  return join(l, " ")
+end
+
 function blockers_text(it)
   if it.condition == "" then return ids_text(it.blocked_by) end
   if #it.blocked_by == 0 then return "when:" .. it.condition end
@@ -163,23 +180,6 @@ end
 -- Blocked by an open item or by a condition not yet cleared.
 function is_blocked(it)
   return #it.blocked_by > 0 or it.condition ~= ""
-end
-
--- `none`, or ids parted by one space.
-function parse_ids(file, n, s)
-  if s == "none" then return {} end
-  local out = {}
-  for w in split(s, " ") do
-    if not is_id(w) then q_fail(file, n, "`" .. w .. "` is no id like q12 (ids are parted by one space; none is `none`)") end
-    if has_item(out, w) then q_fail(file, n, w .. " is named twice") end
-    push(out, w)
-  end
-  return out
-end
-
-function ids_text(l)
-  if #l == 0 then return "none" end
-  return join(l, " ")
 end
 
 function parse_header(file, line)

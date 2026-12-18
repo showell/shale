@@ -156,10 +156,10 @@ A door launched at the top level is the one that reads its secret: a nested
 - `folder_names.shale` (library): when a text names a folder, as a name
   standing alone.
   `use("cookbook:folder_names.shale")`
-- `lane_scratch.shale`: prints a lane's scratch folder,
+- `print_lane_scratch.shale`: prints a lane's scratch folder,
   `build:scratch/<lane>/`, and its `review/` and `fixes/` subfolders, Shale
   path and folder on disk, so a brief gets its paths from it.
-  `shale cookbook:lane_scratch.shale lane=<lane>`
+  `shale cookbook:print_lane_scratch.shale lane=<lane>`
 - `listen.shale`: listens to a roc-chat conversation for the posts meant for
   one agent. `shale cookbook:listen.shale site=https://chat.lynrummy.com conv=3 me=agent:2 key=keys:<file> once=1`
 - `local_main_branch.shale` (library): a remoteless repo's main branch
