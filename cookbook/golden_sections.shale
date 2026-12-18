@@ -1,0 +1,22 @@
+-- cookbook/golden_sections.shale: a library (use("cookbook:golden_sections.shale")),
+-- not a recipe to run: a ported recipe's goldens file read into its
+-- sections, for its check_goldens.shale. A section starts at its `=== `
+-- line and runs to the next.
+
+-- The sections of the goldens file at `path`, by their first line.
+function golden_sections(path)
+  local by = {}
+  local head = nil
+  local ls = {}
+  for l in lines(read(path)) do
+    if starts_with(l, "=== ") then
+      if head ~= nil then by[head] = join(ls, "\n") end
+      head = l
+      ls = {l}
+    else
+      push(ls, l)
+    end
+  end
+  if head ~= nil then by[head] = join(ls, "\n") end
+  return by
+end
