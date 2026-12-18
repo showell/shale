@@ -41,11 +41,6 @@ use("cookbook:findings.shale")
 const LEVELS = {IfStmt = true, ForStmt = true, RangeStmt = true, SwitchStmt = true, TypeSwitchStmt = true, SelectStmt = true}
 const FUNCTIONS = {FuncDecl = true, FuncLit = true}
 
-function say(report, path, line, check, what)
-  push(report, {path = path, line = line, check = check, what = what})
-  return nil
-end
-
 -- A function's name, or `a func literal in f` for a literal.
 function function_name(nodes, i)
   if nodes[i].kind == "FuncDecl" then return nodes[kid_in(nodes, i, "Name")].name end

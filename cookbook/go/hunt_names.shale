@@ -108,11 +108,6 @@ function field_types(nodes, source_lines, list)
   return got
 end
 
-function say(report, path, line, check, what)
-  push(report, {path = path, line = line, check = check, what = what})
-  return nil
-end
-
 function function_names(f, nodes, source_lines, types, report)
   for i = 1, #nodes do
     if nodes[i].kind == "FuncDecl" then

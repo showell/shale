@@ -14,6 +14,12 @@
 -- `Body`) and its scalars (`name`, `value`, `op`, `tok`).
 
 -- The files that parse, and a `path: reason` line for each that doesn't.
+-- A finding pushed onto a recipe's report: {path, line, check, what}.
+function say(report, path, line, check, what)
+  push(report, {path = path, line = line, check = check, what = what})
+  return nil
+end
+
 function parse_go_files(paths)
   local files = {}
   local refused = {}
