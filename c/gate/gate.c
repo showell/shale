@@ -3,8 +3,10 @@
 // shale_gate.zig, frozen) that answers as it does. It reads the hook's JSON
 // and passes (exit 0) exactly:
 //
-//   - the launch: optionally `cd WORD && ` (into ~/showell_repos or below
-//     it, or a mount's folder: `gate_cd_ok`), then `shale` (or an absolute path
+//   - the launch: optionally Claude Code's own prefix `cd '/FOLDER' && `
+//     (the folder plain inside its quotes), then optionally `cd WORD && `
+//     (each into ~/showell_repos or below it, or a mount's folder:
+//     `gate_cd_ok`), then `shale` (or an absolute path
 //     ending `/shale` that is the shale installed beside the gate, every
 //     link followed: `gate_ours`) and its words (`--verbose`, `--undo-on-stop`,
 //     `--args-stdin`, `--budget N=V`, a FILE, `NAME=VALUE`), each plain (no
@@ -68,6 +70,12 @@ typedef struct {
     // A launch's `cd DIR && ` folder, as written; empty for none. The
     // gate's run holds it to the folders a run may start in (`gate_cd_ok`).
     Str cd;
+    // The folder of Claude Code's own prefix, `cd '<folder>' && `, which it
+    // puts before a command once an earlier command's `cd` moved its working
+    // folder: absolute, plain inside its single quotes; empty for none. The
+    // gate's run holds it to `gate_cd_ok` as it holds `cd`, and a relative
+    // `cd` after it is read from it.
+    Str harness_cd;
 } GateVerdict;
 
 SLICE_TYPE(GateStrs, Str);
@@ -88,6 +96,14 @@ static inline bool gate_plain(Str w) {
         }
     }
     return true;
+}
+
+// Claude Code's prefix folder, `'<folder>'`: single quotes around an
+// absolute path that is a plain word, so the shell takes it as it is.
+static inline bool gate_harness_folder(Str w) {
+    if (w.len < 3 || str_byte(w, 0) != '\'' || str_byte(w, w.len - 1) != '\'') return false;
+    Str inside = str_sub(w, 1, w.len - 1);
+    return str_byte(inside, 0) == '/' && gate_plain(inside);
 }
 
 static inline bool gate_upper_tag(Str s) {
@@ -241,7 +257,7 @@ static inline void gate_heredoc(Arena *a, Str rest, Str t, GateVerdict *v) {
 // refusals' order is Zig's: the escape, the words, `cd`, the heredoc's
 // opener, `shale`, its options, then the body.
 static inline void gate_classify(Arena *a, Str cmd, GateVerdict *v) {
-    GateVerdict none = {GATE_LAUNCH, {"", 0}, {"", 0}, {"", 0}, {"", 0}, false, {"", 0}, {"", 0}};
+    GateVerdict none = {GATE_LAUNCH, {"", 0}, {"", 0}, {"", 0}, {"", 0}, false, {"", 0}, {"", 0}, {"", 0}};
     *v = none;
     const char *nl = str_find_byte(cmd, '\n');
     size_t cut = nl == NULL ? cmd.len : (size_t)(nl - cmd.ptr);
@@ -273,13 +289,18 @@ static inline void gate_classify(Arena *a, Str cmd, GateVerdict *v) {
         n++;
     }
     size_t shale_at = 0;
-    if (n >= 3 && str_eq(at(words, 0), S("cd")) && str_eq(at(words, 2), S("&&"))) {
-        if (!gate_plain(at(words, 1))) {
-            gate_refuse(a, v, S("`cd "), at(words, 1), S("` is not a plain folder; "));
+    if (n >= 3 && str_eq(at(words, 0), S("cd")) && str_eq(at(words, 2), S("&&")) && gate_harness_folder(at(words, 1))) {
+        Str q = at(words, 1);
+        v->harness_cd = str_sub(q, 1, q.len - 1);
+        shale_at = 3;
+    }
+    if (n >= shale_at + 3 && str_eq(at(words, shale_at), S("cd")) && str_eq(at(words, shale_at + 2), S("&&"))) {
+        if (!gate_plain(at(words, shale_at + 1))) {
+            gate_refuse(a, v, S("`cd "), at(words, shale_at + 1), S("` is not a plain folder; "));
             return;
         }
-        v->cd = at(words, 1);
-        shale_at = 3;
+        v->cd = at(words, shale_at + 1);
+        shale_at += 3;
     }
     // The heredoc's opener, the first line's last word.
     bool heredoc = false;
@@ -725,12 +746,14 @@ typedef struct {
     // A launch's `cd` folder, which the run holds to `gate_cd_ok`; empty for
     // none.
     Str cd;
+    // Claude Code's prefix folder (GateVerdict's `harness_cd`); empty for none.
+    Str harness_cd;
 } GateDecision;
 
 // The decision for the hook's input `input`, as Zig's `main` makes it before
 // any effect; `read_ok` false when the input could not be read.
 static inline void gate_decide(Arena *a, bool read_ok, Str input, GateDecision *d) {
-    GateDecision none = {0, {"", 0}, false, {GATE_LAUNCH, {"", 0}, {"", 0}, {"", 0}, {"", 0}, false, {"", 0}, {"", 0}}, {{"", 0}, false, {"", 0}, {"", 0}}, false, {"", 0}, {"", 0}};
+    GateDecision none = {0, {"", 0}, false, {GATE_LAUNCH, {"", 0}, {"", 0}, {"", 0}, {"", 0}, false, {"", 0}, {"", 0}, {"", 0}}, {{"", 0}, false, {"", 0}, {"", 0}}, false, {"", 0}, {"", 0}, {"", 0}};
     *d = none;
     if (!read_ok) {
         d->code = 2;
@@ -756,6 +779,7 @@ static inline void gate_decide(Arena *a, bool read_ok, Str input, GateDecision *
         d->by_path = v.by_path;
         d->program = v.by_path ? v.program : S("");
         d->cd = v.cd;
+        d->harness_cd = v.harness_cd;
     }
 }
 
@@ -979,7 +1003,13 @@ static inline int gate_run(Arena *a, bool read_ok, Str input, bool has_home, Str
         gate_say(v.why);
         return 2;
     }
-    if (d.cd.len > 0 && !gate_cd_ok(a, d.cd, d.hook.cwd, has_home, home)) {
+    if (d.harness_cd.len > 0 && !gate_cd_ok(a, d.harness_cd, d.hook.cwd, has_home, home)) {
+        GateVerdict v;
+        gate_refuse(a, &v, S("`cd '"), d.harness_cd, S("'`: a launch starts in ~/showell_repos, a folder below it, or a mount's folder, never the home, ~/.ssh, ~/.config or ~/.claude; "));
+        gate_say(v.why);
+        return 2;
+    }
+    if (d.cd.len > 0 && !gate_cd_ok(a, d.cd, d.harness_cd.len > 0 ? d.harness_cd : d.hook.cwd, has_home, home)) {
         GateVerdict v;
         gate_refuse(a, &v, S("`cd "), d.cd, S("`: a launch starts in ~/showell_repos, a folder below it, or a mount's folder, never the home, ~/.ssh, ~/.config or ~/.claude; "));
         gate_say(v.why);

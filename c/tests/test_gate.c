@@ -143,7 +143,7 @@ TEST(a_log_line_is_one_line_tabs_and_newlines_shown_the_commands_first_160_bytes
     Bytes cmd = {cmd_bytes, sizeof cmd_bytes};
     mem_copy(cmd_bytes, "# want: t: why\tnot\n", 19);
     for (size_t i = 19; i < cmd.len; i++) at(cmd, i) = 'x';
-    GateVerdict e = {GATE_ESCAPE, S("want"), S("t"), S("why\tnot"), S(""), false, S(""), S("")};
+    GateVerdict e = {GATE_ESCAPE, S("want"), S("t"), S("why\tnot"), S(""), false, S(""), S(""), S("")};
     Buf b = buf_make(&a);
     EXPECT(gate_log_line(&b, S("2026-10-17T12:00:00Z"), S("sess-1"), &e, (Str){cmd.ptr, cmd.len}) == OK);
     Str line = buf_view(&b);
@@ -158,7 +158,7 @@ TEST(a_log_line_is_one_line_tabs_and_newlines_shown_the_commands_first_160_bytes
     // A text past the line's room is cut, never the line.
     char long_bytes[5000];
     memset(long_bytes, 'y', sizeof long_bytes);
-    GateVerdict big = {GATE_ESCAPE, S("want"), S("t"), {long_bytes, sizeof long_bytes}, S(""), false, S(""), S("")};
+    GateVerdict big = {GATE_ESCAPE, S("want"), S("t"), {long_bytes, sizeof long_bytes}, S(""), false, S(""), S(""), S("")};
     Buf c = buf_make(&a);
     EXPECT(gate_log_line(&c, S("d"), S("s"), &big, S("c")) == OK);
     Str cut = buf_view(&c);
@@ -207,6 +207,14 @@ TEST(each_refusal_is_its_whole_line_word_for_word) {
     EXPECT_STR(refusal_of(&a, S("ls -la")), S("shale-gate: `ls` is not `shale`; only " GATE_FORMS));
     EXPECT_STR(refusal_of(&a, S("# nope")), S("shale-gate: an escape is `# want: <tag>: <text>` or `# out-of-scope: <tag>: <text>`, the tag `[a-z0-9-]`; only " GATE_FORMS));
     EXPECT_STR(refusal_of(&a, S("cd $X && shale a")), S("shale-gate: `cd $X` is not a plain folder; only " GATE_FORMS));
+    // Claude Code's prefix is an absolute plain folder in single quotes,
+    // once; anything else quoted is no plain folder.
+    passes("cd '/r' && shale a");
+    passes("cd '/r' && cd x && shale a");
+    EXPECT_STR(refusal_of(&a, S("cd 'x' && shale a")), S("shale-gate: `cd 'x'` is not a plain folder; only " GATE_FORMS));
+    EXPECT_STR(refusal_of(&a, S("cd '/r'x' && shale a")), S("shale-gate: `cd '/r'x'` is not a plain folder; only " GATE_FORMS));
+    EXPECT_STR(refusal_of(&a, S("cd '/$r' && shale a")), S("shale-gate: `cd '/$r'` is not a plain folder; only " GATE_FORMS));
+    EXPECT_STR(refusal_of(&a, S("cd '/r' && cd '/s' && shale a")), S("shale-gate: `cd '/s'` is not a plain folder; only " GATE_FORMS));
     EXPECT_STR(refusal_of(&a, S("shale <<EOF")), S("shale-gate: `<<EOF`: a heredoc is `<<'TAG'`, quoted, the TAG `[A-Z_]+`; only " GATE_FORMS));
     EXPECT_STR(refusal_of(&a, S("cd x &&")), S("shale-gate: no `shale`; only " GATE_FORMS));
     EXPECT_STR(refusal_of(&a, S("shale a;b")), S("shale-gate: `a;b` is not a plain word; only " GATE_FORMS));
@@ -270,7 +278,7 @@ TEST(a_log_line_past_its_room_is_cut_at_4095_bytes_mid_escape) {
     Buf session = buf_make(&a);
     for (int i = 0; i < 4092; i++) EXPECT(buf_byte(&session, 's') == OK);
     EXPECT(buf_lit(&session, "\tzz") == OK);
-    GateVerdict e = {GATE_ESCAPE, S("want"), S("t"), S("x"), S(""), false, S(""), S("")};
+    GateVerdict e = {GATE_ESCAPE, S("want"), S("t"), S("x"), S(""), false, S(""), S(""), S("")};
     Buf b = buf_make(&a);
     EXPECT(gate_log_line(&b, S("d"), buf_view(&session), &e, S("c")) == OK);
     Str line = buf_view(&b);
@@ -557,7 +565,8 @@ static Str bash_call_in(Arena *a, Str cmd, Str cwd) {
 // from the hook's `cwd`; the home, ~/.ssh, a folder outside reached
 // through `..`, a secrets mount's folder, a folder that is not there and a
 // relative path with no `cwd` are each refused, and so is any `cd` with no
-// HOME.
+// HOME. Claude Code's own prefix, `cd '<folder>' && `, is held to the same
+// folders, and a relative `cd` after it is read from its folder.
 TEST(a_launch_cds_into_the_repos_or_a_mount_alone) {
     bool refused = false;
     Arena a;
@@ -579,8 +588,8 @@ TEST(a_launch_cds_into_the_repos_or_a_mount_alone) {
     int null = open("/dev/null", O_WRONLY);
     EXPECT(saved >= 0 && null >= 0 && dup2(null, 2) == 2);
     Str repos = test_cs(under(&a, home, "/showell_repos"));
-    const char *ok_items[] = {"cd ~/showell_repos && shale a.shale", "cd ~/showell_repos/x && shale a.shale", "cd @/showell_repos && shale a.shale", "cd @/m/sub && shale a.shale", "cd x && shale a.shale", "cd . && shale a.shale"};
-    const char *no_items[] = {"cd ~ && shale a.shale", "cd @ && shale a.shale", "cd ~/.ssh && shale a.shale", "cd @/.config/shale && shale a.shale", "cd ~/showell_repos/.. && shale a.shale", "cd ../other && shale a.shale", "cd ~/k && shale a.shale", "cd ~/gone && shale a.shale", "cd / && shale a.shale"};
+    const char *ok_items[] = {"cd ~/showell_repos && shale a.shale", "cd ~/showell_repos/x && shale a.shale", "cd @/showell_repos && shale a.shale", "cd @/m/sub && shale a.shale", "cd x && shale a.shale", "cd . && shale a.shale", "cd '@/showell_repos' && shale a.shale", "cd '@/showell_repos' && cd x && shale a.shale", "cd '@/m' && cd sub && shale a.shale", "cd '@/showell_repos/x' && cd @/m && shale a.shale"};
+    const char *no_items[] = {"cd ~ && shale a.shale", "cd @ && shale a.shale", "cd ~/.ssh && shale a.shale", "cd @/.config/shale && shale a.shale", "cd ~/showell_repos/.. && shale a.shale", "cd ../other && shale a.shale", "cd ~/k && shale a.shale", "cd ~/gone && shale a.shale", "cd / && shale a.shale", "cd '@' && shale a.shale", "cd '@/.ssh' && shale a.shale", "cd '@/.ssh' && cd @/showell_repos && shale a.shale", "cd '@/showell_repos' && cd ../.ssh && shale a.shale", "cd '@/showell_repos' && cd ~ && shale a.shale"};
     TestGateCStrs ok = {ok_items, sizeof ok_items / sizeof *ok_items};
     TestGateCStrs no = {no_items, sizeof no_items / sizeof *no_items};
     for (size_t pass = 0; pass < 2; pass++) {

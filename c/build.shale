@@ -78,7 +78,7 @@
 -- refreeze, whose commit says why.
 --
 -- Run from the repository's root: shale c/build.shale [full=1 [plants=due|all]] [refreeze=...]
--- budget: programs=500 arena_bytes=268435456
+-- budget: programs=500 arena_bytes=268435456 output_bytes=1000000
 
 const OUT = "c/out"
 const BLOCKS = {"foundation", "discipline", "regex", "command", "ran", "vm", "host", "file_system", "builtins", "host_builtins", "host_procs", "host_text", "host_zig", "gate", "builtin_table"}
