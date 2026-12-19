@@ -203,10 +203,9 @@ A door launched at the top level is the one that reads its secret: a nested
 - `work_log.shale`: keeps an orchestrating agent's work log, the last three
   days of what git can't see (`started`, `dropped`, `deployed`, `box`), one
   line each in `build:work_log/work_log.txt`, committed on every change.
-  `do=orient` prints the log, the queue's top items, each named repo's main
-  branch, worktrees, and each unmerged branch with its commits ahead of main,
-  and flags stale started lines,
-  unlogged worktrees and scratch folders past a day that nothing names.
+  `do=orient` prints the open started lines, the queue's top items, each
+  named repo's main branch, worktrees, and each unmerged branch with its
+  commits ahead of main, and flags stale started lines and unlogged worktrees.
   `shale cookbook:work_log.shale do=orient` (`--args-stdin` for an `add`)
 - `read_wants.shale`: reads back the log of shell escapes past the gate, with
   counts by kind, tag and session. `shale cookbook:read_wants.shale since=<date>`
@@ -232,8 +231,7 @@ A door launched at the top level is the one that reads its secret: a nested
   items and the work log's lines its bare name counts; in the other lanes'
   files and every other file in scratch only a path ending in
   `scratch/<name>`; a source it can't read stops the run), and `delete_scratch`, the only way a recipe deletes one, checking
-  just before the delete. `remove_lane.shale` deletes by it and
-  `work_log.shale do=orient` flags by it.
+  just before the delete. `remove_lane.shale` deletes by it.
   `use("cookbook:scratch_mentions.shale")`
 - `run.shale`: runs a command line and prints how each program ended, its
   time and the lines that matter. `shale cookbook:run.shale --args-stdin` (cmd, grep)

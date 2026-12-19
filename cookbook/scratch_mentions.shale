@@ -5,8 +5,7 @@
 -- folder's files. History is no claim: a work log line that records (a
 -- `dropped`, `deployed` or `box` line, handoffs included) and the lane's
 -- own started line (it goes with the lane). One function,
--- `scratch_claims`, reads them, for `delete_scratch` and for
--- `work_log.shale do=orient` alike. The rule errs toward keeping. The name must
+-- `scratch_claims`, reads them, for `delete_scratch`. The rule errs toward keeping. The name must
 -- stand alone (the byte before it and the byte after it each no letter,
 -- digit, `_` or `-`: `folder_names.shale`'s `stands_alone`, spelled
 -- again here, since a library uses no other), so `x-old`, `x_v2` and
@@ -57,8 +56,7 @@
 --
 -- `delete_scratch(places, name)` is the only way a recipe deletes one:
 -- the check made just before `remove_tree`, on exactly that folder.
--- `remove_lane.shale` deletes a lane's scratch folder through it, and
--- `work_log.shale do=orient` flags old scratch folders nothing names.
+-- `remove_lane.shale` deletes a lane's scratch folder through it.
 --
 --   use("cookbook:scratch_mentions.shale")
 --   local said = scratch_mentions(name, {scratch = "build:scratch", queue = QUEUE, work_log = LOG, lanes = "build:lanes", memory = "memory:", skip = "", halves = false})
