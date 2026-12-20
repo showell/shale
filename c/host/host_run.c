@@ -487,14 +487,26 @@ static STATUS_MUST_USE Status host_argv_arg(Run *r, Pos pos, Str who, const Valu
 // real path, so its name is left alone as well. A nested `shale` (argv[0]'s
 // last part is exactly `shale`) is let through whole: it reads mount paths
 // itself, so `shale cookbook:x.shale data=essays:` is how a recipe is called.
+// An argument holding whitespace is prose, never a mount path on this box (an
+// issue's title, `cookbook: fix the walk`), so it is let through too.
 // There is no way to pass
 // such an argument as it is: a program argument that begins with a mount's
 // name and a colon, and is not a path there, is vanishingly rare, and
 // `real` or a different spelling reaches it.
+// Whether `a` holds a space, a tab or a line break: prose, to the mount stop.
+static bool host_arg_is_prose(Str a) {
+    for (size_t i = 0; i < a.len; i++) {
+        uint8_t c = str_byte(a, i);
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') return true;
+    }
+    return false;
+}
+
 static STATUS_MUST_USE Status host_refuse_mount_args(const Host *h, Run *r, Pos pos, Str who, SpawnStrs argv) {
     if (argv.len > 0 && str_eq(path_basename(at(argv, 0).s), S("shale"))) return OK;
     for (size_t i = 1; i < argv.len; i++) { // argv[0] has guards of its own
         Str a = at(argv, i).s;
+        if (host_arg_is_prose(a)) continue;
         for (size_t k = 0; k < h->paths.mounts.len; k++) {
             const Mount *m = &at(h->paths.mounts, k);
             if (m->secrets) continue;

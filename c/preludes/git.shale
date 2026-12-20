@@ -154,9 +154,19 @@ function git_diff(repo, opts?)
   return git_call(repo, args, opts, true, nil).out
 end
 
--- `git show`'s text: a commit, or a file at one (`"HEAD:src/x.zig"`).
+-- `git show`'s text: a commit, or a file at one (`"HEAD:src/x.zig"`). A
+-- `rev:path`'s rev (up to the first colon, as git reads it) is handed to
+-- git as its hash, so a rev named like a mount (a branch `build`) never
+-- reaches `run` as `build:path`, which its mount stop refuses.
 function git_show(repo, what)
-  return git_call(repo, {"show", git_value("git_show", "what", what)}, nil, true, nil).out
+  local w = git_value("git_show", "what", what)
+  local colon = find(w, ":")
+  if colon ~= nil and colon > 1 then
+    local rev = sub(w, 1, colon - 1)
+    local hash = trim(git_call(repo, {"rev-parse", "--verify", "--end-of-options", rev}, nil, true, nil).out)
+    w = hash .. sub(w, colon)
+  end
+  return git_call(repo, {"show", w}, nil, true, nil).out
 end
 
 -- The tracked paths.

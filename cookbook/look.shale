@@ -70,9 +70,10 @@ const SELF_TEST = arg("self_test", 0)
 const SELF = arg("self", "cookbook:look.shale")
 
 -- `rev`'s object (a commit, a tag or a tree) as its hash, for `git show`'s
--- `rev:path`: a rev named like a mount (a branch `build`) would make
--- `build:path`, which `run` refuses as a mount path. Asked only where a
--- `rev:path` is made; `find` hands `rev` to git as it is.
+-- `rev:path`: `rev` may be a tree with a colon of its own (`HEAD:sub`),
+-- which `rev:path` cannot follow, and a rev that is none stops here,
+-- named. Asked only where a `rev:path` is made; `find` hands `rev` to
+-- git as it is.
 function rev_object()
   local r = run({"git", "-C", real(REPO), "rev-parse", "--verify", "--end-of-options", REV}, {timeout_ms = 30000, whole = 10000, want = "nonzero: said below"})
   if r.code ~= 0 then fail("look: rev " .. REV .. " is no revision in " .. REPO .. " (git: " .. trim(r.out) .. ")") end

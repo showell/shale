@@ -1524,7 +1524,8 @@ TEST(git_commits_in_a_mount_and_a_build_writes_its_out_folder_confined) {
 // path a program cannot open: refused, naming it and real(...). Left alone:
 // a colon after a name that is no mount (a git `HEAD:path`, `user@host:path`,
 // `a:b`), a mount's name only as a prefix of a longer one, a secrets mount's
-// (no real path) and the program itself.
+// (no real path), the program itself, and prose: an argument holding a
+// space, a tab or a line break (an issue's title, `fake: a title`).
 TEST(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_resolve) {
     static Ran x;
     guards_ran_with(&x, "k = D/keys secrets\nfake = D/fakebin ro\n", false);
@@ -1535,13 +1536,14 @@ TEST(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_res
                   "print(no({\"git\", \"--version\", \"fake\"}), no({\"git\", \"--version\", \"fakery:x\"}))\n"
                   "print(c({\"git\", \"--version\", \"HEAD:path\"}).code, c({\"git\", \"--version\", \"user@host:path\"}).code, c({\"git\", \"--version\", \"a:b\"}).code)\n"
                   "print(c({\"git\", \"--version\", \"k:tok\"}).code, c({\"git\", \"--version\", \"--x=fake:y\"}).code)\n"
+                  "print(c({\"git\", \"--version\", \"fake: a title\"}).code, c({\"git\", \"--version\", \"fake:a\\tb\"}).code, c({\"git\", \"--version\", \"fake:a\\nb\"}).code)\n"
                   ""),
            ran_budgets());
     EXPECT(x.parsed);
     EXPECT_OK_IN(&x.r.ctx, x.ran);
     EXPECT_STR(buf_view(&x.r.out), S("`run`: argument 3, \"fake:x/y.wasm\", starts with the mount `fake:`, which a program cannot open: pass real(\"fake:x/y.wasm\")\n"
                                      "`run`: argument 3, \"fake:\", starts with the mount `fake:`, which a program cannot open: pass real(\"fake:\")\n"
-                                     "none\tnone\n0\t0\t0\n0\t129\n"));
+                                     "none\tnone\n0\t0\t0\n0\t129\n0\t0\t0\n"));
     ran_free(&x);
 }
 
