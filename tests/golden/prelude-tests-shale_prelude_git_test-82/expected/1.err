@@ -1,5 +1,5 @@
-── stopped at the git prelude:74:29 (in `the git prelude's git_call`): fail: `git show HEAD:a.txt` exited 128: fatal: not a git repository (or any of the parent directories): .git (662 steps)
-   called from the git prelude:159:10 (in `the git prelude's git_show`)
+── stopped at the git prelude:74:29 (in `the git prelude's git_call`): fail: `git rev-parse --verify --end-of-options HEAD` exited 128: fatal: not a git repository (or any of the parent directories): .git (806 steps)
+   called from the git prelude:166:23 (in `the git prelude's git_show`)
    called from {base}/case/script.shale:1:7
-── used: 662 of 5000000 steps, 0 of 10000 reads, 69 of 67108864 read bytes, 0 of 65536 output bytes
-── steps: 662 in all; the most 657 (99%): git_show, 1 call; 5 (0%): script
+── used: 806 of 5000000 steps, 0 of 10000 reads, 69 of 67108864 read bytes, 0 of 65536 output bytes
+── steps: 806 in all; the most 801 (99%): git_show, 1 call; 5 (0%): script
