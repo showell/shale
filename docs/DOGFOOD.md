@@ -8,7 +8,7 @@ vehicle; these fixes are the yield.
 |---|---|---|
 | 2026-11-18 | docs/SURFACE.txt went stale when `grep_tree` became a host call, and no build tier ran tools/surface.shale, so nothing caught it | the roc-ast move regenerated it; on 2026-11-18 the file and its tools were deleted, and the goldens hold the texts |
 | 2026-11-18 | `git_worktree_add` can't make a new branch from a rev (`{branch, new, rev}` is refused), and a branch made by hand tracks origin/master, so a bare `git_push` pushes there | open |
-| 2026-11-18 | a `-- budget:` line inside a heredoc's long string stops the run as a misplaced budget line | open |
+| 2026-11-18 | a `-- budget:` line inside a heredoc's long string stops the run as a misplaced budget line | cli_header_budgets skips long strings and long comments (c/tests/test_parse.c holds it); found fixed 2026-12-20 |
 | 2026-11-18 | a stop's line is cut at about 180 characters, hiding the why and the offending line | open |
 | 2026-11-18 | `run` cuts each output line at a default width, so a long PASS line comes back ending in `…` | open |
 | 2026-11-18 | `cookbook:` is the box's master checkout even inside a lane, so a lane's own library edits are invisible to its scripts without a hand-made mounts file | open |
