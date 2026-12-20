@@ -142,6 +142,9 @@ A door launched at the top level is the one that reads its secret: a nested
   file. `shale cookbook:check_seals.shale dir=src seals=id_seal:src/player.zig`
 - `check_syntax.shale`: checks each file's syntax by its kind (Zig, Roc, JS,
   Shale, Python, shell). `shale cookbook:check_syntax.shale files=src/a.zig,roc/Walk.roc`
+- `claim.shale`: counts a pattern under a place and prints the citation a
+  count or "none exist" claim carries into a doc, queue item or commit, with
+  its wall time. `shale cookbook:claim.shale find=9007199254740991 in=test_programs`
 - `count_shale_stops.shale`: counts how an agent's Shale launches went, from
   a Claude Code transcript; the launcher of a Roc script
   (`count_shale_stops/`, on `roc_platform/`, its JSON read in Roc as Shale's

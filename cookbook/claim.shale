@@ -1,0 +1,92 @@
+-- Checks a claim before it is written down. Any count or "none exist" in a
+-- doc, a queue item or a commit message comes from here, and the line it
+-- prints goes in with the claim, so the next reader can run it again:
+--
+--   shale cookbook:claim.shale find=9007199254740991 in=repos:kava-compiler/test_programs
+--   shale cookbook:claim.shale find="List\\.mapi" regex=1 ext=ml in=repos:kava-compiler
+--   shale cookbook:claim.shale self_test=1
+--
+-- It counts with `grep_tree` (`regex=1`, `nocase=1` and `ext=` a
+-- comma list pass straight through). Its last line is the citation:
+--
+--   claim: 144 lines in 101 files (find "9007199254740991" in repos:kava-compiler/test_programs, 2026-12-20T01:00:32Z)
+--
+-- Zero is a claim too, "none exist", cited the same way. `show=N` prints the
+-- first N hits (5 by default) so a count can be read before it is trusted. A
+-- search cut short fails: a count that is only a floor is no citation. The
+-- run's wall time is printed after the citation.
+--
+-- A design claim has no command: it names who decided it ("Steve 12-20") or
+-- says it is a lean. This recipe is for the facts a search can settle.
+
+-- The wall clock in milliseconds.
+function wall_ms()
+  return parse_int(trim(must(run({"date", "+%s%3N"}, {timeout_ms = 5000, head = 1})).out))
+end
+
+-- {lines, files, hits} for `needle` under `place`.
+function counted(place, needle, regex, nocase, exts)
+  local opts = {regex = regex, nocase = nocase, most = 100000000}
+  if #exts > 0 then opts.ext = exts end
+  local g = grep_tree(place, needle, opts)
+  if g.cut then fail("claim: the search was cut short, so its count is only a floor; narrow `in`") end
+  local files = {}
+  local nfiles = 0
+  for h in g.hits do
+    if not has_key(files, h.path) then
+      files[h.path] = true
+      nfiles = nfiles + 1
+    end
+  end
+  return {lines = #g.hits, files = nfiles, hits = g.hits}
+end
+
+-- The citation for a count.
+function citation(c, needle, place, regex, nocase, exts)
+  local how = "find \"" .. needle .. "\""
+  if regex then how = how .. " regex" end
+  if nocase then how = how .. " nocase" end
+  if #exts > 0 then how = how .. " ext=" .. join(exts, ",") end
+  return tostring(c.lines) .. " lines in " .. tostring(c.files) .. " files (" .. how .. " in " .. place .. ", " .. date(now()) .. ")"
+end
+
+if arg("self_test", "") ~= "" then
+  local P = "cookbook/plants/claim"
+  local wrong = {}
+  local cases = {
+    {"alpha", false, {}, "3 2"},
+    {"alp+ha", true, {}, "3 2"},
+    {"alpha", false, {"md"}, "2 1"},
+    {"absent", false, {}, "0 0"},
+  }
+  for c in cases do
+    local got = counted(P, c[1], c[2], false, c[3])
+    local s = tostring(got.lines) .. " " .. tostring(got.files)
+    if s ~= c[4] then push(wrong, c[1] .. ": want " .. c[4] .. ", got " .. s) end
+  end
+  for w in wrong do print("FAIL " .. w) end
+  if #wrong > 0 then fail(tostring(#wrong) .. " claim plants wrong") end
+  print("claim: " .. tostring(#cases) .. " counts as their plants say")
+else
+  local t0 = wall_ms()
+  local needle = arg("find", "")
+  if needle == "" then fail("claim: find= what to count (see the header)") end
+  local place = arg("in", ".")
+  local regex = arg("regex", false)
+  local nocase = arg("nocase", false)
+  local exts = {}
+  local e = arg("ext", "")
+  if e ~= "" then
+    for x in split(e, ",") do push(exts, trim(x)) end
+  end
+  local c = counted(place, needle, regex, nocase, exts)
+  local show = parse_int(tostring(arg("show", "5")))
+  local k = 1
+  while k <= #c.hits and k <= show do
+    local h = c.hits[k]
+    print("  " .. h.path .. ":" .. tostring(h.line) .. ": " .. trim(h.text))
+    k = k + 1
+  end
+  print("claim: " .. citation(c, needle, place, regex, nocase, exts))
+  print("wall: " .. tostring(wall_ms() - t0) .. " ms")
+end

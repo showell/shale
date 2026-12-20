@@ -8,6 +8,7 @@ add
 align
 build
 check
+claim
 clean
 collect
 color
