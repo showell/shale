@@ -38,7 +38,8 @@
 --   2026-12-15T15:40:00Z started nibble-f: analysis of nibble's f -> build:scratch/nibble-f/
 --
 -- **do=orient** prints the open started lines (the rest of the log is
--- history: `do=show` prints it), the queue's top items, and for each repo
+-- history: `do=show` prints it), each queue's top items (every
+-- build:queue/*.txt: the default and the projects'), and for each repo
 -- in the header its newest main-branch commits, worktrees and unmerged
 -- branches. Then it flags started lines past three days and worktrees no
 -- started line names. Old scratch folders are judged where they are
@@ -235,11 +236,13 @@ function orient(file, clock)
   end
   if not any then print("(none)") end
   print("")
-  print("== queue")
-  local q = must(run({"shale", real("cookbook:queue.shale"), "do=list"}, {timeout_ms = 60000, head = 14, not_re = "^── "}))
-  for l in lines(q.out) do
-    if #l > QUEUE_LINE_SHOWN then l = sub(l, 1, QUEUE_LINE_SHOWN) .. " ..." end
-    print(l)
+  for qf in glob("build:queue/*.txt") do
+    print("== queue " .. basename(qf))
+    local q = must(run({"shale", real("cookbook:queue.shale"), "do=list", "file=" .. qf}, {timeout_ms = 60000, head = 14, not_re = "^── "}))
+    for l in lines(q.out) do
+      if #l > QUEUE_LINE_SHOWN then l = sub(l, 1, QUEUE_LINE_SHOWN) .. " ..." end
+      print(l)
+    end
   end
   if #log.repos == 0 then push(flags, "the log names no repos: do=repos repos=a,b") end
   for repo in log.repos do print_repo(repo, log, flags) end

@@ -5,6 +5,7 @@
 --   shale cookbook:queue.shale do=next
 --   shale cookbook:queue.shale do=list
 --   shale cookbook:queue.shale do=list mine=1          (hides owed items and the maintainer's)
+--   shale cookbook:queue.shale do=list queue=xmas      (a project's own queue)
 --   shale cookbook:queue.shale do=show id=q12
 --   shale cookbook:queue.shale --args-stdin      (with stdin lines below)
 --       do=add
@@ -41,6 +42,12 @@
 -- committed in the file's folder (`git init`, no remote, on the first write
 -- when the folder has no `.git`), the message naming the action and the id;
 -- a finished item leaves the file, and git keeps it.
+--
+-- **A project's own queue** is `queue=<name>`: the file
+-- `build:queue/<name>.txt` beside the default, in the same git repo, its
+-- commits saying `queue <name>:`. Its ids count from q1 on their own, so
+-- an id is read with its queue's name. `queue=` and `file=` are not given
+-- together; work_log's orient lists every queue in build:queue.
 --
 -- **The format**, parsed strictly: a stop names the file and line.
 --
@@ -154,7 +161,27 @@
 use("./queued_items.shale")
 use("./queue_lock.shale")
 
+const QUEUE_DIR = "build:queue"
 const DEFAULT_FILE = "build:queue/queue.txt"
+
+-- The file a launch names: `queue=<name>` (a project's), `file=`, or the
+-- default.
+function queue_file(A)
+  if not has_key(A, "queue") then return get(A, "file", DEFAULT_FILE) end
+  local name = A["queue"]
+  if has_key(A, "file") then fail("queue: queue=" .. name .. " and file= name a queue each: give one") end
+  if re_find(name, "^[a-z0-9][a-z0-9-]*$") == nil or name == "queue" then fail("queue: queue=" .. name .. ": a project queue's name is lower-case letters, digits and -, and not queue (the default)") end
+  return QUEUE_DIR .. "/" .. name .. ".txt"
+end
+
+-- What a commit calls the queue: `queue` for the default, `queue <name>`
+-- for a project's.
+function commit_label(file)
+  local b = basename(file)
+  if ends_with(b, ".txt") then b = sub(b, 1, -5) end
+  if b == "queue" then return "queue" end
+  return "queue " .. b
+end
 
 -- Which launch values each command takes, beside `do` and `file`: add's and
 -- update's are the field table's (queued_items.shale).
@@ -198,7 +225,7 @@ function write_queue(file, q, msg)
   local index_lock = path_under(dirname(file), ".git/index.lock")
   if exists(index_lock) then fail("queue: " .. index_lock .. " is there: a git command in that repo stopped (or still runs); once none runs, remove it; nothing written") end
   replace(file, render_queue(q))
-  git_commit(dirname(file), "queue: " .. msg, {add = {basename(file)}})
+  git_commit(dirname(file), commit_label(file) .. ": " .. msg, {add = {basename(file)}})
 end
 
 -- One changing command, under the lock: what it says.
@@ -276,7 +303,7 @@ function queue_command(file, A, t)
   local takes = command_args()
   if not has_key(takes, cmd) then fail("queue: do=" .. cmd .. ": give one of add, owe, update, done, link, list, next, show, mode") end
   for k in keys(A) do
-    if k ~= "do" and k ~= "file" and not has_item(takes[cmd], k) then
+    if k ~= "do" and k ~= "file" and k ~= "queue" and not has_item(takes[cmd], k) then
       fail("queue: do=" .. cmd .. " takes " .. join(takes[cmd], "=, ") .. "=; not " .. k .. "=")
     end
   end
@@ -304,7 +331,7 @@ end
 -- The launch's values that were given, by name: the table's, and the
 -- commands' own.
 function launch_args()
-  local names = {"file"}
+  local names = {"file", "queue"}
   for row in ITEM_FIELDS do
     if has_key(row, "args") then
       for a in row.args do push(names, a) end
@@ -341,5 +368,5 @@ elseif self_test_arg ~= "" then
   fail("queue: self_test=1 runs the self-test; not self_test=" .. self_test_arg)
 else
   local A = launch_args()
-  queue_command(get(A, "file", DEFAULT_FILE), A, now())
+  queue_command(queue_file(A), A, now())
 end

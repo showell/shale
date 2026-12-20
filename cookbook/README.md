@@ -200,6 +200,7 @@ A door launched at the top level is the one that reads its secret: a nested
   elsewhere; `blocked_by=` may end in a condition, `when:<text>`, which
   blocks until cleared with `blocked_by=none`. `do=list mine=1` hides the
   items waiting on the maintainer (owed, or held by the maintainer).
+  `queue=<name>` is a project's own queue, `build:queue/<name>.txt`.
   `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
 - `queued_items.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test; its `ITEM_FIELDS` table declares
@@ -209,7 +210,7 @@ A door launched at the top level is the one that reads its secret: a nested
 - `work_log.shale`: keeps an orchestrating agent's work log, the last three
   days of what git can't see (`started`, `dropped`, `deployed`, `box`), one
   line each in `build:work_log/work_log.txt`, committed on every change.
-  `do=orient` prints the open started lines, the queue's top items, each
+  `do=orient` prints the open started lines, each queue's top items, each
   named repo's main branch, worktrees, and each unmerged branch with its
   commits ahead of main, and flags stale started lines and unlogged worktrees.
   `shale cookbook:work_log.shale do=orient` (`--args-stdin` for an `add`)
