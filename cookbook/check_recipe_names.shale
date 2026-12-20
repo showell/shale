@@ -30,8 +30,8 @@
 -- matches its recipe's break (renamed, fixed, or breaking another rule)
 -- fails the run, so a hold never outlives its reason.
 --
--- `self_test=1` judges the plants, then the cookbook itself, so C's full
--- tier (its `cookbook` phase) fails on any break. COOKBOOK_ENFORCED false
+-- `self_test=1` judges the plants, then the cookbook itself, and fails on
+-- any break. COOKBOOK_ENFORCED false
 -- would only count the cookbook's breaks, on the last line.
 
 use("./findings.shale")

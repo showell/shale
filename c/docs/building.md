@@ -60,8 +60,7 @@ names checked out beside shale for the docs' citations, as the box has them. The
 | A block's scripts and the gate's golden cases, held to their frozen outputs (`c/tests/frozen/`) | each build's `shale` and `shale-gate` | fast and full | the VM's, the host text calls' and the Zig tools' scripts; every hook input the gate answers |
 | `c/shale.c` at `-O2` | GCC | full | the binary the golden tests judge |
 | The golden tests, `tests/golden.shale`, under that binary | Shale | full | every input the harness collects, held to its frozen output: the one judge of Shale's behaviour |
-| The cookbook's self-tests, live, under that binary | Shale | full | every recipe that reads `arg("self_test"`, run with `self_test=1`, as Zig Shale's `cookbook-test` step ran them |
-| Every cookbook file's `shale --check`, under that binary | Shale | full | each `.shale` under `cookbook/`, plants included, parses and compiles; a failure is named, the count printed |
+| Every cookbook file's `shale --check`, under that binary | Shale | full | each `.shale` under `cookbook/`, plants included and the Roc and Zig recipes left out, parses and compiles; a failure is named, the count printed |
 | Shale's docs' citations, `tools/doc_check.shale` (`self=. at=repos: only=shale`), its fixtures first | Shale | full | every path and name the docs cite resolves, here or in a sibling the `repos` mount reaches; under a second |
 
 **The golden tests** ([tests/harness/README.md](../../tests/harness/README.md))
@@ -82,11 +81,10 @@ under every build, and the gate's golden cases
 (`c/tests/frozen/gate/cases.txt`, c/build/gate_golden.shale), each hook
 input with the answer `shale-gate` gives it. Both tiers run them under
 every build. `shale c/build.shale refreeze=<block>[/<name>]` writes the
-named ones from the first build's run, for a deliberate change. The cookbook's
-self-tests are not frozen: the full tier runs them live after the goldens
-(`cookbook`), each recipe from this tree with `self_test=1` under the -O2
-binary, first on PATH, with `cookbook`, `tools` and a fresh `scratch` as its
-mounts, as legacy_zig/build.zig's `cookbook-test` did; a failure is named by recipe.
+named ones from the first build's run, for a deliberate change. No gate runs
+the cookbook's self-tests (Steve, 2026-12-20): the language is settled, so
+the cookbook's gate is its `--check`, and whoever changes a recipe runs its
+`self_test=1`.
 
 No test runs at `-O2` during the port (Steve, 2026-11-17): the
 optimizer's value then is its warnings, and the sanitizers at `-O0` are

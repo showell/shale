@@ -13,11 +13,13 @@
 --                                the tests, and every block's full-only
 --                                checks: the harness fixture, the compiler's
 --                                refusals, and every planted fault; then the
---                                golden tests (tests/golden.shale) and the
---                                cookbook's self-tests under the -O2 binary,
---                                c/out/release/shale, every cookbook file's
---                                `--check`, and Shale's docs' citations
---                                (tools/doc_check.shale).
+--                                golden tests (tests/golden.shale) under the
+--                                -O2 binary, c/out/release/shale, every
+--                                cookbook file's `--check` (the Roc and Zig
+--                                recipes' left out), and Shale's docs'
+--                                citations (tools/doc_check.shale). No gate
+--                                runs a recipe's self-test: whoever changes
+--                                a recipe runs its `self_test=1`.
 --
 -- **The builds.** `tcc` runs each test file (`tcc -run`). `release` is
 -- -std=c11 -O2 -Wall -Wextra -Werror for its warnings alone: each test file
@@ -114,7 +116,6 @@ function report_phases(full, plants)
   for b in BLOCKS do push(order, b) end
   if full then
     push(order, "golden")
-    push(order, "cookbook")
     push(order, "recipes")
     push(order, "docs")
   end
@@ -376,91 +377,24 @@ if full then
   if exists(file) then replace(file, text) else create(file, text) end
 end
 
--- The cookbook's self-tests, live, as Zig Shale's `cookbook-test` step ran
--- them (legacy_zig/build.zig): every recipe under cookbook/ that reads `arg("self_test"`,
--- in sorted order, run from this tree with `self_test=1` by the binary under
--- test, first on PATH so a self-test's child runs are the same binary, under
--- a mounts file of `cookbook` (this tree's, read-only), `tools` (the box's,
--- or an empty folder) and `scratch` (a fresh folder, removed after). Each
--- says `ok` with its last line, or FAIL with its last 30; a failure is named
--- by recipe once all have run. The goldens freeze no recipe: a recipe and
--- its self-test change together.
-const PATH_FRONT = [=[d="$1"; shift; PATH="$d:$PATH"; export PATH; exec "$@"]=]
-
-function cookbook_self_tests(bin)
-  local dir = OUT .. "/cookbook-test"
-  if exists(dir) then remove_tree(dir) end
-  mkdir(dir .. "/scratch")
-  local tools = attempt(real, "tools:.")
-  local tools_path = ""
-  if tools.ok then
-    tools_path = tools.value
-  else
-    mkdir(dir .. "/tools")
-    tools_path = real(dir .. "/tools")
-  end
-  -- A Roc recipe's launcher runs this checkout's roc_platform/run.shale
-  -- from a case's folder under `scratch`, and it reads the checkout and
-  -- writes its builds (roc_platform/out, c/out/gen): every program runs
-  -- confined to the mounts (c/host/host_confine.c), so the checkout is a
-  -- mount here, as the box's `repos` mount covers it there.
-  -- In a linked worktree (a lane), git reads the repository in the main
-  -- checkout's .git (`roc_platform/run.shale`'s `git rev-parse HEAD:c`),
-  -- outside the checkout: it is a mount too, read-only.
-  local common = trim(must(run({"git", "rev-parse", "--path-format=absolute", "--git-common-dir"}, {timeout_ms = 10000, whole = 10000})).out)
-  local git_mount = ""
-  if common ~= real(".") .. "/.git" then git_mount = "gitcommon = " .. common .. " ro\n" end
-  create(dir .. "/mounts", "cookbook = " .. real("cookbook") .. " ro\ntools = " .. tools_path .. " ro tools\nscratch = " .. real(dir .. "/scratch") .. "\ncheckout = " .. real(".") .. "\n" .. git_mount)
-  local recipes = {}
-  for p in glob("cookbook/**/*.shale") do
-    if contains(read(p), "arg(\"self_test\"") then push(recipes, p) end
-  end
-  sort(recipes)
-  if #recipes == 0 then fail("cookbook-test: no recipe in cookbook/ reads arg(\"self_test\")") end
-  local bad = {}
-  local ms = 0
-  local cpu = 0
-  local env = {SHALE_MOUNTS = real(dir .. "/mounts")}
-  -- A script cannot read PATH, so `sh` puts the binary's folder before the
-  -- inherited one, as build.zig's step does: a recipe still finds `zig`.
-  local front = {"sh", "-c", PATH_FRONT, "cookbook-test", real(dirname(bin)), real(bin)}
-  for r in recipes do
-    local argv = {}
-    for a in front do push(argv, a) end
-    push(argv, r)
-    push(argv, "self_test=1")
-    local got = run(argv, {timeout_ms = 600000, tail = 30, env = env, want = "c-tests: the binary under test, first on the inherited PATH, runs the cookbook's self-tests"})
-    ms = ms + got.ms
-    cpu = cpu + get(got, "cpu_ms", 0)
-    local out = trim(got.out)
-    if get(got, "code", -1) == 0 then
-      local ls = lines(out)
-      print("cookbook-test: ok   " .. r .. ": " .. get(ls, #ls, ""))
-    else
-      print("cookbook-test: FAIL " .. r .. ", its last lines:")
-      print_failure(out, "    ")
-      push(bad, r)
-    end
-    yield()
-  end
-  remove_tree(dir)
-  if #bad > 0 then fail("cookbook-test: self-test failed: " .. join(bad, " ")) end
-  print("cookbook-test: " .. #recipes .. " recipes' self-tests passed")
-  return {ms = ms, cpu_ms = cpu, programs = #recipes}
-end
-
-if full then
-  local c = cookbook_self_tests(OUT .. "/release/shale")
-  local text = json_write({order = {"cookbook"}, phases = {cookbook = c}})
-  local file = OUT .. "/phases/cookbook.json"
-  if exists(file) then replace(file, text) else create(file, text) end
-end
-
 -- Every .shale file under cookbook/ held to `shale --check` under the -O2
 -- binary: it parses and compiles, plants included (none is meant not to
--- parse), each with the cookbook's own mounts, so a recipe that no self-test
--- runs still cannot rot unseen. A file that fails is named; the count is
--- printed.
+-- parse), each with the cookbook's own mounts, so a recipe cannot rot
+-- unseen. The language is settled, so a broken recipe's likeliest symptom
+-- is that it no longer parses, and this is the cookbook's only gate (Steve
+-- 12-20: no recipe's self-test runs here). The Roc and Zig recipes are left
+-- out (Steve 12-20: they are on their way out): ROC_AND_ZIG's folders and
+-- files, the Roc programs' launchers with their folders. A file that fails
+-- is named; the count is printed.
+const ROC_AND_ZIG = {"cookbook/roc/", "cookbook/zig/", "cookbook/zig17/", "cookbook/c/", "cookbook/count_shale_stops", "cookbook/run_zig_build.shale"}
+
+function roc_or_zig(p)
+  for pre in ROC_AND_ZIG do
+    if starts_with(p, pre) then return true end
+  end
+  return false
+end
+
 function recipes_check(bin)
   local dir = OUT .. "/recipes-check"
   if exists(dir) then remove_tree(dir) end
@@ -469,7 +403,10 @@ function recipes_check(bin)
   local env = {SHALE_MOUNTS = real(dir .. "/mounts"), SHALE_PRELUDE = ""}
   local ms = 0
   local cpu = 0
-  local files = sort(glob("cookbook/**/*.shale"))
+  local files = {}
+  for p in sort(glob("cookbook/**/*.shale")) do
+    if not roc_or_zig(p) then push(files, p) end
+  end
   local bad = {}
   for p in files do
     local got = run({real(bin), "--check", p}, {timeout_ms = 20000, tail = 5, env = env, want = "c-tests: the binary under test checks that a recipe parses"})
@@ -482,7 +419,7 @@ function recipes_check(bin)
   end
   remove_tree(dir)
   if #bad > 0 then fail("recipes: " .. #bad .. " of " .. #files .. " cookbook files do not parse: " .. join(bad, " ")) end
-  print("recipes: " .. #files .. " cookbook files parse and compile")
+  print("recipes: " .. #files .. " cookbook files parse and compile (the Roc and Zig recipes left out)")
   return {ms = ms, cpu_ms = cpu, programs = #files}
 end
 

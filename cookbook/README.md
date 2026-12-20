@@ -5,14 +5,15 @@ Most you run, with their values on the launch line; a few are libraries,
 which a script loads with `use("cookbook:<path>")` and then calls. A recipe
 you run is named for what it does, verb first (`check_disk_space.shale`); a
 library is named for what it holds (`merge_conflicts.shale`).
-`check_recipe_names.shale` holds every recipe to that in C's full tier
-(`shale c/build.shale full=1`).
+`check_recipe_names.shale` holds every recipe to that.
 
 The launches below go through the `cookbook` mount (a line `cookbook =
 /ABSOLUTE/PATH/TO/shale/cookbook` in `~/.config/shale/mounts`), so they work
 from any checkout; run a recipe from the root of the repo it works on. Each
 recipe's header is its full documentation, and most take `self_test=1`,
-which runs it over its plants. A glob or a value with a space goes on stdin
+which runs it over its plants. No gate runs a self-test: whoever changes a
+recipe runs its `self_test=1`, and C's full tier holds every recipe but the
+Roc and Zig ones to `shale --check` alone. A glob or a value with a space goes on stdin
 with `--args-stdin`, one `NAME=VALUE` a line.
 
 ## Playbooks: a recurring ask, start to finish

@@ -23,9 +23,9 @@ tests/golden.shale launches each: it writes `c/out/golden.mounts`, naming
 this checkout's `tests/harness` as `harness` beside the `build`, `tools`
 and `scratch` mounts it was given, and runs the body under it.
 
-The cookbook's self-tests run live: the C full tier runs them under the
-binary (`c/build.shale`'s `cookbook_self_tests`), so a recipe and its
-self-test change together.
+The cookbook's self-tests are no case, and no gate runs them: whoever
+changes a recipe runs its `self_test=1`; the C full tier holds every recipe
+to `--check` alone (`c/build.shale`'s `recipes_check`).
 
 ## The inputs
 

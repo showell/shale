@@ -387,8 +387,8 @@ function collect_dir(c, dir, source)
 end
 
 -- Every input, its written sources under `base`/inputs. `opts.cookbook =
--- false` leaves out the cookbook's self-tests (the golden tests', which the
--- C full tier runs live instead).
+-- false` leaves out the cookbook's self-tests (the golden tests', which no
+-- gate runs).
 function collect(base, opts?)
   local dir = base .. "/inputs"
   if exists(dir) then remove_tree(dir) end

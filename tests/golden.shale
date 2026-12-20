@@ -5,8 +5,8 @@
 --   cd <shale> && shale tests/golden.shale [bin=<path>]
 --   cd <shale> && shale tests/golden.shale freeze=1 [refreeze=<id>,<id>]
 --
--- The cookbook's self-tests are not among them: the C full tier runs them
--- live (c/build.shale, `cookbook_self_tests`).
+-- The cookbook's self-tests are not among them, and no gate runs them
+-- (c/build.shale, `recipes_check`).
 --
 -- **The run** (tests/harness/run.shale) runs every case of
 -- tests/golden/manifest.tsv under `bin` (a Shale path; c/out/release/shale,

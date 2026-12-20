@@ -4,8 +4,8 @@
 -- `dir`, `only` and `refreeze`.
 --
 -- Every input the harness collects (tests/harness/lib.shale's `collect`) but
--- the cookbook's self-tests, which the C full tier runs live (c/build.shale,
--- "The cookbook's self-tests"), is made a case, `<dir>/<id>/` (`case_id`: its origin, never a run's
+-- the cookbook's self-tests, which no gate runs (c/build.shale,
+-- `recipes_check`), is made a case, `<dir>/<id>/` (`case_id`: its origin, never a run's
 -- numbering), and run twice under `bin` as the golden runner runs it
 -- (`case_steps`, then `launch`). The two runs masked (`masked_side`) must
 -- agree, or the input is nondeterministic and left out, said in

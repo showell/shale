@@ -198,8 +198,8 @@ that replaced it, and shown side by side at
   cookbook is in. The launcher's header says how the Roc is built (dev, or
   `opt=speed`) and why.
 - Each port's goldens were written from its Shale original on plants, and
-  the `check_goldens.shale` in the port's folder holds the Roc to them. The
-  full tier runs them with the cookbook's self-tests.
+  the `check_goldens.shale` in the port's folder holds the Roc to them, run by
+  hand: no gate runs them (2026-12-20).
 
 ## Pitfalls (2026-11-23, Roc 0.1.0_RC1)
 

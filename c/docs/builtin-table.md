@@ -129,7 +129,5 @@ to extend. The library both scripts use is `c/builtin_table.shale`.
   host's object (`gcc -O2`, about 25 s, cached) and the script;
   `roc_platform/self_test.shale` is the policy proofs end to end, run by
   hand. Both need the pinned Roc.
-- **The full tier's `cookbook-test`** runs the Roc recipes' self-tests with
-  the rest (cookbook/roc/find_names_and_docs_that_say_too_little.shale, a launcher, and its
-  check_goldens.shale), so it builds the host's object once, with the pinned
-  Roc that c-full.yml installs.
+- **No gate runs a Roc recipe** (Steve, 2026-12-20): the host's object is
+  built when a Roc recipe or its `self_test=1` is run by hand.

@@ -259,7 +259,7 @@ The rest of this README is for working on Shale itself.
 ## Checks
 
     shale c/build.shale           # the fast tier: every C test, the discipline, the gate: seconds
-    shale c/build.shale full=1    # adds the GCC release build, ASan, the cookbook's self-tests and the docs' citations
+    shale c/build.shale full=1    # adds the GCC release build, ASan, the goldens, the cookbook's --check and the docs' citations
     shale c/build.shale full=1 plants=due   # also the planted faults whose proof is stale
     shale tests/golden.shale      # a build held to every golden case, from the outside
 
