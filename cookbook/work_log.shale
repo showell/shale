@@ -39,10 +39,9 @@
 --   2026-12-15T15:40:00Z started nibble-f: analysis of nibble's f -> build:scratch/nibble-f/
 --
 -- **do=orient** prints the open started lines (the rest of the log is
--- history: `do=show` prints it), the current project's queue and Shale's
--- (one project at a time, Shale always: `project=` in the header names
--- the project, its queue `build:queue/<project>.txt`; with none, the
--- default queue), and for each repo
+-- history: `do=show` prints it), the current project's queue (one
+-- project at a time: `project=` in the header names it, its queue
+-- `build:queue/<project>.txt`; with none, the default queue), and for each repo
 -- in the header its newest main-branch commits, worktrees and unmerged
 -- branches. Then it flags started lines past three days and worktrees no
 -- started line names. Old scratch folders are judged where they are
@@ -54,7 +53,6 @@ const DEFAULT_FILE = "build:work_log/work_log.txt"
 const KINDS = {"started", "dropped", "deployed", "box"}
 const KEEP_SECONDS = 259200
 const QUEUE_LINE_SHOWN = 150
-const ALWAYS_QUEUE = "shale"
 const COMMAND_ARGS = {
   add = {"kind", "name", "text", "pointer"},
   close = {"name"},
@@ -257,20 +255,17 @@ function orient(file, clock)
   end
   if not any then print("(none)") end
   print("")
-  local queues = {"build:queue/queue.txt"}
-  if log.project ~= "" then queues = {"build:queue/" .. log.project .. ".txt"} end
-  if log.project ~= ALWAYS_QUEUE then push(queues, "build:queue/" .. ALWAYS_QUEUE .. ".txt") end
+  local qf = "build:queue/queue.txt"
+  if log.project ~= "" then qf = "build:queue/" .. log.project .. ".txt" end
   if log.project == "" then push(flags, "the log names no project: do=repos project=<name> repos=a,b") end
-  for qf in queues do
-    if not exists(qf) then
-      if qf == queues[1] then push(flags, "the project's queue " .. qf .. " is missing") end
-    else
+  if not exists(qf) then
+    push(flags, "the project's queue " .. qf .. " is missing")
+  else
     print("== queue " .. basename(qf))
     local q = must(run({"shale", real("cookbook:queue.shale"), "do=list", "file=" .. qf}, {timeout_ms = 60000, head = 14, not_re = "^── "}))
     for l in lines(q.out) do
       if #l > QUEUE_LINE_SHOWN then l = sub(l, 1, QUEUE_LINE_SHOWN) .. " ..." end
       print(l)
-    end
     end
   end
   if #log.repos == 0 then push(flags, "the log names no repos: do=repos repos=a,b") end
