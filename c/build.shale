@@ -16,7 +16,8 @@
 --                                golden tests (tests/golden.shale) under the
 --                                -O2 binary, c/out/release/shale, every
 --                                cookbook file's `--check` (the Roc and Zig
---                                recipes' left out), and Shale's docs'
+--                                recipes' left out), the cookbook's two
+--                                lints (names, walk's parts), and Shale's docs'
 --                                citations (tools/doc_check.shale). No gate
 --                                runs a recipe's self-test: whoever changes
 --                                a recipe runs its `self_test=1`.
@@ -116,6 +117,7 @@ function report_phases(full, plants)
   for b in BLOCKS do push(order, b) end
   if full then
     push(order, "golden")
+    push(order, "lints")
     push(order, "recipes")
     push(order, "docs")
   end
@@ -421,6 +423,38 @@ function recipes_check(bin)
   if #bad > 0 then fail("recipes: " .. #bad .. " of " .. #files .. " cookbook files do not parse: " .. join(bad, " ")) end
   print("recipes: " .. #files .. " cookbook files parse and compile (the Roc and Zig recipes left out)")
   return {ms = ms, cpu_ms = cpu, programs = #files}
+end
+
+-- The cookbook's two lints, over the cookbook itself under the -O2 binary:
+-- every recipe named for what it does (check_recipe_names.shale), and no
+-- loop over `walk(` that loses its later parts (check_walk_parts.shale).
+-- Each reads text alone, so it costs seconds; their plants are their
+-- self-tests', run by hand like any recipe's.
+const COOKBOOK_LINTS = {"cookbook/check_recipe_names.shale", "cookbook/check_walk_parts.shale"}
+
+function cookbook_lints(bin)
+  local ms = 0
+  local cpu = 0
+  for p in COOKBOOK_LINTS do
+    local got = run({real(bin), p}, {timeout_ms = 120000, tail = 30, want = "c-tests: the binary under test runs a cookbook lint over the cookbook"})
+    ms = ms + got.ms
+    cpu = cpu + get(got, "cpu_ms", 0)
+    if get(got, "code", -1) ~= 0 then
+      print(trim(got.out))
+      fail("lints: " .. p .. " failed: its output is above")
+    end
+    for l in lines(trim(got.out)) do
+      if not starts_with(l, "── ") then print("lints: " .. l) end
+    end
+  end
+  return {ms = ms, cpu_ms = cpu, programs = #COOKBOOK_LINTS}
+end
+
+if full then
+  local l = cookbook_lints(OUT .. "/release/shale")
+  local text = json_write({order = {"lints"}, phases = {lints = l}})
+  local file = OUT .. "/phases/lints.json"
+  if exists(file) then replace(file, text) else create(file, text) end
 end
 
 if full then

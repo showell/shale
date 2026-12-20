@@ -61,6 +61,7 @@ names checked out beside shale for the docs' citations, as the box has them. The
 | `c/shale.c` at `-O2` | GCC | full | the binary the golden tests judge |
 | The golden tests, `tests/golden.shale`, under that binary | Shale | full | every input the harness collects, held to its frozen output: the one judge of Shale's behaviour |
 | Every cookbook file's `shale --check`, under that binary | Shale | full | each `.shale` under `cookbook/`, plants included and the Roc and Zig recipes left out, parses and compiles; a failure is named, the count printed |
+| The cookbook's two lints, `cookbook/check_recipe_names.shale` and `cookbook/check_walk_parts.shale`, over the cookbook | Shale | full | every recipe named for what it does; no loop over `walk(` loses its later parts |
 | Shale's docs' citations, `tools/doc_check.shale` (`self=. at=repos: only=shale`), its fixtures first | Shale | full | every path and name the docs cite resolves, here or in a sibling the `repos` mount reaches; under a second |
 
 **The golden tests** ([tests/harness/README.md](../../tests/harness/README.md))
