@@ -15,6 +15,7 @@
 --       pointer=build:scratch/nibble-f/     (optional)
 --   shale cookbook:work_log.shale do=close name=nibble-f
 --   shale cookbook:work_log.shale do=repos repos=repos:kava-compiler,repos:shale
+--   shale cookbook:work_log.shale do=repos project=xmas repos=repos:xmas_card,repos:shale
 --   shale cookbook/work_log.shale self_test=1     (from Shale's root)
 --
 -- **The kinds**, a closed list; a fifth is a deliberate change here:
@@ -34,12 +35,14 @@
 -- first write, no remote). Every write drops the lines older than three
 -- days, except open started lines:
 --
---   # work_log repos=repos:kava-compiler repos:shale
+--   # work_log project=xmas repos=repos:xmas_card repos:shale
 --   2026-12-15T15:40:00Z started nibble-f: analysis of nibble's f -> build:scratch/nibble-f/
 --
 -- **do=orient** prints the open started lines (the rest of the log is
--- history: `do=show` prints it), each queue's top items (every
--- build:queue/*.txt: the default and the projects'), and for each repo
+-- history: `do=show` prints it), the current project's queue and Shale's
+-- (one project at a time, Shale always: `project=` in the header names
+-- the project, its queue `build:queue/<project>.txt`; with none, the
+-- default queue), and for each repo
 -- in the header its newest main-branch commits, worktrees and unmerged
 -- branches. Then it flags started lines past three days and worktrees no
 -- started line names. Old scratch folders are judged where they are
@@ -51,12 +54,13 @@ const DEFAULT_FILE = "build:work_log/work_log.txt"
 const KINDS = {"started", "dropped", "deployed", "box"}
 const KEEP_SECONDS = 259200
 const QUEUE_LINE_SHOWN = 150
+const ALWAYS_QUEUE = "shale"
 const COMMAND_ARGS = {
   add = {"kind", "name", "text", "pointer"},
   close = {"name"},
   show = {},
   orient = {},
-  repos = {"repos"},
+  repos = {"repos", "project"},
 }
 
 -- One line parsed: {time, seconds, kind, name, text, pointer}, or a stop
@@ -76,17 +80,25 @@ function parse_entry(file, n, l)
   return {time = m.groups[1], seconds = seconds(m.groups[1]), kind = kind, name = m.groups[3], text = rest, pointer = pointer}
 end
 
--- The file read: {repos, entries}; a missing file is an empty log.
+-- The file read: {project, repos, entries}; a missing file is an empty log.
 function read_log(file)
-  local log = {repos = {}, entries = {}}
+  local log = {project = "", repos = {}, entries = {}}
   if not exists(file) then return log end
   local n = 0
   for l in lines(read(file)) do
     n = n + 1
     if n == 1 then
-      local h = re_find(l, "^# work_log repos=(.*)$")
-      if h == nil then fail("work_log: " .. file .. ":1: not `# work_log repos=...`") end
-      for r in words(h.groups[1]) do push(log.repos, r) end
+      local rest = ""
+      local p = re_find(l, "^# work_log project=([a-z0-9][a-z0-9-]*) repos=(.*)$")
+      if p ~= nil then
+        log.project = p.groups[1]
+        rest = p.groups[2]
+      else
+        local h = re_find(l, "^# work_log repos=(.*)$")
+        if h == nil then fail("work_log: " .. file .. ":1: not `# work_log [project=<name>] repos=...`") end
+        rest = h.groups[1]
+      end
+      for r in words(rest) do push(log.repos, r) end
     elseif l ~= "" then
       push(log.entries, parse_entry(file, n, l))
     end
@@ -125,7 +137,9 @@ end
 
 function write_log(file, log, clock, msg)
   ensure_repo(file)
-  local out = "# work_log repos=" .. join(log.repos, " ") .. "\n"
+  local project = ""
+  if log.project ~= "" then project = "project=" .. log.project .. " " end
+  local out = "# work_log " .. project .. "repos=" .. join(log.repos, " ") .. "\n"
   for e in pruned(log.entries, clock) do out = out .. render_entry(e) .. "\n" end
   replace(file, out)
   git_commit(dirname(file), "work_log: " .. msg, {add = {basename(file)}})
@@ -174,8 +188,15 @@ function set_repos(file, A, clock)
   for r in split(A.repos, ",") do
     if trim(r) ~= "" then push(log.repos, trim(r)) end
   end
-  write_log(file, log, clock, "repos " .. join(log.repos, " "))
-  print("work_log: repos " .. join(log.repos, " "))
+  local p = get(A, "project", "")
+  if p == "none" then log.project = "" elseif p ~= "" then
+    if re_find(p, "^[a-z0-9][a-z0-9-]*$") == nil then fail("work_log: project=" .. p .. ": lower-case letters, digits and -, or none") end
+    log.project = p
+  end
+  local named = log.project
+  if named == "" then named = "none" end
+  write_log(file, log, clock, "project " .. named .. ", repos " .. join(log.repos, " "))
+  print("work_log: project " .. named .. ", repos " .. join(log.repos, " "))
 end
 
 function show_log(log, clock)
@@ -236,12 +257,20 @@ function orient(file, clock)
   end
   if not any then print("(none)") end
   print("")
-  for qf in glob("build:queue/*.txt") do
+  local queues = {"build:queue/queue.txt"}
+  if log.project ~= "" then queues = {"build:queue/" .. log.project .. ".txt"} end
+  if log.project ~= ALWAYS_QUEUE then push(queues, "build:queue/" .. ALWAYS_QUEUE .. ".txt") end
+  if log.project == "" then push(flags, "the log names no project: do=repos project=<name> repos=a,b") end
+  for qf in queues do
+    if not exists(qf) then
+      if qf == queues[1] then push(flags, "the project's queue " .. qf .. " is missing") end
+    else
     print("== queue " .. basename(qf))
     local q = must(run({"shale", real("cookbook:queue.shale"), "do=list", "file=" .. qf}, {timeout_ms = 60000, head = 14, not_re = "^── "}))
     for l in lines(q.out) do
       if #l > QUEUE_LINE_SHOWN then l = sub(l, 1, QUEUE_LINE_SHOWN) .. " ..." end
       print(l)
+    end
     end
   end
   if #log.repos == 0 then push(flags, "the log names no repos: do=repos repos=a,b") end
@@ -288,7 +317,14 @@ function self_test()
   local file = dir .. "/work_log.txt"
   local t0 = seconds("2026-12-10T00:00:00Z")
   set_repos(file, {repos = "repos:a, repos:b"}, t0)
-  check("header", read_log(file).repos[2] == "repos:b")
+  check("header", read_log(file).repos[2] == "repos:b" and read_log(file).project == "")
+  set_repos(file, {repos = "repos:a", project = "xmas"}, t0)
+  check("the project is kept", read_log(file).project == "xmas" and #read_log(file).repos == 1)
+  set_repos(file, {repos = "repos:a, repos:b"}, t0)
+  check("repos alone keep the project", read_log(file).project == "xmas")
+  check("refuses a bad project", not attempt(set_repos, file, {repos = "repos:a", project = "Xmas"}, t0).ok)
+  set_repos(file, {repos = "repos:a, repos:b", project = "none"}, t0)
+  check("project=none clears it", read_log(file).project == "")
   add_entry(file, {kind = "started", name = "probe", text = "a probe", pointer = "build:scratch/probe/"}, t0)
   add_entry(file, {kind = "box", name = "binaryen", text = "installed binaryen", pointer = ""}, t0)
   local log = read_log(file)
@@ -320,6 +356,7 @@ function launch_args()
   local all = {
     file = arg("file", ""), kind = arg("kind", ""), name = arg("name", ""),
     text = arg("text", ""), pointer = arg("pointer", ""), repos = arg("repos", ""),
+    project = arg("project", ""),
   }
   all["do"] = arg("do", "")
   return all
