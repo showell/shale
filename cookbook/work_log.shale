@@ -41,8 +41,7 @@
 -- **do=orient** prints the open started lines (the rest of the log is
 -- history: `do=show` prints it), the current project's queue (one
 -- project at a time: `project=` in the header names it, its queue
--- `build:queue/<project>.txt`; with none, the default queue; another
--- queue's HIGH items are counted in one line), and for each repo
+-- `build:queue/<project>.txt`; there is no other), and for each repo
 -- in the header its newest main-branch commits, worktrees and unmerged
 -- branches. Then it flags started lines past three days and worktrees no
 -- started line names. Old scratch folders are judged where they are
@@ -256,18 +255,10 @@ function orient(file, clock)
   end
   if not any then print("(none)") end
   print("")
-  local qf = "build:queue/queue.txt"
-  if log.project ~= "" then qf = "build:queue/" .. log.project .. ".txt" end
-  if log.project == "" then push(flags, "the log names no project: do=repos project=<name> repos=a,b") end
-  -- The other queues stay out of sight but for their HIGH items, counted,
-  -- so work asked for there (Shale's, always in play) isn't lost.
-  for other in glob("build:queue/*.txt") do
-    if other ~= qf then
-      local high = #find_all(read(other), "\npriority: high\n")
-      if high > 0 then print("== " .. basename(other) .. ": " .. high .. " HIGH items wait there (do=list file=" .. other .. ")") end
-    end
-  end
-  if not exists(qf) then
+  local qf = "build:queue/" .. log.project .. ".txt"
+  if log.project == "" then
+    push(flags, "the log names no project, so no queue is shown: do=repos project=<name> repos=a,b")
+  elseif not exists(qf) then
     push(flags, "the project's queue " .. qf .. " is missing")
   else
     print("== queue " .. basename(qf))

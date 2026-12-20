@@ -124,8 +124,8 @@ function self_test()
   local env = {SHALE_MOUNTS = Tos .. "/mounts"}
   -- The box's places, planted: no lane's scratch folder here is the box's.
   -- The child sees them as the box's (`shown`), through the mounts file.
-  local places = {scratch = T .. "/build/scratch", queue = T .. "/build/queue/queue.txt", work_log = T .. "/build/work_log/work_log.txt", memory = T .. "/memory"}
-  local shown = {scratch = "build:scratch", queue = "build:queue/queue.txt", work_log = "build:work_log/work_log.txt"}
+  local places = {scratch = T .. "/build/scratch", queues = T .. "/build/queue", work_log = T .. "/build/work_log/work_log.txt", memory = T .. "/memory"}
+  local shown = {scratch = "build:scratch", queue = "build:queue/kava.txt", work_log = "build:work_log/work_log.txt"}
   mkdir(T .. "/build/queue")
   mkdir(T .. "/build/work_log")
   local L = T .. "/lanes"
@@ -342,8 +342,9 @@ function self_test()
   mkdir(merged_scratch .. "/review")
   create(merged_scratch .. "/brief.md", "the brief\n")
   local near = "see build:scratch/merged-old/ and build:scratch/merged_v2/"
+  local queue_file = places.queues .. "/kava.txt"
   local queue_head = "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: housekeeping\n"
-  create(places.queue, queue_head .. near .. "\n")
+  create(queue_file, queue_head .. near .. "\n")
   local history = "# work_log repos=\n2026-12-17T00:00:00Z started merged: a lane -> ~/build/scratch/merged/\n2026-12-17T00:00:00Z box handoff: merged is merging; findings build:scratch/merged/review/\n2026-12-17T00:00:00Z dropped merged-idea: merged's side idea let go\n"
   create(places.work_log, history)
   local dot = attempt(remove_lane, {root = L, dir = "merged", scratch = ".", env = env, clones = clones, places = places})
@@ -368,7 +369,7 @@ function self_test()
   -- another lane naming its path each claim it: the lane goes, the folder
   -- stays, both said.
   mkdir(places.scratch .. "/pushed")
-  replace(places.queue, queue_head .. near .. "\npushed stays until the race reruns\n")
+  replace(queue_file, queue_head .. near .. "\npushed stays until the race reruns\n")
   replace(places.work_log, history .. "2026-12-17T00:00:00Z started other-work: reads build:scratch/pushed/x.md\n")
   local pushed = remove_lane({root = L, dir = "pushed", env = env, clones = clones, places = places})
   expect("pushed: gone", exists(L .. "/pushed"), false)
@@ -379,7 +380,7 @@ function self_test()
   expect("pushed, claimed: the outcome names the queue item", contains(pushed, "; kept its scratch folder " .. shown.scratch .. "/pushed, named by what is still in use: queue item q1 (" .. shown.queue .. ":6): pushed stays until the race reruns"), true)
   expect("pushed, claimed: the outcome names the open line", contains(pushed, "work log line (" .. shown.work_log .. ":5): 2026-12-17T00:00:00Z started other-work: reads build:scratch/pushed/x.md"), true)
   print(pushed)
-  replace(places.queue, queue_head .. near .. "\n")
+  replace(queue_file, queue_head .. near .. "\n")
   replace(places.work_log, history)
 
   mkdir(places.scratch .. "/shared-scratch")

@@ -29,8 +29,8 @@
 -- and `scratch_mentions(name, places)` gives every place that names it,
 -- one line each, an empty list when nothing does. The places:
 --
--- - **the queue file** (`places.queue`): it holds only open items, so any
---   line counts, said with its item's id, but an item's `kind:` line (a
+-- - **every queue file** in `places.queues` (the queues' folder, each
+--   `<project>.txt`): a queue holds only open items, so any line counts, said with its item's id, but an item's `kind:` line (a
 --   closed list: owed, housekeeping, reconcile, which names no folder);
 -- - **the work log file** (`places.work_log`): its open `started` lines
 --   (`do=close` removes one; the other kinds are records, never claims),
@@ -49,7 +49,8 @@
 --   other than the lane's), every other lane folder named `<name>-...`:
 --   the other half of a lane over two repos, still running.
 --
--- **A source that can't be read fails closed:** a missing queue file,
+-- **A source that can't be read fails closed:** a queue folder missing
+-- or holding no queue,
 -- work log file, lanes folder, scratch folder or memory folder, a lane that is no git
 -- checkout, or a grep that fails stops the run, naming it, since a place
 -- not searched is not a place that names nothing.
@@ -59,7 +60,7 @@
 -- `remove_lane.shale` deletes a lane's scratch folder through it.
 --
 --   use("cookbook:scratch_mentions.shale")
---   local said = scratch_mentions(name, {scratch = "build:scratch", queue = QUEUE, work_log = LOG, lanes = "build:lanes", memory = "memory:", skip = "", halves = false})
+--   local said = scratch_mentions(name, {scratch = "build:scratch", queues = "build:queue", work_log = LOG, lanes = "build:lanes", memory = "memory:", skip = "", halves = false})
 
 -- `name`, when the allow-list (above) holds it; else a stop.
 function scratch_name(name)
@@ -158,11 +159,17 @@ function scratch_claims(places, names)
   local found = {}
   local id = ""
   local n = 0
-  for l in lines(source_text(places.queue, "queue file")) do
-    n = n + 1
-    local m = re_find(l, "^## (q[0-9]+) ")
-    if m ~= nil then id = m.groups[1] end
-    if not starts_with(l, "kind: ") then push(found, {where = "queue item " .. id .. " (" .. places.queue .. ":" .. n .. ")", text = l, path_text = "", bare_text = l, folder = ""}) end
+  if not exists(places.queues) then fail("scratch_mentions: no queue folder " .. places.queues .. ", so what it names is not known; nothing deleted") end
+  local queues = glob(places.queues .. "/*.txt")
+  if #queues == 0 then fail("scratch_mentions: no queue file in " .. places.queues .. ", so what it names is not known; nothing deleted") end
+  for qf in queues do
+    n = 0
+    for l in lines(read(qf)) do
+      n = n + 1
+      local m = re_find(l, "^## (q[0-9]+) ")
+      if m ~= nil then id = m.groups[1] end
+      if not starts_with(l, "kind: ") then push(found, {where = "queue item " .. id .. " (" .. qf .. ":" .. n .. ")", text = l, path_text = "", bare_text = l, folder = ""}) end
+    end
   end
   n = 0
   for l in lines(source_text(places.work_log, "work log file")) do
@@ -300,7 +307,7 @@ end
 -- folder's brief names it, its own files don't; a missing source stops;
 -- the allow-list refuses; delete_scratch keeps a folder named since.
 function scratch_rule_self_test(dir)
-  local places = {scratch = dir .. "/scratch", queue = dir .. "/queue.txt", work_log = dir .. "/log.txt", lanes = dir .. "/lanes", memory = dir .. "/memory", skip = "", halves = false}
+  local places = {scratch = dir .. "/scratch", queues = dir .. "/queue", work_log = dir .. "/log.txt", lanes = dir .. "/lanes", memory = dir .. "/memory", skip = "", halves = false}
   mkdir(places.lanes)
   mkdir(places.memory)
   must(run({"git", "init", "-q", real(places.memory)}, {timeout_ms = 30000, whole = 10000}))
@@ -308,7 +315,9 @@ function scratch_rule_self_test(dir)
   create(places.memory .. "/MEMORY.md", "- the x lane, said bare\n")
   mkdir(places.scratch .. "/x/review")
   create(places.scratch .. "/x/brief.md", "my own folder: build:scratch/x\n")
-  create(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\n")
+  mkdir(places.queues)
+  local queue_file = places.queues .. "/plant.txt"
+  create(queue_file, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\n")
   create(places.work_log, "# work_log repos=\n2026-12-17T00:00:00Z started x: an open line named x by its name only\n2026-12-17T00:00:00Z box x: history, done in build:scratch/x\n2026-12-17T00:00:00Z dropped y: x let go, its notes in build:scratch/x/\n")
   for form in {"build:scratch/x/brief.md", "scratch/x/", "build:scratch//x/y", "build:scratch/./x", "~/build/lanes/../scratch/x", "/home/u/build/scratch/x", "build:scratch/x.txt", "(build:scratch/x)"} do
     if not names_scratch(form, "x", false) then fail("scratch_rule_self_test: the path " .. form .. " should name x") end
@@ -376,7 +385,7 @@ function scratch_rule_self_test(dir)
   mkdir(places.lanes .. "/hk-kava")
   must(run({"git", "init", "-q", real(places.lanes .. "/hk-kava")}, {timeout_ms = 30000, whole = 10000}))
   mkdir(places.scratch .. "/hk")
-  local halves = {scratch = places.scratch, queue = places.queue, work_log = places.work_log, lanes = places.lanes, memory = places.memory, skip = "hk-shale", halves = true}
+  local halves = {scratch = places.scratch, queues = places.queues, work_log = places.work_log, lanes = places.lanes, memory = places.memory, skip = "hk-shale", halves = true}
   local half = delete_scratch(halves, "hk")
   if not exists(places.scratch .. "/hk") or not contains(half, "the lane folder " .. places.lanes .. "/hk-kava, still there, the other half") then fail("scratch_rule_self_test: hk-kava should keep build:scratch/hk: " .. half) end
   if #scratch_mentions("hk", places) ~= 0 then fail("scratch_rule_self_test: without halves, hk-kava should not claim hk") end
@@ -385,10 +394,10 @@ function scratch_rule_self_test(dir)
   if exists(places.scratch .. "/hk") then fail("scratch_rule_self_test: removing hk-kava, its own half, should delete build:scratch/hk: " .. last_half) end
   remove_tree(places.lanes .. "/hk-kava")
   -- The queue: the bare word names it.
-  replace(places.queue, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\nx stays until the card returns\n")
+  replace(queue_file, "# queue next=2 mode=engaged until=none\n\n## q1 Plant\nkind: x\nx stays until the card returns\n")
   said = scratch_mentions("x", places)
   if #said ~= 1 or not starts_with(said[1], "queue item q1") then fail("scratch_rule_self_test: a bare x in a queue line should name x: " .. join(said, "; ")) end
-  replace(places.queue, "# queue next=2 mode=engaged until=none\n")
+  replace(queue_file, "# queue next=2 mode=engaged until=none\n")
   -- Another scratch folder's file: a bare word names nothing, a path does.
   create(places.scratch .. "/other/notes.md", "the x lane\n")
   if #scratch_mentions("x", places) ~= 0 then fail("scratch_rule_self_test: a bare x in another scratch file should name nothing") end
@@ -417,10 +426,10 @@ function scratch_rule_self_test(dir)
   for s in said do if contains(s, "not judged") then unjudged = true end end
   if not unjudged then fail("scratch_rule_self_test: mentions past the lines read should keep x: " .. #said .. " mentions") end
   remove_tree(places.scratch .. "/other")
-  remove(places.queue)
+  remove(queue_file)
   local gone = attempt(scratch_mentions, "x", places)
-  if gone.ok or not contains(gone.error, "no queue file " .. places.queue) then fail("scratch_rule_self_test: a missing queue file should stop the run") end
-  create(places.queue, "# queue next=2 mode=engaged until=none\n")
+  if gone.ok or not contains(gone.error, "no queue file in " .. places.queues) then fail("scratch_rule_self_test: a queue folder holding no queue should stop the run") end
+  create(queue_file, "# queue next=2 mode=engaged until=none\n")
   for bad in {".", "..", "-x", "X", "a/b", "", "a..b"} do
     if attempt(delete_scratch, places, bad).ok then fail("scratch_rule_self_test: delete_scratch of " .. json_write(bad) .. " should stop") end
   end

@@ -132,7 +132,7 @@ const CLONES = {".", "repos:"}
 -- Where the box keeps lanes' scratch folders, and the files whose lines
 -- say a scratch folder is still in use (`scratch_mentions.shale`).
 const SCRATCH = "build:scratch"
-const QUEUE_FILE = "build:queue/queue.txt"
+const QUEUES = "build:queue"
 const WORK_LOG_FILE = "build:work_log/work_log.txt"
 -- The memory folder, whose files may point at a scratch folder by its path.
 const MEMORY = "memory:"
@@ -522,12 +522,12 @@ end
 -- apart from the lane (`scratch=`, a lane over two repos) is claimed by
 -- the other half still there, any lane named `<scratch_of>-...`.
 function lane_places(cfg, dir, scratch_of)
-  return {scratch = cfg.places.scratch, queue = cfg.places.queue, work_log = cfg.places.work_log, lanes = cfg.root, memory = cfg.places.memory, skip = dir, halves = scratch_of ~= dir}
+  return {scratch = cfg.places.scratch, queues = cfg.places.queues, work_log = cfg.places.work_log, lanes = cfg.root, memory = cfg.places.memory, skip = dir, halves = scratch_of ~= dir}
 end
 
 -- The removal of the lane `dir` in the root `cfg.root`, `cfg.env` the
--- child run's environment, `cfg.places` where scratch folders and the
--- queue and work log files are (`box_places`, or the self-test's). Gives
+-- child run's environment, `cfg.places` where scratch folders, the
+-- queues and the work log file are (`box_places`, or the self-test's). Gives
 -- the outcome line.
 function remove_lane(cfg)
   local dir = cfg.dir
@@ -612,7 +612,7 @@ end
 
 -- The box's places for `cfg.places`.
 function box_places()
-  return {scratch = SCRATCH, queue = QUEUE_FILE, work_log = WORK_LOG_FILE, memory = MEMORY}
+  return {scratch = SCRATCH, queues = QUEUES, work_log = WORK_LOG_FILE, memory = MEMORY}
 end
 
 -- The self-test: `url_project` here, then its own script as a child.

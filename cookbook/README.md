@@ -191,7 +191,8 @@ A door launched at the top level is the one that reads its secret: a nested
   share, with their self-test. `use("./pull_request_body.shale")`
 - `queue.shale`: keeps an orchestrating agent's outstanding work, at most
   100 open items, in one plain-text file committed on every change
-  (`build:queue/queue.txt`), and answers "what next?" by value over expense,
+  (`build:queue/<project>.txt`, named by `queue=<project>`; there is no
+  default queue), and answers "what next?" by value over expense,
   weighed by whether the maintainer is engaged or sleeping: `add`, `owe` (an
   owed ack, first in `next` while engaged), `update`, `link`, `done`, `list`,
   `next`, `show` and `mode`, one launch each. An item's `priority=high`
@@ -200,8 +201,7 @@ A door launched at the top level is the one that reads its secret: a nested
   elsewhere; `blocked_by=` may end in a condition, `when:<text>`, which
   blocks until cleared with `blocked_by=none`. `do=list mine=1` hides the
   items waiting on the maintainer (owed, or held by the maintainer).
-  `queue=<name>` is a project's own queue, `build:queue/<name>.txt`.
-  `shale cookbook:queue.shale do=next` (`--args-stdin` for an `add`)
+  `shale cookbook:queue.shale queue=kava do=next` (`--args-stdin` for an `add`)
 - `queued_items.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test; its `ITEM_FIELDS` table declares
   each item field once. `use("./queued_items.shale")`

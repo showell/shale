@@ -2,12 +2,12 @@
 -- Queues an orchestrating agent's outstanding work: a finite list of open
 -- items in one plain-text file, and a ranked answer to "what next?".
 --
---   shale cookbook:queue.shale do=next
---   shale cookbook:queue.shale do=list
---   shale cookbook:queue.shale do=list mine=1          (hides owed items and the maintainer's)
---   shale cookbook:queue.shale do=list queue=xmas      (a project's own queue)
---   shale cookbook:queue.shale do=show id=q12
+--   shale cookbook:queue.shale queue=kava do=next
+--   shale cookbook:queue.shale queue=kava do=list
+--   shale cookbook:queue.shale queue=kava do=list mine=1          (hides owed items and the maintainer's)
+--   shale cookbook:queue.shale queue=kava do=show id=q12
 --   shale cookbook:queue.shale --args-stdin      (with stdin lines below)
+--       queue=kava
 --       do=add
 --       title=Rebase the feature branch onto main
 --       kind=housekeeping
@@ -22,20 +22,24 @@
 --       holder=agent:i64-items     (optional: me, maintainer, agent:<lane>, none)
 --       body=What, where, what done means.\nA second line.
 --   shale cookbook:queue.shale --args-stdin      (an owed ack, one step)
+--       queue=kava
 --       do=owe
 --       what=Ack: the latest benchmark numbers
---   shale cookbook:queue.shale do=update id=q12 value=4 deadline_hours=none
---   shale cookbook:queue.shale do=link id=q12 blocked_by=q7,q9
---   shale cookbook:queue.shale do=done id=q12          (force=1 past open children)
---   shale cookbook:queue.shale do=mode mode=sleeping hours=6
---   shale cookbook:queue.shale do=mode                 (prints the mode)
+--   shale cookbook:queue.shale queue=kava do=update id=q12 value=4 deadline_hours=none
+--   shale cookbook:queue.shale queue=kava do=link id=q12 blocked_by=q7,q9
+--   shale cookbook:queue.shale queue=kava do=done id=q12          (force=1 past open children)
+--   shale cookbook:queue.shale queue=kava do=mode mode=sleeping hours=6
+--   shale cookbook:queue.shale queue=kava do=mode                 (prints the mode)
 --   shale cookbook/queue.shale self_test=1             (from Shale's root)
 --
 -- A value with a space goes on stdin with `--args-stdin`, one NAME=VALUE a
 -- line. In `body=`, the two characters `\n` break a line; a body has no
 -- blank lines.
 --
--- **The file** is `build:queue/queue.txt` (`file=` names another). It is
+-- **The file** is a project's queue, `queue=<name>`: `build:queue/<name>.txt`
+-- (`file=` names any other, as the self-test's). A launch names one of
+-- the two: there is no default queue, since work is one project at a time
+-- and each project's owed work is its own queue. It is
 -- read whole, changed in memory and written whole by `replace`, which on
 -- Linux writes a sibling and renames it over the file (c/host/file_system.c,
 -- `file_system_replace`), so a reader never sees half a file. Every write is
@@ -43,11 +47,10 @@
 -- when the folder has no `.git`), the message naming the action and the id;
 -- a finished item leaves the file, and git keeps it.
 --
--- **A project's own queue** is `queue=<name>`: the file
--- `build:queue/<name>.txt` beside the default, in the same git repo, its
--- commits saying `queue <name>:`. Its ids count from q1 on their own, so
--- an id is read with its queue's name. `queue=` and `file=` are not given
--- together; work_log's orient lists every queue in build:queue.
+-- Every queue in build:queue shares its one git repo, each commit saying
+-- `queue <name>:`. A queue's ids count from q1 on their own, so an id is
+-- read with its queue's name. work_log's orient lists the current
+-- project's queue.
 --
 -- **The format**, parsed strictly: a stop names the file and line.
 --
@@ -162,24 +165,22 @@ use("./queued_items.shale")
 use("./queue_lock.shale")
 
 const QUEUE_DIR = "build:queue"
-const DEFAULT_FILE = "build:queue/queue.txt"
 
--- The file a launch names: `queue=<name>` (a project's), `file=`, or the
--- default.
+-- The file a launch names: `queue=<name>` (a project's) or `file=`,
+-- exactly one.
 function queue_file(A)
-  if not has_key(A, "queue") then return get(A, "file", DEFAULT_FILE) end
+  if has_key(A, "queue") and has_key(A, "file") then fail("queue: queue=" .. A["queue"] .. " and file= name a queue each: give one") end
+  if has_key(A, "file") then return A["file"] end
+  if not has_key(A, "queue") then fail("queue: name the queue, queue=<project> (build:queue/<project>.txt) or file=: there is no default queue") end
   local name = A["queue"]
-  if has_key(A, "file") then fail("queue: queue=" .. name .. " and file= name a queue each: give one") end
-  if re_find(name, "^[a-z0-9][a-z0-9-]*$") == nil or name == "queue" then fail("queue: queue=" .. name .. ": a project queue's name is lower-case letters, digits and -, and not queue (the default)") end
+  if re_find(name, "^[a-z0-9][a-z0-9-]*$") == nil then fail("queue: queue=" .. name .. ": a project queue's name is lower-case letters, digits and -") end
   return QUEUE_DIR .. "/" .. name .. ".txt"
 end
 
--- What a commit calls the queue: `queue` for the default, `queue <name>`
--- for a project's.
+-- What a commit calls the queue: `queue <name>`.
 function commit_label(file)
   local b = basename(file)
   if ends_with(b, ".txt") then b = sub(b, 1, -5) end
-  if b == "queue" then return "queue" end
   return "queue " .. b
 end
 
@@ -308,7 +309,7 @@ function queue_command(file, A, t)
     end
   end
   if cmd == "mode" and has_key(A, "hours") and not has_key(A, "mode") then fail("queue: do=mode hours= needs mode=sleeping") end
-  if file == "" then fail("queue: file= is empty: name the queue's file, or leave file= out for " .. DEFAULT_FILE) end
+  if file == "" then fail("queue: file= is empty: name the queue's file, or give queue=<project> instead") end
   if cmd == "list" or cmd == "next" or cmd == "show" or (cmd == "mode" and not has_key(A, "mode")) then
     local q = load_queue(file)
     if cmd == "list" then print_list(q, t, arg_mine(A)) end
