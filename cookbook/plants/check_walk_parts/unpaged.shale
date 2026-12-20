@@ -1,0 +1,6 @@
+local n = 0
+for e in walk("docs") do
+  n = n + 1
+end
+print(n)
+for e in walk("docs", {like = "*.md"}) do print(e.path) end

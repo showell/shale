@@ -186,7 +186,7 @@ function scratch_claims(places, names)
   -- With `places.halves` (a lane over two repos, its scratch folder named
   -- apart from its folders), another lane named `<name>-...` is its other
   -- half, still running: it claims `<name>` (`half_of`).
-  for w in walk(places.lanes, {depth = 1}) do
+  for w in walk_all(places.lanes, {depth = 1}) do
     local lane = basename(w.path)
     if lane ~= places.skip then
       local half_of = ""
@@ -200,7 +200,7 @@ function scratch_claims(places, names)
       push(found, {where = where, text = lane, path_text = "", bare_text = lane, folder = "", half_of = half_of})
     end
   end
-  for w in walk(places.lanes, {depth = 1}) do
+  for w in walk_all(places.lanes, {depth = 1}) do
     if w.kind == "directory" and basename(w.path) ~= places.skip then
       if not exists(w.path .. "/.git") then fail("scratch_mentions: the lane " .. w.path .. " is no git checkout, so what it names is not known; nothing deleted") end
       local argv = {"git", "-C", real(w.path), "grep", "-n", "-I", "--untracked", "-E"}

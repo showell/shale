@@ -1,0 +1,9 @@
+local o = {}
+while true do
+  local more = nil
+  for e in walk("docs", o) do
+    if e.kind == "more" then more = e.path else print(e.path) end
+  end
+  if more == nil then break end
+  o.after = more
+end

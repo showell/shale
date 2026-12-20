@@ -135,6 +135,9 @@ A door launched at the top level is the one that reads its secret: a nested
   naming no folder. `shale cookbook:check_confinement.shale`
 - `check_disk_space.shale`: stops a run when the disk is under a floor of
   free space; `report=1` sizes the folders that grow. `shale cookbook:check_disk_space.shale floor=60`
+- `check_walk_parts.shale`: checks that no recipe loops over `walk(` as if
+  it gave every entry (it gives 256 a call; `walk_all` does the parts).
+  `shale cookbook/check_walk_parts.shale dir=scripts`
 - `check_recipe_names.shale`: checks that every recipe here is named by the
   standard above; `report=1` lists each break with a suggested name.
   `shale cookbook/check_recipe_names.shale report=1`

@@ -1,0 +1,82 @@
+-- budget: steps=200000000 reads=20000 read_bytes=100000000
+-- Checks that no recipe loops over `walk(` as if it gave every entry. `walk`
+-- gives at most 256 entries a call and ends a part with a `{kind = "more"}`
+-- entry; a `for` over it that never looks for that entry loses the rest
+-- without a word, and takes the `more` entry for a real one.
+-- `walk_all` does the parts:
+--
+--   shale cookbook/check_walk_parts.shale               the gate: the cookbook
+--   shale cookbook/check_walk_parts.shale dir=scripts   another tree
+--   shale cookbook/check_walk_parts.shale self_test=1   its plants, then the cookbook
+--
+-- A loop is the `for ... in walk(` line through the `end` at its indent (or
+-- the same line, for a one-line loop); it passes when it names "more". A
+-- `plants` folder is skipped: its files break the rule on purpose.
+
+const PLANTS = "cookbook/plants/check_walk_parts"
+
+-- How many leading spaces `l` has.
+function indent_width(l)
+  local i = 1
+  while sub(l, i, i) == " " do i = i + 1 end
+  return i - 1
+end
+
+-- The lines of `text` that start a `for` over `walk(` naming no "more".
+function unpaged_loops(text)
+  local ls = lines(text)
+  local out = {}
+  local k = 1
+  while k <= #ls do
+    local l = ls[k]
+    if re_find(l, "for [a-z_, ]+ in walk[(]") ~= nil then
+      local body = l
+      if re_find(l, " end *$") == nil then
+        local d = indent_width(l)
+        local j = k + 1
+        while j <= #ls and not (indent_width(ls[j]) == d and starts_with(trim(ls[j]), "end")) do
+          body = body .. "\n" .. ls[j]
+          j = j + 1
+        end
+      end
+      if not contains(body, "\"more\"") then push(out, k) end
+    end
+    k = k + 1
+  end
+  return out
+end
+
+-- Every break under `dir`, as `path:line`.
+function breaks_under(dir)
+  local out = {}
+  for e in walk_all(dir, {like = "*.shale", skip = "plants"}) do
+    if e.kind == "file" then
+      for n in unpaged_loops(read(e.path)) do push(out, e.path .. ":" .. tostring(n)) end
+    end
+  end
+  return out
+end
+
+-- Fails on any break under `dir`, naming each.
+function judged(dir)
+  local bs = breaks_under(dir)
+  for b in bs do print(b .. ": a `for` over `walk(` sees only its first part: use `walk_all`, or handle the `more` entry") end
+  if #bs > 0 then fail("check_walk_parts: " .. tostring(#bs) .. " loops under " .. dir .. " lose walk's later parts") end
+  print("check_walk_parts: no loop under " .. dir .. " loses walk's later parts")
+end
+
+if arg("self_test", "") ~= "" then
+  local want = {["unpaged.shale"] = "2,6", ["paged.shale"] = "", ["handled.shale"] = ""}
+  local wrong = {}
+  for name in keys(want) do
+    local got = {}
+    for n in unpaged_loops(read(PLANTS .. "/" .. name)) do push(got, tostring(n)) end
+    if join(got, ",") ~= want[name] then push(wrong, name .. ": want [" .. want[name] .. "], got [" .. join(got, ",") .. "]") end
+  end
+  for w in wrong do print("FAIL " .. w) end
+  if #wrong > 0 then fail(tostring(#wrong) .. " check_walk_parts plants wrong") end
+  print("check_walk_parts: " .. tostring(#keys(want)) .. " plants as they say")
+  judged("cookbook")
+else
+  judged(arg("dir", "cookbook"))
+end

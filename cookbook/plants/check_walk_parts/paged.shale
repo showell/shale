@@ -1,0 +1,3 @@
+for e in walk_all("docs") do
+  print(e.path)
+end

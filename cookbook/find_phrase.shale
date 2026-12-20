@@ -494,7 +494,7 @@ function files_of(spec)
     if ends_with(q, ".md") or markers_of(q) ~= nil then
       push(out, q)
     else
-      for e in walk(q, {skip = ".git,.zig-cache,zig-out,node_modules"}) do
+      for e in walk_all(q, {skip = ".git,.zig-cache,zig-out,node_modules"}) do
         if e.kind == "file" and (ends_with(e.path, ".md") or markers_of(e.path) ~= nil) then push(out, e.path) end
       end
     end
