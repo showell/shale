@@ -25,6 +25,15 @@ out 0
 
 log 0
 
+case a launch that only checks its script
+home dir
+input 86
+{"session_id":"s","tool_name":"Bash","tool_input":{"command":"shale --check x.shale"}}
+code 0
+out 0
+
+log 0
+
 case zig test command 4
 home dir
 input 104

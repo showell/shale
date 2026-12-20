@@ -9,7 +9,8 @@
 //     `gate_cd_ok`), then `shale` (or an absolute path
 //     ending `/shale` that is the shale installed beside the gate, every
 //     link followed: `gate_ours`) and its words (`--verbose`, `--undo-on-stop`,
-//     `--args-stdin`, `--budget N=V`, a FILE, `NAME=VALUE`), each plain (no
+//     `--check`, which parses and compiles and runs nothing, `--args-stdin`,
+//     `--budget N=V`, a FILE, `NAME=VALUE`), each plain (no
 //     quotes, `$`, backticks, `;|&<>()*?`, `\`), and optionally `<<'TAG'`
 //     ending the first line (TAG `[A-Z_]+`), a body, and a last line that is
 //     `TAG` (trailing spaces allowed) and that no other line is;
@@ -194,7 +195,7 @@ static inline bool gate_options_hold(Arena *a, GateStrs words, size_t from, size
             gate_refuse(a, v, S("`"), w, S("` is not a plain word; "));
             return false;
         }
-        if (str_eq(w, S("--verbose")) || str_eq(w, S("--undo-on-stop")) || str_eq(w, S("--args-stdin")) || str_eq(w, S("--help")) || str_eq(w, S("--version"))) continue;
+        if (str_eq(w, S("--verbose")) || str_eq(w, S("--undo-on-stop")) || str_eq(w, S("--check")) || str_eq(w, S("--args-stdin")) || str_eq(w, S("--help")) || str_eq(w, S("--version"))) continue;
         if (str_eq(w, S("--budget"))) {
             if (i + 1 >= n || str_find_byte(at(words, i + 1), '=') == NULL || !gate_plain(at(words, i + 1))) {
                 gate_refuse_plain(a, v, S("`--budget` takes `NAME=N`; "));
