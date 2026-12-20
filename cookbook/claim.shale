@@ -1,13 +1,18 @@
+-- budget: steps=2000000000 reads=200000 read_bytes=2000000000
 -- Checks a claim before it is written down. Any count or "none exist" in a
 -- doc, a queue item or a commit message comes from here, and the line it
 -- prints goes in with the claim, so the next reader can run it again:
 --
 --   shale cookbook:claim.shale find=9007199254740991 in=repos:kava-compiler/test_programs
---   shale cookbook:claim.shale find="List\\.mapi" regex=1 ext=ml in=repos:kava-compiler
+--   shale cookbook:claim.shale --args-stdin    (a value with a space or a quote:
+--     find=List\.mapi                          one NAME=VALUE a line on stdin)
+--     regex=1
+--     in=repos:kava-compiler
 --   shale cookbook:claim.shale self_test=1
 --
 -- It counts with `grep_tree` (`regex=1`, `nocase=1` and `ext=` a
--- comma list pass straight through). Its last line is the citation:
+-- comma list pass straight through; `.git`, `_build`, `node_modules`,
+-- `.zig-cache` and `zig-out` under `in` are passed by). Its last line is the citation:
 --
 --   claim: 144 lines in 101 files (find "9007199254740991" in repos:kava-compiler/test_programs, 2026-12-20T01:00:32Z)
 --
@@ -26,7 +31,11 @@ end
 
 -- {lines, files, hits} for `needle` under `place`.
 function counted(place, needle, regex, nocase, exts)
-  local opts = {regex = regex, nocase = nocase, most = 100000000}
+  local skip = {}
+  for d in {".git", "_build", "node_modules", ".zig-cache", "zig-out"} do
+    if exists(place .. "/" .. d) then push(skip, d) end
+  end
+  local opts = {regex = regex, nocase = nocase, most = 100000000, skip = skip}
   if #exts > 0 then opts.ext = exts end
   local g = grep_tree(place, needle, opts)
   if g.cut then fail("claim: the search was cut short, so its count is only a floor; narrow `in`") end
