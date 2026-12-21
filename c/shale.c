@@ -846,6 +846,9 @@ static int run_script(Out *o, Command *c, MountsItems mounts, Str mounts_from, W
         if (paths_report_names_no_secret(&lh.paths, &rs.path, buf_view(&undone)) != OK) return out_of_memory(o, S("an undo"));
         say(o, buf_view(&undone));
     }
+    // The folders `fresh_dir` made go with the run (but `keep_dir`'s), after
+    // its jobs' end and any undo, on a stop too.
+    if (host_owned_end(&lh, &o->err) != OK) return out_of_memory(o, S("a report"));
     int ended = ran == OK ? EXIT_FINISHED : EXIT_STOPPED;
     if (out_failed.len > 0) ended = stdout_failed(o, out_failed);
 #ifdef SHALE_ARENA_FAULTS

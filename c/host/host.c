@@ -62,6 +62,17 @@ typedef struct {
 
 VEC_DEFINE(HostStartedJobs, HostStarted)
 
+// A folder `fresh_dir` made (`own_folder`), as the host keeps it past the
+// run's values: its OS path, its spelling in the script, and whether
+// `keep_dir` kept it past the run's end (host_owned_end).
+typedef struct {
+    Str os;
+    Str shown;
+    bool keep;
+} HostOwned;
+
+VEC_DEFINE(HostOwnedFolders, HostOwned)
+
 // The Linux host the CLI hands the core. Its arena is
 // `paths.arena`, which outlives the run's values.
 typedef struct {
@@ -84,6 +95,8 @@ typedef struct {
     Str reaper;
     // The jobs this run started, for a stop to end (`host_jobs_stop_with_run`).
     HostStartedJobs started;
+    // The folders `fresh_dir` made, for the run's end to remove.
+    HostOwnedFolders owned;
     // The run's zig-ast (zig_ast.c), which the run's owner holds and ends.
     struct HostZigProc *zig;
     // The run's own temporary folder, an OS path, made at its first program
@@ -102,6 +115,7 @@ static void host_make(Host *h, SpawnStrs env, struct HostZigProc *zig) {
     h->records = HostRecords_make(h->paths.arena);
     h->reaper = S("");
     h->started = HostStartedJobs_make(h->paths.arena);
+    h->owned = HostOwnedFolders_make(h->paths.arena);
     h->tmp = S("");
 }
 

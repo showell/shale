@@ -435,7 +435,8 @@ end
 -- **A FOLDER OF THIS RUN'S OWN** below `parent` (made when missing), its
 -- name `<prefix>.` and six random characters (`mktemp -d`), spelled as
 -- `path_under` spells it. Two runs at once never share one, as they would
--- a fixed name each removes and rebuilds; the caller removes it when done.
+-- a fixed name each removes and rebuilds. The run removes it when it ends,
+-- on a stop too, unless `keep_dir` keeps it (the host's `own_folder`).
 function fresh_dir(parent, prefix)
   if prefix == "" or contains(prefix, "/") or starts_with(prefix, "-") then fail("`fresh_dir` prefix " .. prefix .. ": a name, no `/`, not starting with `-`") end
   if not exists(parent) then mkdir(parent) end
@@ -443,6 +444,16 @@ function fresh_dir(parent, prefix)
   local parts = split(trim(r.out), "/")
   local dir = path_under(parent, parts[#parts])
   if not starts_with(parts[#parts], prefix .. ".") or not exists(dir) then fail("`fresh_dir`: `mktemp` gave " .. r.out .. ", not a folder in " .. parent) end
+  host("own_folder", dir)
+  return dir
+end
+
+-- **KEEP A FOLDER OF THIS RUN'S** past its end: a folder `fresh_dir` made,
+-- which the run would remove, stays, and the run's report names it (what a
+-- person should see after the run: a failure's evidence, a build to look
+-- at). Gives `dir`.
+function keep_dir(dir)
+  host("keep_folder", dir)
   return dir
 end
 

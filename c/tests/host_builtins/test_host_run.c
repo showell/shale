@@ -232,6 +232,55 @@ TEST(a_job_runs_past_its_start_is_waited_for_and_a_stopped_run_ends_the_rest) {
     ran_free(&x);
 }
 
+// A folder given to the run (`own_folder`, which `fresh_dir` calls) goes
+// at its end, a stop's too, but one `keep_folder` kept, which the end's line
+// names; keeping a folder never given is refused.
+TEST(a_folder_given_to_the_run_goes_at_its_end_but_one_kept) {
+    static Ran x;
+    ran_source(&x, S("mkdir(\"a\")\nmkdir(\"b\")\nreplace(\"a/f\", \"x\")\nreplace(\"b/g\", \"y\")\n"
+                     "print(host(\"own_folder\", \"a\"), host(\"own_folder\", \"b\"), host(\"keep_folder\", \"b\"))\n"
+                     "function k(p) return host(\"keep_folder\", p) end\nprint(attempt(k, \"c\").error)\nfail(\"stop\")\n"),
+               ran_budgets());
+    EXPECT_STR(host_text_of(&x), S("true\ttrue\ttrue\n`keep_dir`: c is no folder `fresh_dir` made in this run\n"));
+    EXPECT_EQ(x.ran, STOP);
+    Buf w = buf_make(&x.host);
+    EXPECT_EQ(host_owned_end(&x.lh, &w), OK);
+    EXPECT_STR(buf_view(&w), S("── kept (keep_dir): b\n"));
+    Str text = S("");
+    EXPECT(!ran_file(&x, "root/a/f", &text));
+    EXPECT(ran_file(&x, "root/b/g", &text));
+    ran_free(&x);
+}
+
+// While a job the run started still runs, the run's folders stay (it may be
+// using one), and the end's line says so; once the job is stopped, they go.
+TEST(a_folder_stays_while_a_job_the_run_started_runs_and_goes_once_it_ends) {
+    static Ran x;
+    RanOpts o = {NULL, false, false};
+    ran_init(&x, o);
+    char exe[PATH_MAX];
+    EXPECT(realpath("c/out/tcc/shale", exe) != NULL);
+    x.lh.reaper = ran_cs(exe);
+    ran_run(&x, S("mkdir(\"a\")\nreplace(\"a/f\", \"x\")\nhost(\"own_folder\", \"a\")\n"
+                  "local k = host(\"job_start\", {\"sleep\", \"30\"}, {log = \"k.log\"})\nprint(host(\"job_alive\", k))\n"),
+           ran_budgets());
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(host_text_of(&x), S("true\n"));
+    EXPECT_EQ(x.lh.started.len, 1);
+    Buf w = buf_make(&x.host);
+    EXPECT_EQ(host_owned_end(&x.lh, &w), OK);
+    EXPECT_STR(buf_view(&w), S("── left, since a job the run started still runs: a\n"));
+    Str text = S("");
+    EXPECT(ran_file(&x, "root/a/f", &text));
+    Buf stopped = buf_make(&x.host);
+    EXPECT_EQ(host_jobs_stop_with_run(&x.lh, &stopped), OK);
+    Buf again = buf_make(&x.host);
+    EXPECT_EQ(host_owned_end(&x.lh, &again), OK);
+    EXPECT_EQ(again.len, 0);
+    EXPECT(!ran_file(&x, "root/a/f", &text));
+    ran_free(&x);
+}
+
 // A loop polling a job holds the arena flat: each look's record is kept at
 // its length, not in a 64 KiB buffer of the limit, which would hold 6.5 MB
 // over 100 looks.
@@ -442,5 +491,5 @@ TEST_PART(host_run, TEST_CASE(run_s_nice_sets_the_programs_niceness_and_refuses_
           TEST_CASE(the_scrubber_holds_back_a_secret_split_across_reads_and_widens_an_overlap),
           TEST_CASE(the_scrubber_takes_out_a_part_of_a_secret_twelve_bytes_or_more),
           TEST_CASE(the_time_line_keeps_the_slowest_three_and_both_ends_of_a_long_argv), TEST_CASE(sleep_takes_0_to_600000_ms_and_counts_its_time),
-          TEST_CASE(a_job_runs_past_its_start_is_waited_for_and_a_stopped_run_ends_the_rest), TEST_CASE(a_poll_of_job_alive_holds_the_arena_flat),
+          TEST_CASE(a_job_runs_past_its_start_is_waited_for_and_a_stopped_run_ends_the_rest), TEST_CASE(a_folder_given_to_the_run_goes_at_its_end_but_one_kept), TEST_CASE(a_folder_stays_while_a_job_the_run_started_runs_and_goes_once_it_ends), TEST_CASE(a_poll_of_job_alive_holds_the_arena_flat),
           TEST_CASE(job_calls_refuse_each_bad_call_with_its_message));

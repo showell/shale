@@ -4,7 +4,9 @@
 // `copy_mode` (here), the Zig tools (host_zig.c), `re_lines` and
 // `shale_tokens` (host_text.c),
 // `grep_tree` (host_grep_tree.c), `roc_tree` and `go_tree` (flat_tree.c),
-// `json_read` and `json_write` (host_json.c), and `may_change` and
+// `json_read` and `json_write` (host_json.c), `own_folder` and
+// `keep_folder` (here, with the run's end that removes the folders), and
+// `may_change` and
 // `edits_write`, which `edits_all` calls, and `procs` and `proc_stop`
 // (host_procs.c).
 //
@@ -44,6 +46,92 @@ static STATUS_MUST_USE Status host_copy_mode(Host *lh, Run *r, Pos pos, ConstVal
     return OK;
 }
 
+// ── the run's own folders ──
+
+// `own_folder(dir)`, which the prelude's `fresh_dir` calls on the folder it
+// made, and `keep_folder(dir)`, which `keep_dir` calls: the first gives the
+// folder to the run, whose end removes it (host_owned_end); the second keeps
+// one so given past the end, and stops on a folder the run was never given.
+// Each gives true.
+static STATUS_MUST_USE Status host_owned_call(Host *lh, Run *r, Pos pos, bool keep, ConstValues args, Value *out) {
+    if (args.len != 1) {
+        if (keep) return run_failf(r, pos, CLASS_ARGUMENT, "`keep_dir` takes one path, given {d}", S("`keep_dir` takes one path, given "), run_unum(r, args.len));
+        return run_failf(r, pos, CLASS_ARGUMENT, "`own_folder` takes one path, given {d}", S("`own_folder` takes one path, given "), run_unum(r, args.len));
+    }
+    Str given = {0};
+    TRY(builtin_string_arg(r, pos, BUILTIN_HOST, &at(args, 0), S("its path"), &given));
+    Str os = {0};
+    TRY(paths_os_path(&lh->paths, &builtin_files_of(r)->path, pos, builtin_who(r, BUILTIN_HOST), given, true, &os));
+    if (keep) {
+        for (size_t i = 0; i < lh->owned.len; i++) {
+            if (!str_eq(at(lh->owned, i).os, os)) continue;
+            at(lh->owned, i).keep = true;
+            value_bool(out, true);
+            return OK;
+        }
+        return run_failf(r, pos, CLASS_ARGUMENT, "`keep_dir`: {s} is no folder `fresh_dir` made in this run", S("`keep_dir`: "), given, S(" is no folder `fresh_dir` made in this run"));
+    }
+    HostOwned o = {S(""), S(""), false};
+    Arena *ha = lh->paths.arena;
+    if (!arena_dup(ha, os, &o.os) || !arena_dup(ha, given, &o.shown) || HostOwnedFolders_push(&lh->owned, o) != OK) return run_values_oom(r, pos);
+    value_bool(out, true);
+    return OK;
+}
+
+// One name more on a line's list.
+static STATUS_MUST_USE Status host_owned_list(Buf *list, Str shown) {
+    if (list->len > 0) TRY(buf_lit(list, ", "));
+    return buf_str(list, shown);
+}
+
+// The run's end, after its jobs' end and any undo: each folder `fresh_dir`
+// made is removed, but those `keep_dir` kept, and all of them while a job the
+// run started still runs (it may be using one). A line says each folder left
+// and why.
+static STATUS_MUST_USE Status host_owned_end(Host *h, Buf *w) {
+    Arena *a = h->paths.arena;
+    bool job_runs = false;
+    for (size_t i = 0; i < h->started.len; i++) {
+        if (host_started_running(a, &at(h->started, i))) job_runs = true;
+    }
+    Buf kept = buf_make(a);
+    Buf held = buf_make(a);
+    Buf failed = buf_make(a);
+    for (size_t i = 0; i < h->owned.len; i++) {
+        const HostOwned *o = &at(h->owned, i);
+        if (o->keep) {
+            TRY(host_owned_list(&kept, o->shown));
+            continue;
+        }
+        if (job_runs) {
+            TRY(host_owned_list(&held, o->shown));
+            continue;
+        }
+        FileSystemErr e = file_system_delete_tree(a, os_str_own(o->os));
+        if (e == FILE_SYSTEM_OK) continue;
+        TRY(host_owned_list(&failed, o->shown));
+        TRY(buf_lit(&failed, " ("));
+        TRY(buf_str(&failed, file_system_err_name(e)));
+        TRY(buf_byte(&failed, ')'));
+    }
+    if (kept.len > 0) {
+        TRY(buf_lit(w, "── kept (keep_dir): "));
+        TRY(buf_str(w, buf_view(&kept)));
+        TRY(buf_byte(w, '\n'));
+    }
+    if (held.len > 0) {
+        TRY(buf_lit(w, "── left, since a job the run started still runs: "));
+        TRY(buf_str(w, buf_view(&held)));
+        TRY(buf_byte(w, '\n'));
+    }
+    if (failed.len > 0) {
+        TRY(buf_lit(w, "── not removed: "));
+        TRY(buf_str(w, buf_view(&failed)));
+        TRY(buf_byte(w, '\n'));
+    }
+    return OK;
+}
+
 // The `RunHost.call` of the Linux host, `ctx` its Host.
 static STATUS_MUST_USE Status host_call(void *ctx, Run *r, Pos pos, Str name, ConstValues args, Value *out) {
     Host *lh = ctx;
@@ -61,6 +149,8 @@ static STATUS_MUST_USE Status host_call(void *ctx, Run *r, Pos pos, Str name, Co
         return OK;
     }
     if (str_eq(name, S("copy_mode"))) return host_copy_mode(lh, r, pos, args, out);
+    if (str_eq(name, S("own_folder"))) return host_owned_call(lh, r, pos, false, args, out);
+    if (str_eq(name, S("keep_folder"))) return host_owned_call(lh, r, pos, true, args, out);
     if (str_eq(name, S("remote_owners"))) return host_remote_owners(r, pos, args, out);
     if (str_eq(name, S("issue_upstreams"))) return host_issue_upstreams(r, pos, args, out);
     if (str_eq(name, S("re_lines"))) return host_re_lines(r, pos, args, out);

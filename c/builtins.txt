@@ -1007,7 +1007,14 @@ fresh_dir(parent: Path, prefix: Str) -> Str
   impl: prelude linux
   kind: effect
   stops: -
-  doc: a new folder of the run's own below `parent` (`mktemp -d`)
+  doc: a new folder of the run's own below `parent` (`mktemp -d`), removed when the run ends unless `keep_dir` keeps it
+  anchor: docs/SHALE-AGENTS.md#before-you-reach-for-the-shell
+
+keep_dir(dir: Path) -> Str
+  impl: prelude linux
+  kind: effect
+  stops: argument (a folder `fresh_dir` did not make in this run)
+  doc: keeps a folder `fresh_dir` made past the run's end, the report naming it
   anchor: docs/SHALE-AGENTS.md#before-you-reach-for-the-shell
 
 newest(p: Path, n: Int) -> List(Str)

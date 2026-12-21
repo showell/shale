@@ -507,7 +507,9 @@ has none of it):
   it: `name` in the root, `m:name` in a mount's folder, else `dir/name`.
   `fresh_dir(parent, prefix)` makes a folder of the run's own below
   `parent` (`mktemp -d`, `<prefix>.XXXXXX`), so two runs at once never
-  share a scratch folder; the caller removes it.
+  share a scratch folder. The run removes it when it ends, on a stop too,
+  unless `keep_dir(dir)` keeps it, which the run's report then names; a
+  folder is left too while a job the run started still runs.
 - **Jobs**, programs that outlive the call:
   - `job_start(argv, {log, cwd, env, want, keep_on_stop})` starts one under a detached
     reaper (`want` as `run`'s, for a program `run` would refuse).

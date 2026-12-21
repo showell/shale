@@ -21,7 +21,7 @@ use("build:lib.shale")
 -- faults below planted in a copy of c/ (`run_plants`), each caught by its
 -- `aim` tests.
 
-const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 17, ["c/tests/host_builtins/test_run_guards.c"] = 32, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
+const HOST_BUILTINS_TESTS = {["c/tests/host_builtins/test_host_run.c"] = 19, ["c/tests/host_builtins/test_run_guards.c"] = 32, ["c/tests/host_builtins/test_run_secret_args.c"] = 2}
 const HOST_BUILTINS_PLANTS = {
   -- `run`'s `cpus`: the set given, and each refusal.
   {name = "a program is not put on its cpus", file = "spawn_child.c", dir = "host", caught_by = "host_builtins/test_host_run",
@@ -361,6 +361,15 @@ const HOST_BUILTINS_PLANTS = {
   {name = "a job's record is read into a buffer the arena keeps", file = "jobs.c", dir = "host", caught_by = "host_builtins/test_host_run",
    aim = "a_poll_of_job_alive_holds_the_arena_flat",
    old = "    arena_free(a, buf, room.len);", new = "    (void)room;"},
+  {name = "a folder given to the run is left at its end", file = "host_call.c", dir = "host", caught_by = "host_builtins/test_host_run",
+   aim = "a_folder_given_to_the_run_goes_at_its_end_but_one_kept",
+   old = "        FileSystemErr e = file_system_delete_tree(a, os_str_own(o->os));", new = "        FileSystemErr e = FILE_SYSTEM_OK;"},
+  {name = "a kept folder is removed at the run's end", file = "host_call.c", dir = "host", caught_by = "host_builtins/test_host_run",
+   aim = "a_folder_given_to_the_run_goes_at_its_end_but_one_kept",
+   old = "        if (o->keep) {", new = "        if (0) {"},
+  {name = "a folder is removed while a job the run started runs", file = "host_call.c", dir = "host", caught_by = "host_builtins/test_host_run",
+   aim = "a_folder_stays_while_a_job_the_run_started_runs_and_goes_once_it_ends",
+   old = "        if (host_started_running(a, &at(h->started, i))) job_runs = true;", new = "        if (0) job_runs = true;"},
 }
 
 function host_builtins_block(t)
