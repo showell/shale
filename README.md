@@ -11,8 +11,10 @@ loops, functions, strings, lists and maps, and a set of builtins for the
 usual shell work: files, folders, programs, git, text and JSON. If you can
 read a shell script or a Python script, you can read what your agent wrote.
 
-It is for people who already work with Claude Code and want to hand it more
-of the shell. It runs on Linux x86-64, as the only shell on the box where it
+It is for people who already work with a coding agent and want to hand it
+more of the shell. Steve, who builds it, uses Claude Code, so the setup below
+is Claude Code's, but most of its principles apply to any agentic workflow
+where an agent runs commands for you. It runs on Linux x86-64, as the only shell on the box where it
 is developed: every command the agents there issue goes through it. The code
 here was written by Claude, with human supervision.
 
@@ -64,20 +66,22 @@ that says why and what to do instead:
 
     ── stopped at stdin:1:7: argument: `read`: "../secret.txt" climbs out of the root with `..`: a folder beside it is reached through a mount, such as `repos:<name>/...` (`shale --help` lists this box's mounts)
 
-## Why use it with Claude
+## Why use it with agents
 
-A bash one-liner or a Python script can do anything your account can.
-Shale keeps the scripting and adds limits:
+A bash one-liner or a Python script can do anything your account can,
+including read your tokens. Shale keeps the scripting, adds limits, and
+manages your secrets so the agent never sees them:
 
 | | what Shale does |
 |---|---|
+| **Secrets** | Tokens live in a `secrets` mount that no script can read, list or print. A token reaches a program only through `run`'s `secrets` and `secret_args` (or `http_get`'s `bearer`), and the program's output comes back with it scrubbed to `<secret NAME>`, so it never enters the agent's context. You store one with `shale --secrets` in your own terminal, which the gate refuses to an agent ([docs/SHALE-AGENTS.md](docs/SHALE-AGENTS.md), "Setting up your own secrets folder"). |
 | **Bounded runs** | `run` needs a timeout and a keep (`head`, `tail` or `whole`), so a hung test is stopped and a megabyte of build log comes back as its last 40 lines. |
 | **Budgets** | Every run has budgets for steps, reads, bytes read and bytes printed (64 KiB unless raised). A run that hits one stops and says which; `--budget NAME=N` raises it. |
 | **Stops that say why** | An error is one line with the place and a class (`type`, `index`, `refused`, `budget reads`), usually with the fix. |
 | **Confinement** | A script reaches only the folder it runs in and the mounts you name (`name:path`): no `..`, no absolute paths. A program it runs is held to the same folders by the kernel (Landlock), and so is everything that program starts. |
 | **Refusals by name** | `run` refuses a shell or an interpreter (`bash`, `python3`, `node`), a text tool Shale already has (`grep`, `sed`), and a program at a path git does not track. `{want = "tag: why"}` runs one anyway, and the reason is logged. A misspelled `name=value` argument stops the run before it starts. |
 | **Undo** | Work in a git checkout and `git diff` shows what a run did. `--undo-on-stop` puts back every file a stopped run changed. A `git_merge` that hits a conflict aborts and names the paths. |
-| **The gate** | A Claude Code hook lets through only a `shale` launch (or a logged escape), so an agent stays on Shale instead of drifting back to bash. |
+| **The gate** | A hook (Claude Code's, set up below) lets through only a `shale` launch (or a logged escape), so an agent stays on Shale instead of drifting back to bash. |
 
 The escapes are logged on purpose: the log is the list of what Shale should
 learn next ([docs/SHALE-WANTS.md](docs/SHALE-WANTS.md)). Where Shale is
