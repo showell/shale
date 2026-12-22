@@ -4,6 +4,7 @@
 -- source budget. Functions and consts only: the lock, the write, the
 -- commands and the self-test are the recipe's.
 
+const QUEUE_DIR = "build:queue"
 const CAP = 100
 const WARN_OVER = 80
 -- ── the item's fields: one row each, in file order ────────────────────────
@@ -903,4 +904,15 @@ function set_mode(q, A, t)
   q.mode = "sleeping"
   q.sleep_until = t + arg_int(A, "hours", 1, 72) * 3600
   return "mode sleeping until " .. date(q.sleep_until)
+end
+
+-- The file a launch names: `queue=<name>` (a project's) or `file=`,
+-- exactly one.
+function queue_file(A)
+  if has_key(A, "queue") and has_key(A, "file") then fail("queue: queue=" .. A["queue"] .. " and file= name a queue each: give one") end
+  if has_key(A, "file") then return A["file"] end
+  if not has_key(A, "queue") then fail("queue: name the queue, queue=<project> (build:queue/<project>.txt) or file=: there is no default queue") end
+  local name = A["queue"]
+  if re_find(name, "^[a-z0-9][a-z0-9-]*$") == nil then fail("queue: queue=" .. name .. ": a project queue's name is lower-case letters, digits and -") end
+  return QUEUE_DIR .. "/" .. name .. ".txt"
 end

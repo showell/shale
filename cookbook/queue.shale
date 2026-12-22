@@ -164,19 +164,6 @@
 use("./queued_items.shale")
 use("./queue_lock.shale")
 
-const QUEUE_DIR = "build:queue"
-
--- The file a launch names: `queue=<name>` (a project's) or `file=`,
--- exactly one.
-function queue_file(A)
-  if has_key(A, "queue") and has_key(A, "file") then fail("queue: queue=" .. A["queue"] .. " and file= name a queue each: give one") end
-  if has_key(A, "file") then return A["file"] end
-  if not has_key(A, "queue") then fail("queue: name the queue, queue=<project> (build:queue/<project>.txt) or file=: there is no default queue") end
-  local name = A["queue"]
-  if re_find(name, "^[a-z0-9][a-z0-9-]*$") == nil then fail("queue: queue=" .. name .. ": a project queue's name is lower-case letters, digits and -") end
-  return QUEUE_DIR .. "/" .. name .. ".txt"
-end
-
 -- What a commit calls the queue: `queue <name>`.
 function commit_label(file)
   local b = basename(file)

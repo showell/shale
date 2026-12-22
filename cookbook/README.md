@@ -210,6 +210,9 @@ A door launched at the top level is the one that reads its secret: a nested
   each item field once. `use("./queued_items.shale")`
 - `queue_lock.shale` (library): `queue.shale`'s file lock. `use("./queue_lock.shale")`
 - `queue_self_test.shale`: `queue.shale`'s self-test (`queue.shale self_test=1` runs it)
+- `queue_note.shale`: a queue, or a draft queue (`file=`), as a note on the
+  essay surface, one section per item in ranked order, so Steve replies to
+  each item as to any essay
 - `work_log.shale`: keeps an orchestrating agent's work log, the last three
   days of what git can't see (`started`, `dropped`, `deployed`, `box`), one
   line each in `build:work_log/work_log.txt`, committed on every change.

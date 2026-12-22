@@ -1,0 +1,58 @@
+-- budget: steps=100000000 reads=1000 read_bytes=67108864
+-- cookbook/queue_note.shale: a queue as a note on the essay surface, so the
+-- maintainer reads its items and replies to each as to any essay. From
+-- ~/showell_repos:
+--
+--   shale cookbook:queue_note.shale --args-stdin      (with stdin lines below)
+--       queue=kava                  (or file=scratch:draft/queue.txt)
+--       note=kava-next.note
+--       title=What comes next
+--
+-- queue= or file= names the queue as cookbook/queue.shale reads them
+-- (queued_items.shale's queue_file). Each open item, in the queue's ranked
+-- order (the order do=list prints), becomes a section: its id and title as
+-- a heading, a line of its kind, value, priority and blockers, then its body.
+-- It writes essays:notes/<note>, replacing one of that name; the hand-off is
+-- the usual one (check_note.shale, prune_notes.shale, an owed ack).
+-- on demand: to show the maintainer a queue, or a draft of new items.
+
+use("./queued_items.shale")
+
+const WHO = "queue_note"
+
+function launch()
+  local A = {}
+  for n in {"queue", "file"} do
+    if arg(n, "") ~= "" then A[n] = arg(n, "") end
+  end
+  return A
+end
+
+function facts_line(it)
+  local parts = {it.kind, "value " .. it.value}
+  if it.priority ~= "normal" then push(parts, "priority " .. it.priority) end
+  if is_blocked(it) then push(parts, "blocked by " .. blockers_text(it)) end
+  return "*" .. join(parts, ", ") .. "*"
+end
+
+local note = arg("note", "")
+if re_find(note, "^[a-z0-9][a-z0-9-]*\\.note$") == nil then fail(WHO .. ": give note=<name>.note, lower-case letters, digits and -") end
+local title = arg("title", "")
+if title == "" then fail(WHO .. ": give title=, the note's heading") end
+local file = queue_file(launch())
+local q = load_queue(file)
+if #q.items == 0 then fail(WHO .. ": " .. file .. " holds no open item") end
+local out = {"# " .. title, "", "*" .. #q.items .. " items, from " .. file .. ", in the queue's ranked order.*"}
+for r in ranked(q, now()) do
+  local it = r.item
+  push(out, "")
+  push(out, "## " .. it.id .. ": " .. it.title)
+  push(out, "")
+  push(out, facts_line(it))
+  for b in it.body do
+    push(out, "")
+    push(out, b)
+  end
+end
+replace("essays:notes/" .. note, join(out, "\n") .. "\n")
+print(WHO .. ": wrote essays:notes/" .. note .. ", " .. #q.items .. " items")
