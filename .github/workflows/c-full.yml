@@ -112,7 +112,7 @@ jobs:
           git --version
           gcc --version | head -1
 
-      # The pinned Zig on PATH, roc-ast and go-ast under ~/tools (and
+      # The pinned Zig on PATH, roc-ast, go-ast and ocaml-ast under ~/tools (and
       # zig-webbox beside shale, which the full tier doesn't read).
       - uses: ./shale/.github/actions/unit-deps
 

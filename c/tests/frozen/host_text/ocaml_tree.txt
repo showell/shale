@@ -1,0 +1,31 @@
+exit 0
+a.ml	17	
+structure	0	0	3	0	0				
+Pstr_value	1	1	1	1	1				
+value_binding	2	2	2	1	1				
+Ppat_var	3	3	0	1	5	x			
+Pexp_constant	3	3	0	1	9		1	integer	
+Pstr_value	1	1	2	2	1				true
+value_binding	2	6	2	2	1				
+Ppat_var	3	7	0	2	9	f			
+Pexp_fun	3	7	2	2	11				
+Ppat_var	4	9	0	2	11	n			
+Pexp_ident	4	9	0	2	15	n			
+value_binding	2	6	2	2	17				
+Ppat_var	3	12	0	2	21	g			
+Pexp_constant	3	12	0	2	25		s	string	
+Pstr_type	1	1	1	3	1				
+type_declaration	2	15	1	3	1	t			
+constructor_declaration	3	16	0	3	10	A			
+bad.ml	0	bad.ml: parse problem at 1:9: Syntax error
+gone.ml	0	no such file
+b.mli	4	
+signature	0	0	1	0	0				
+Psig_value	1	1	1	1	1				
+value_description	2	2	1	1	1	x			
+Ptyp_constr	3	3	0	1	9	int			
+value	x	1	1	false	1	integer
+value	f	2	2	true		
+value	g	2	2	true	s	string
+type	t	3	3			
+`ocaml_decls`: bad.ml: parse problem at 1:9: Syntax error

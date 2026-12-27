@@ -4,10 +4,11 @@
 # parsers): zig-webbox beside it (build.zig.zon's `webbox`, and
 # the Zig tools' tests replay its history), the patched Zig that
 # shale/legacy_zig/zig-version pins, on PATH, and the parsers the roc_tree and go_tree
-# tests run (~/tools/roc-ast, ~/tools/go-ast). The caller has checked out
+# tests run (~/tools/roc-ast, ~/tools/go-ast), and ocaml-ast for ocaml_tree's
+# (~/tools/ocaml-ast). The caller has checked out
 # shale at `shale`, with its whole history (the git prelude's tests read it).
 name: unit-deps
-description: zig-webbox beside shale, the pinned Zig on PATH, roc-ast and go-ast under ~/tools
+description: zig-webbox beside shale, the pinned Zig on PATH, roc-ast, go-ast and ocaml-ast under ~/tools
 
 runs:
   using: composite
@@ -87,3 +88,16 @@ runs:
         mkdir -p ~/tools/go-ast/bin
         CGO_ENABLED=0 go build -trimpath -o ~/tools/go-ast/bin/go-ast .
         test -x ~/tools/go-ast/bin/go-ast
+
+    # The ocaml_tree tests read OCaml's parser's tree from
+    # ~/tools/ocaml-ast/bin/ocaml-ast: Shale's tools/ocaml_ast, compiler-libs
+    # only, built here by Ubuntu's OCaml (24.04's 4.14.1, the box's) and dune.
+    - name: Install ocaml-ast
+      shell: bash
+      working-directory: shale/tools/ocaml_ast
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q ocaml-nox ocaml-compiler-libs ocaml-dune
+        dune build --root . ./main.exe
+        install -D -m 755 _build/default/main.exe ~/tools/ocaml-ast/bin/ocaml-ast
+        ~/tools/ocaml-ast/bin/ocaml-ast --flat < /dev/null | head -1

@@ -91,7 +91,7 @@ const HOST_TEXT_PLANTS = {
    old = "run_unum(r, lx.err.line), S(\": \"), lx.err.message);", new = "run_unum(r, lx.err.line), S(\": \"), S(\"\"));"},
 }
 
--- `roc_tree` and `go_tree` through the prelude: a refusal, a missing file and
+-- `roc_tree`, `go_tree` and `ocaml_tree` through the prelude: a refusal, a missing file and
 -- the files after them each take its path through the host's reading. Each
 -- script writes its own files, so each binary's run reads its own.
 const HOST_TEXT_TREE_SCRIPTS = {
@@ -112,6 +112,17 @@ for f in go_tree({"a.go", "bad.go", "gone.go"}) do
   print(f.path, #f.nodes, f.err)
   for n in f.nodes do print(n.kind, n.depth, n.parent, #n.kids, n.line, n.column, get(n, "role", ""), get(n, "name", "")) end
 end
+]==]},
+  {name = "ocaml_tree", finishes = true, source = [==[
+create("a.ml", "let x = 1\nlet rec f n = n and g = \"s\"\ntype t = A\n")
+create("bad.ml", "let x = = 1\n")
+create("b.mli", "val x : int\n")
+for f in ocaml_tree({"a.ml", "bad.ml", "gone.ml", "b.mli"}) do
+  print(f.path, #f.nodes, f.err)
+  for n in f.nodes do print(n.kind, n.depth, n.parent, #n.kids, n.line, n.column, get(n, "name", ""), get(n, "value", ""), get(n, "lit", ""), get(n, "rec", "")) end
+end
+for d in ocaml_decls("a.ml") do print(d.kind, d.name, d.first, d.last, get(d, "rec", ""), get(d, "value", ""), get(d, "lit", "")) end
+print(attempt(ocaml_decls, "bad.ml").error)
 ]==]},
 }
 
@@ -186,7 +197,7 @@ function host_text_block(t, refreeze)
   push(scripts, HOST_TEXT_DOT_SCRIPT)
   host_text_scripts(t, OUT .. "/host_text", scripts, "", refreeze)
   local tools = attempt(real, "tools:.")
-  if not tools.ok then fail("the host text block needs the `tools` mount, where roc-ast and go-ast are installed") end
+  if not tools.ok then fail("the host text block needs the `tools` mount, where roc-ast, go-ast and ocaml-ast are installed") end
   host_text_scripts(t, OUT .. "/host_text_tree", HOST_TEXT_TREE_SCRIPTS, "tools = " .. tools.value .. " ro tools\n", refreeze)
   print("host text: " .. (#HOST_TEXT_SCRIPTS + 1 + #HOST_TEXT_TREE_SCRIPTS) .. " scripts held to their frozen output, under " .. #t.builds .. " build(s)")
   if not t.full then return nil end
