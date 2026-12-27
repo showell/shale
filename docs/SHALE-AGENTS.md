@@ -678,6 +678,21 @@ has none of it):
   which; `tools/go_ast/main.go`'s header has the format. A file that does
   not parse, or cannot be read, is that file's `err`. The Go recipes are
   [`cookbook/go/`](../cookbook/go/README.md).
+  `ocaml_tree(paths)` is the same for OCaml: the compiler's own parser
+  (compiler-libs' `Parse`) through ocaml-ast (Shale's `tools/ocaml_ast`,
+  installed by `shale tools/ocaml_ast/install.shale` as
+  `ocaml-ast/bin/ocaml-ast` under the `tools` mount, built by the OCaml
+  whose code it reads), an `.mli` read as an interface. A node's `kind` is
+  the parsetree's constructor (`Pstr_value`, `Pexp_apply`, `Ppat_var`) or
+  record type (`value_binding`, `type_declaration`), its attributes
+  `name`, `value`, `lit`, `rec` and `fields`; `tools/ocaml_ast/main.ml`'s
+  header has the format. `ocaml_decls(p)` is its first view: a file's
+  top-level items in file order, `{kind, name, first, last}`, `kind` the
+  item's constructor past `Pstr_` or `Psig_` (`value`, `type`,
+  `module`, ...), one each for an item that names several, and a `value`
+  with `rec`, plus `value` and `lit` when it is a constant (`let
+  refused_status = 1` gives `value = "1"`, `lit = "integer"`). A file
+  that does not parse stops, naming the line.
   **The types beside the tree:**
   [roc-types](https://github.com/showell/roc-types), a repo of its own, is
   Roc's own checker at the same pin, through the compiler's embedding API:

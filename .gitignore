@@ -1,3 +1,4 @@
 zig-out/
 .zig-cache/
 zig-pkg/
+tools/ocaml_ast/_build/

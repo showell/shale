@@ -533,7 +533,8 @@ function zig_imports(path)
   return host("zig_imports", path)
 end
 
--- What `roc_tree` and `go_tree` share: `tool` is `roc` or `go`, whose
+-- What `roc_tree`, `go_tree` and `ocaml_tree` share: `tool` is `roc`, `go`
+-- or `ocaml`, whose
 -- `<tool>-ast` writes the one format the host's `<tool>_tree` reads.
 function flat_tool_trees(tool, paths)
   local who = "`" .. tool .. "_tree`"
@@ -634,6 +635,72 @@ end
 -- `Args`, `Body`). tools/go_ast/main.go has the format.
 function go_tree(paths)
   return flat_tool_trees("go", paths)
+end
+
+-- **OCAML FILES' TREES, FROM OCAML'S OWN PARSER**: `roc_tree`'s twin over
+-- ocaml-ast (`tools:ocaml-ast/bin/ocaml-ast --flat`, Shale's tools/ocaml_ast,
+-- compiler-libs' Parse, the compiler's), an `.mli` read as an interface. A
+-- node's `kind` is the parsetree's constructor (`Pstr_value`, `Pexp_apply`,
+-- `Ppat_var`) or record type (`value_binding`, `type_declaration`), the
+-- root `structure` or `signature`; its attributes are `name`, `value`,
+-- `lit`, `rec` and `fields`. tools/ocaml_ast/main.ml has the format.
+function ocaml_tree(paths)
+  return flat_tool_trees("ocaml", paths)
+end
+
+-- A pattern or expression under its type constraints (`let x : int = 1`).
+function ocaml_unconstrained(nodes, i)
+  local n = nodes[i]
+  while (n.kind == "Ppat_constraint" or n.kind == "Pexp_constraint") and #n.kids > 0 do n = nodes[n.kids[1]] end
+  return n
+end
+
+-- **AN OCAML FILE'S TOP-LEVEL DECLARATIONS**, from `ocaml_tree`, in file
+-- order: each `{kind, name, first, last}`, `kind` the item's constructor
+-- past its `Pstr_` or `Psig_` (`value`, `type`, `exception`, `module`,
+-- `modtype`, `primitive`, `open`, `include`, `eval`, ...), `name` its own
+-- (`""` for a binding that is no plain name, as `let (a, b) = ...`), `first`
+-- and `last` its lines. An item that names several (`let a = 1 and b = 2`,
+-- `type t = ... and u = ...`) is one declaration each. A `value` adds `rec`,
+-- and `value` and `lit` when its expression is a constant, its text as
+-- written and its kind (`integer`, `char`, `string`, `float`). A file that
+-- does not parse stops, naming the line.
+function ocaml_decls(path)
+  local got = ocaml_tree({path})[1]
+  if got.err ~= "" then fail("`ocaml_decls`: " .. got.err) end
+  local nodes = got.nodes
+  local out = {}
+  if #nodes == 0 then return out end
+  local declaring = {type_declaration = true, extension_constructor = true, module_binding = true, module_declaration = true, module_type_declaration = true, value_description = true}
+  for i in nodes[1].kids do
+    local item = nodes[i]
+    local kind = sub(item.kind, 6)
+    local found = 0
+    for k in item.kids do
+      local kid = nodes[k]
+      if kid.kind == "value_binding" then
+        local d = {kind = kind, name = "", first = kid.line, last = kid.end_line, rec = get(item, "rec", "") == "true"}
+        local p = ocaml_unconstrained(nodes, kid.kids[1])
+        if p.kind == "Ppat_var" then d.name = p.name end
+        local e = ocaml_unconstrained(nodes, kid.kids[2])
+        if e.kind == "Pexp_constant" then
+          d.value = e.value
+          d.lit = e.lit
+        end
+        push(out, d)
+        found = found + 1
+      elseif has_key(declaring, kid.kind) then
+        push(out, {kind = kind, name = get(kid, "name", ""), first = kid.line, last = kid.end_line})
+        found = found + 1
+      end
+    end
+    if found == 0 then
+      local name = ""
+      if #item.kids > 0 and (nodes[item.kids[1]].kind == "Pmod_ident" or nodes[item.kids[1]].kind == "Pmty_ident") then name = nodes[item.kids[1]].name end
+      push(out, {kind = kind, name = name, first = item.line, last = item.end_line})
+    end
+  end
+  return out
 end
 
 -- **JSON IN** (metal-vmm QUEUE 304): text `s` as Shale's values, an

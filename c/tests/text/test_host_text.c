@@ -195,6 +195,20 @@ TEST(flat_tree_reads_each_tools_header_as_its_own_and_refuses_another) {
     ran_free(&x);
 }
 
+TEST(flat_tree_reads_ocaml_asts_header_as_its_own_and_refuses_another) {
+    static Ran x;
+    ran_source(&x, S("function rt(s) return host(\"ocaml_tree\", s, \"whole\") end\n"
+                     "for s in {\"go-ast flat 1 go1\\n\", \"ocaml-ast flat 2 4.14.1\\n\"} do print(attempt(rt, s).error) end\n"
+                     "print(host(\"json_write\", rt(\"ocaml-ast flat 1 4.14.1\\n== /x/a.ml\\nn\\t0\\tstructure\\t0\\t0\\t0\\t0\\nn\\t1\\tPstr_value\\t1\\t1\\t1\\t10\\na\\t2\\trec\\ttrue\\n\")))\n"),
+               ran_budgets());
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(buf_view(&x.r.out), S("`ocaml_tree`: ocaml-ast's output line 1 is not a tree's: no `ocaml-ast flat 1` header: an older ocaml-ast, or not its --flat; Shale's `shale tools/ocaml_ast/install.shale` installs the one this Shale reads\n"
+                     "`ocaml_tree`: ocaml-ast's output line 1 is not a tree's: ocaml-ast's --flat is another format than 1, the one this Shale reads: Shale's `shale tools/ocaml_ast/install.shale` installs the matching ocaml-ast\n"
+                     "{\"files\":[{\"path\":\"/x/a.ml\",\"nodes\":[{\"kind\":\"structure\",\"depth\":0,\"parent\":0,\"kids\":[2],\"line\":0,\"column\":0,\"end_line\":0,\"end_column\":0},{\"kind\":\"Pstr_value\",\"depth\":1,\"parent\":1,\"kids\":[],\"line\":1,\"column\":1,\"end_line\":1,\"end_column\":10,\"rec\":\"true\"}]}]}\n"));
+    EXPECT_EQ(x.r.steps, 814);
+    ran_free(&x);
+}
+
 TEST(flat_tree_ends_the_trees_at_a_line_that_does_not_read_in_a_cut_output) {
     static Ran x;
     ran_source(&x, S("local text = \"roc-ast flat 1 p\\n== /x/a.roc\\nn\\t0\\tfile\\t1\\t1\\t1\\t2\\n== /x/b.roc\\nn\\t0\\tfile\\t1\\t1\\t1\\t2\\na\\t1\\trawerror: IsDir\\n\"\n"
@@ -256,6 +270,7 @@ TEST_PART(host_text, TEST_CASE(json_read_reads_each_kind_and_json_write_writes_i
           TEST_CASE(flat_tree_refuses_a_line_that_does_not_read_naming_its_line_and_why),
           TEST_CASE(flat_tree_refuses_a_number_past_what_an_integer_holds_and_reads_the_most),
           TEST_CASE(flat_tree_reads_each_tools_header_as_its_own_and_refuses_another),
+          TEST_CASE(flat_tree_reads_ocaml_asts_header_as_its_own_and_refuses_another),
           TEST_CASE(flat_tree_ends_the_trees_at_a_line_that_does_not_read_in_a_cut_output),
           TEST_CASE(flat_tree_refuses_its_arguments_first_to_last),
           TEST_CASE(flat_tree_stops_one_past_the_step_budget_at_a_files_nodes));

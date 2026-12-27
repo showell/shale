@@ -1,8 +1,8 @@
 // flat_tree.c: the Linux host's reading of a tree tool's `--flat` output.
-// The Linux prelude's `roc_tree(paths)` and `go_tree(paths)` run roc-ast or
-// go-ast and hand what it wrote to `host("roc_tree", out, ending)` or
-// `host("go_tree", out, ending)`; the two tools write one format, so one
-// reader takes both. The format's home is roc-ast's FORMAT.md
+// The Linux prelude's `roc_tree(paths)`, `go_tree(paths)` and
+// `ocaml_tree(paths)` run roc-ast, go-ast or ocaml-ast and hand what it wrote
+// to `host("<tool>_tree", out, ending)`; the three tools write one format, so
+// one reader takes all three. The format's home is roc-ast's FORMAT.md
 // (github.com/showell/roc-ast): a `<tool> flat 1 <version>` line, then `==
 // <path>` a file, and one fact a line, tab-separated, `n` a node (`parent`,
 // `kind` and its span) and `a` an attribute (its node, `name` and `value`),
@@ -14,6 +14,7 @@
 typedef enum {
     FLAT_ROC,
     FLAT_GO,
+    FLAT_OCAML,
 } FlatTool;
 
 // How the tool's run ended. A run that exited 0 (`whole`)
@@ -79,15 +80,24 @@ typedef struct {
 } FlatNames;
 
 static void flat_names(FlatTool tool, FlatNames *out) {
-    if (tool == FLAT_ROC) {
+    switch (tool) {
+    case FLAT_ROC:
         out->program = S("roc-ast");
         out->builtin = S("roc_tree");
         out->install = S("`shale install.shale` in a checkout of https://github.com/showell/roc-ast");
         return;
+    case FLAT_GO:
+        out->program = S("go-ast");
+        out->builtin = S("go_tree");
+        out->install = S("Shale's `shale tools/go_ast/install.shale`");
+        return;
+    case FLAT_OCAML:
+        out->program = S("ocaml-ast");
+        out->builtin = S("ocaml_tree");
+        out->install = S("Shale's `shale tools/ocaml_ast/install.shale`");
+        return;
     }
-    out->program = S("go-ast");
-    out->builtin = S("go_tree");
-    out->install = S("Shale's `shale tools/go_ast/install.shale`");
+    c_bug("flat_tree: a tool with no names");
 }
 
 // The names a node's own fields take, which no attribute may.
@@ -499,8 +509,22 @@ static Str flat_fallback(FlatTool tool, size_t which) {
         S_ITEM("`go_tree`'s reading takes a text, not {s}"),
         S_ITEM("`go_tree`: go-ast's output line {d} is not a tree's: {s}"),
     };
+    static const Str ocaml[] = {
+        S_ITEM("`ocaml_tree`'s reading takes ocaml-ast's output and how its run ended, given {d} arguments"),
+        S_ITEM("`ocaml_tree`'s reading takes how the run ended, \"whole\" or \"cut\", not \"{s}\""),
+        S_ITEM("`ocaml_tree`'s reading takes how the run ended, \"whole\" or \"cut\", not {s}"),
+        S_ITEM("`ocaml_tree`'s reading takes a text, not {s}"),
+        S_ITEM("`ocaml_tree`: ocaml-ast's output line {d} is not a tree's: {s}"),
+    };
     _Static_assert(sizeof roc / sizeof *roc == sizeof go / sizeof *go, "a Go text for every Roc one");
-    Names n = {tool == FLAT_ROC ? roc : go, sizeof roc / sizeof *roc};
+    _Static_assert(sizeof roc / sizeof *roc == sizeof ocaml / sizeof *ocaml, "an OCaml text for every Roc one");
+    const Str *texts = roc;
+    switch (tool) {
+    case FLAT_ROC: texts = roc; break;
+    case FLAT_GO: texts = go; break;
+    case FLAT_OCAML: texts = ocaml; break;
+    }
+    Names n = {texts, sizeof roc / sizeof *roc};
     return at(n, which);
 }
 
@@ -539,7 +563,8 @@ static STATUS_MUST_USE Status flat_read(Run *r, Pos pos, Str text, FlatTool tool
     return s;
 }
 
-// `host("roc_tree", out, ending)` and `host("go_tree", out, ending)`, the
+// `host("roc_tree", out, ending)`, `host("go_tree", out, ending)` and
+// `host("ocaml_tree", out, ending)`, the
 // ending "whole" or "cut" (FlatEnding): `{files = {{path, nodes}, ...}[,
 // said]}`, each node `{kind, depth, parent, kids, line, column,
 // end_line, end_column}` and its attributes. Charges the text's bytes,

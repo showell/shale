@@ -1102,6 +1102,24 @@ go_tree(paths: List(Path)) -> List(Tree)
   doc: Go's own parser's tree of each file, `{path, nodes, err}`
   anchor: docs/SHALE-AGENTS.md#before-you-reach-for-the-shell
 
+ocaml_tree(paths: List(Path)) -> List(Tree)
+  impl: prelude linux
+  kind: effect
+  stops: -
+  doc: OCaml's own parser's tree of each file, `{path, nodes, err}`
+  anchor: docs/SHALE-AGENTS.md#before-you-reach-for-the-shell
+
+ocaml_unconstrained(nodes: List(Map), i: Int) -> Map
+  impl: prelude linux
+  kind: internal
+
+ocaml_decls(path: Path) -> List(Decl)
+  impl: prelude linux
+  kind: effect
+  stops: fail (a file that does not parse)
+  doc: an OCaml file's top-level declarations, from OCaml's parser
+  anchor: docs/SHALE-AGENTS.md#before-you-reach-for-the-shell
+
 json_read(s: Str, opts?: Opts) -> Any
   impl: prelude linux
   kind: pure

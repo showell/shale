@@ -3,7 +3,8 @@
 // host_write_gate.c and host_run_secrets.c), the jobs (host_jobs.c), `real` and
 // `copy_mode` (here), the Zig tools (host_zig.c), `re_lines` and
 // `shale_tokens` (host_text.c),
-// `grep_tree` (host_grep_tree.c), `roc_tree` and `go_tree` (flat_tree.c),
+// `grep_tree` (host_grep_tree.c), `roc_tree`, `go_tree` and `ocaml_tree`
+// (flat_tree.c),
 // `json_read` and `json_write` (host_json.c), `own_folder` and
 // `keep_folder` (here, with the run's end that removes the folders), and
 // `may_change` and
@@ -158,6 +159,7 @@ static STATUS_MUST_USE Status host_call(void *ctx, Run *r, Pos pos, Str name, Co
     if (str_eq(name, S("grep_tree"))) return host_grep_tree(r, pos, args, out);
     if (str_eq(name, S("roc_tree"))) return host_flat_tree(r, pos, args, FLAT_ROC, out);
     if (str_eq(name, S("go_tree"))) return host_flat_tree(r, pos, args, FLAT_GO, out);
+    if (str_eq(name, S("ocaml_tree"))) return host_flat_tree(r, pos, args, FLAT_OCAML, out);
     if (str_eq(name, S("json_read"))) return host_json_read(r, pos, args, out);
     if (str_eq(name, S("json_write"))) return host_json_write(r, pos, args, out);
     if (str_eq(name, S("edits_write"))) {
