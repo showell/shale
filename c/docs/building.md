@@ -32,6 +32,10 @@ would.
 `shale c/build.shale` is the fast tier; `shale c/build.shale full=1` adds
 the rest. Run the fast tier on every edit. Run the full tier before a
 merge, and defer it while you're about 90% sure it has nothing new to say.
+A change to a prelude or to docs/SHALE-AGENTS.md always has something new
+to say: the goldens freeze prelude line numbers in their stop messages and
+each docs example's line, so run `shale tests/golden.shale` before pushing
+one.
 
 **The full tier on GitHub.** `.github/workflows/c-full.yml` runs `shale
 c/build.shale full=1` (or `plants=all`) on an Ubuntu 24.04 runner, the
