@@ -14,12 +14,12 @@ if attempt(real, "opam:bin").ok and exists("opam:bin/dune") then
   dune = real("opam:bin/dune")
   env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}
 end
-local built = run({dune, "build", "--root", ".", "./main.exe"}, {timeout_ms = 300000, tail = 20, cwd = "tools/ocaml_ast", env = env})
+local built = run({dune, "build", "--root", ".", "./main.exe"}, {timeout_ms = 300000, tail = 20, cwd = "tools/ocaml_ast", env = env, want = "ocaml-ast: the opam switch's dune, which finds the OCaml it builds with on PATH"})
 print(built.out)
 if built.ended ~= "exit" or built.code ~= 0 then fail("ocaml-ast: the build " .. (built.ended == "exit" and ("exited " .. built.code) or built.ended) .. "; nothing installed (its last lines are above)") end
 -- The tools mount is read-only to Shale, so `install -D` makes the folders.
 local put = run({"install", "-D", "-m", "755", real("tools/ocaml_ast/_build/default/main.exe"), real(exe)}, {timeout_ms = 30000, tail = 5})
 if put.ended ~= "exit" or put.code ~= 0 then fail("ocaml-ast: installing the built binary failed: " .. put.out) end
-local said = run({real(exe), "--flat"}, {timeout_ms = 10000, stdin = "", head = 1})
+local said = run({real(exe), "--flat"}, {timeout_ms = 10000, stdin = "", head = 1, want = "ocaml-ast: the binary just installed, its header read"})
 if not starts_with(said.out, "ocaml-ast flat ") then fail("ocaml-ast: the installed binary's first line is not its header: " .. said.out) end
 print("ocaml-ast: installed at ~/tools/ocaml-ast/bin/ocaml-ast, " .. trim(said.out))
