@@ -1,0 +1,1023 @@
+-- Renames one OCaml identifier by its exact name, never a substring: a
+-- constructor, a value, a type or a record field, with each of its uses
+-- across the files, at the places OCaml's own parser gives them (ocaml_tree,
+-- Shale's tools/ocaml_ast), so a string, a comment or a longer name
+-- (`Printer` beside `Print`) is never touched. A dry run by default: it prints
+-- each change and writes nothing; `write=1` applies them.
+--
+--   cd <repo> && shale cookbook:ocaml/rename_identifier.shale paths=src/check.ml kind=constructor from=Check.Draw_line to=Line_step
+--   cd <repo> && shale cookbook:ocaml/rename_identifier.shale --args-stdin <<'ARGS'
+--   paths=src/**/*.ml
+--   kind=value
+--   from=Check.count_steps
+--   to=tally
+--   write=1
+--   ARGS
+--   shale cookbook:ocaml/rename_identifier.shale self_test=1
+--
+-- The arguments: `paths=` the files, comma-separated paths and globs (a glob
+-- with `*` goes on stdin with `--args-stdin`); `kind=` `constructor`, `value`, `type`
+-- or `field`; `from=` the name, bare (`Draw_line`) or after its module
+-- (`Check.Draw_line`, `Check.Walk.step`; an inline record's field after its
+-- constructor too, `Check.Draw_line.x1`), which picks one declaration when
+-- the files hold several; `to=` the new name, bare; `write=1` to write.
+--
+-- How a name resolves. The tree has no types, so names are read as OCaml's
+-- scoping reads them, over the declarations in the files:
+-- - The declaration is a constructor (of a type or an exception), a value
+--   bound at a module's top level (`let`, `val`, `external`), a type, or a
+--   field of a record type or of a constructor's inline record. It is known
+--   by its module, the file's (check.ml is `Check`) and the modules around
+--   it, and its name: a .ml and its .mli, a `sig` and its `struct`, declare
+--   one thing.
+-- - A qualified use (`Check.Draw_line`, `Walk.step`, `r.Check.x`) names its
+--   module, found from the modules around the use outward, then the files'
+--   own, through aliases (`module C = Check`). A module the files don't hold
+--   is another's (`List.length`).
+-- - A bare use is the nearest binding of its name around it: a declaration
+--   earlier in its module or a module around it (a value's own `let rec` and
+--   a type's own group included), an `open` or `include` of a module that
+--   declares it (`open Check`, `let open Check in`, `Check.( ... )`), or, for a
+--   value, a local binding (a parameter, a `let`, a match arm's pattern, a
+--   `for`). A record's field under a constructor with an inline record is
+--   that constructor's.
+-- - OCaml also chooses constructors and fields by type, which the tree
+--   doesn't hold. A bare one with no binding around it is taken as the only
+--   declaration of its name in the files, and refused when there are several;
+--   a use OCaml would choose by type over its nearest binding is read as the
+--   nearest, and the compiler then fails on it, never quietly.
+-- - An open of a module outside the files is taken to bind nothing of the
+--   name.
+--
+-- Refusing is better than a wrong rename. Each refusal is a line,
+-- `refused: path:line: why`, and the run then fails, changing nothing:
+-- - `from` naming no declaration (a stop), or several (each named);
+-- - a declaration inside an expression or a functor, a value bound by `as`,
+--   a module of it `include`d elsewhere, or a .ml whose .mli is not among the
+--   paths;
+-- - `to` already a name of that kind in the declaration's module (or its
+--   constructor's inline record);
+-- - a use `to` would take: a renamed use inside a nearer binding of `to`, a
+--   bare `to` the renamed declaration would become nearest to, and a bare one
+--   chosen by type while the other name has a declaration in the files;
+-- - a use the tree alone can't resolve: under an `open` whose module it
+--   doesn't name (a pattern's `M.( ... )`, an .mli's `open`), in a binding
+--   whose scope this doesn't read (`let*`, a class), chosen by type among
+--   several, qualified by a module the files don't hold when one path ends
+--   in the other (`Lib.Check.Draw_line`, or `Walk.step` through an `open`), or
+--   heading a match arm when the arms name constructors of two types;
+-- - a value used as a punned label (`f ~count`), since the label would change
+--   too; for a type, a `with type` constraint or a package type, whose names
+--   the tree doesn't give, or a locally abstract type binding either name;
+-- - a name that isn't where its node's position puts it (a comment inside
+--   `Check . Print`, a name split over lines).
+-- A punned field (`{ x }`, `{ x; _ }`) becomes `{ left = x }`, and a value
+-- punned in a record (`{ count }`) becomes `{ count = tally }`.
+--
+-- The output: each change as `path:line:column old -> new`, the column of the
+-- name's last part, between two copies of the counts; then each refusal and
+-- a failure, or, with `write=1`, each file written. A file ocaml-ast refuses
+-- fails the run before anything is planned. `self_test=1` runs
+-- SELF_TEST_CASES over `cookbook/ocaml/plants/rename_identifier/`: a line
+-- ending `(* want: <tags> *)` gives exactly those, a case's tag for each
+-- change it makes there and `refuse-<tag>` for each line it refuses, and each
+-- of REWRITES' lines reads exactly so after its case's changes.
+-- budget: steps=2000000000 arena_bytes=2000000000 output_bytes=4000000 changes=10000
+
+const SELF_TEST = arg("self_test", "") == "1"
+const PATHS = arg("paths", "")
+const KIND = arg("kind", "")
+const FROM = arg("from", "")
+const TO = arg("to", "")
+const WRITE = arg("write", "") == "1"
+const PLANTS = "cookbook:ocaml/plants/rename_identifier/"
+use("cookbook:findings.shale")
+use("cookbook:ocaml/parsed.shale")
+
+const STRUCTURE_KINDS = {structure = true, signature = true, Pmod_structure = true, Pmty_signature = true}
+const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
+const HEAD_THROUGH = {Ppat_or = true, Ppat_alias = true, Ppat_constraint = true}
+const RECORD_KINDS = {Pexp_record = true, Ppat_record = true}
+const USE_KINDS = {
+  constructor = {Pexp_construct = true, Ppat_construct = true},
+  value = {Pexp_ident = true},
+  type = {Ptyp_constr = true, Ppat_type = true},
+  field = {Pexp_field = true, Pexp_setfield = true},
+}
+-- The kinds OCaml also chooses by type.
+const BY_TYPE = {constructor = true, field = true}
+const IDENT_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_'"
+const KEYWORDS = {"and", "as", "assert", "begin", "class", "constraint", "do", "done", "downto", "else", "end", "exception", "external", "false", "for", "fun", "function", "functor", "if", "in", "include", "inherit", "initializer", "lazy", "let", "match", "method", "module", "mutable", "new", "nonrec", "object", "of", "open", "or", "private", "rec", "sig", "struct", "then", "to", "true", "try", "type", "val", "virtual", "when", "while", "with"}
+
+-- Each case of the self-test: a rename over some of the plants.
+const SELF_TEST_CASES = {
+  {tag = "ctor", kind = "constructor", from = "Check.Print", to = "Say", files = "check.ml,vm.ml,opened.ml,quiet_text.ml"},
+  {tag = "value", kind = "value", from = "Check.count_steps", to = "tally", files = "check.ml,vm.ml,opened.ml,quiet_text.ml"},
+  {tag = "type", kind = "type", from = "Check.step", to = "instr", files = "check.ml,vm.ml,opened.ml,quiet_text.ml"},
+  {tag = "field", kind = "field", from = "Check.x", to = "left", files = "check.ml,vm.ml,opened.ml,quiet_text.ml"},
+  {tag = "inline", kind = "field", from = "Check.Draw_line.x1", to = "start_x", files = "check.ml,vm.ml,opened.ml,quiet_text.ml"},
+  {tag = "taken", kind = "constructor", from = "Check.Print", to = "Printer", files = "check.ml"},
+  {tag = "capture", kind = "value", from = "Check.count_steps", to = "n", files = "check.ml"},
+  {tag = "bytype", kind = "constructor", from = "Check.Print", to = "Say", files = "check.ml,vm.ml,mixed.ml,untyped.ml"},
+  {tag = "pun", kind = "value", from = "Check.count_steps", to = "tally", files = "check.ml,punned.ml"},
+  {tag = "twice", kind = "constructor", from = "Print", to = "Say", files = "check.ml,vm.ml"},
+}
+
+-- Plant lines held to their exact text after a case's changes, the mark left out.
+const REWRITES = {
+  {tag = "ctor", before = "let local_open = Check.(Print 2)", after = "let local_open = Check.(Say 2)"},
+  {tag = "value", before = "let let_open = let open Check in count_steps [ Print 3 ]", after = "let let_open = let open Check in tally [ Print 3 ]"},
+  {tag = "value", before = "let boxed = { count_steps }", after = "let boxed = { count_steps = tally }"},
+  {tag = "type", before = "| Seq of step list", after = "| Seq of instr list"},
+  {tag = "field", before = "let make x y = { x; y }", after = "let make x y = { left = x; y }"},
+  {tag = "field", before = "let left_of { x; _ } = x", after = "let left_of { left = x; _ } = x"},
+  {tag = "field", before = "let built = { Check.x = 1; y = 2 }", after = "let built = { Check.left = 1; y = 2 }"},
+  {tag = "field", before = "type point = { mutable x : int; y : int }", after = "type point = { mutable left : int; y : int }"},
+  {tag = "inline", before = "| Draw_line { x1; _ } -> x1", after = "| Draw_line { start_x = x1; _ } -> x1"},
+}
+
+-- Text: where a name stands in a node's source.
+
+function is_ident_char(c)
+  return #c == 1 and find(IDENT_CHARS, c) ~= nil
+end
+
+function char_at(lines, line, col)
+  if line < 1 or line > #lines or col < 1 then return "" end
+  return sub(lines[line], col, col)
+end
+
+-- Whether `written` stands at (line, col) as a whole name: no name character
+-- just before it or just after it.
+function stands_at(lines, line, col, written)
+  if line < 1 or line > #lines or col < 1 then return false end
+  if sub(lines[line], col, col + #written - 1) ~= written then return false end
+  if is_ident_char(char_at(lines, line, col - 1)) then return false end
+  return not is_ident_char(char_at(lines, line, col + #written))
+end
+
+-- The column on `line` past the blanks, the characters of `skip` and the
+-- `words` that stand from `col` on.
+function past(lines, line, col, skip, words)
+  local l = lines[line]
+  local c = col
+  local moved = true
+  while moved do
+    moved = false
+    while c <= #l and (sub(l, c, c) == " " or sub(l, c, c) == "\t" or find(skip .. " ", sub(l, c, c)) ~= nil) do
+      c = c + 1
+      moved = true
+    end
+    for w in words do
+      if stands_at(lines, line, c, w) then
+        c = c + #w
+        moved = true
+      end
+    end
+  end
+  return c
+end
+
+-- The last character before (line, col) that is no blank, looking back
+-- across lines: {line, col}, line 0 when there is none.
+function before_blanks(lines, line, col)
+  local l = line
+  local c = col - 1
+  while l >= 1 do
+    while c >= 1 do
+      local ch = sub(lines[l], c, c)
+      if ch ~= " " and ch ~= "\t" and ch ~= "\r" then return {line = l, col = c} end
+      c = c - 1
+    end
+    l = l - 1
+    if l >= 1 then c = #lines[l] end
+  end
+  return {line = 0, col = 0}
+end
+
+-- Where `written` starts when it ends just before (line, col), past blanks
+-- and closing parentheses; line 0 when it isn't there.
+function ending_at(lines, line, col, written)
+  local at = before_blanks(lines, line, col)
+  while at.line > 0 and sub(lines[at.line], at.col, at.col) == ")" do at = before_blanks(lines, at.line, at.col) end
+  if at.line == 0 then return {line = 0, col = 0} end
+  local start = at.col - #written + 1
+  if stands_at(lines, at.line, start, written) then return {line = at.line, col = start} end
+  return {line = 0, col = 0}
+end
+
+-- A type declaration's name: past `type` or `and`, `nonrec` and the parameters.
+function type_name_place(lines, n, written)
+  local l = lines[n.line]
+  local c = past(lines, n.line, n.column, "", {"type", "and", "nonrec"})
+  if c <= #l and sub(l, c, c) == "(" then
+    local depth = 0
+    local closed = false
+    while c <= #l and not closed do
+      local ch = sub(l, c, c)
+      if ch == "(" then
+        depth = depth + 1
+      elseif ch == ")" then
+        depth = depth - 1
+        if depth == 0 then closed = true end
+      end
+      c = c + 1
+    end
+    if not closed then return {line = 0, col = 0} end
+  elseif c <= #l and find("'+-!", sub(l, c, c)) ~= nil then
+    while c <= #l and find("+-!", sub(l, c, c)) ~= nil do c = c + 1 end
+    if sub(l, c, c) ~= "'" then return {line = 0, col = 0} end
+    c = c + 1
+    while c <= #l and is_ident_char(sub(l, c, c)) do c = c + 1 end
+  end
+  c = past(lines, n.line, c, "", {})
+  if stands_at(lines, n.line, c, written) then return {line = n.line, col = c} end
+  return {line = 0, col = 0}
+end
+
+-- Where `written` stands in node i's text, by where the node's kind puts it:
+-- {line, col} of its start, line 0 when it isn't there.
+function name_place(f, i, written)
+  local n = f.nodes[i]
+  local lines = f.lines
+  local k = n.kind
+  if (k == "Ptyp_constr" and #n.kids > 0) or k == "Pexp_field" then return ending_at(lines, n.end_line, n.end_column, written) end
+  if k == "Pexp_setfield" then
+    local v = f.nodes[n.kids[2]]
+    local at = before_blanks(lines, v.line, v.column)
+    if at.line == 0 or sub(lines[at.line], at.col - 1, at.col) ~= "<-" then return {line = 0, col = 0} end
+    return ending_at(lines, at.line, at.col - 1, written)
+  end
+  if k == "type_declaration" then return type_name_place(lines, n, written) end
+  local skip = "("
+  local words = {}
+  if k == "constructor_declaration" then
+    skip = "|"
+  elseif k == "extension_constructor" then
+    skip = "|"
+    words = {"exception"}
+  elseif k == "label_declaration" then
+    words = {"mutable"}
+  elseif k == "value_description" then
+    words = {"val", "external"}
+  elseif k == "Ppat_type" then
+    skip = "(#"
+  end
+  local c = past(lines, n.line, n.column, skip, words)
+  if stands_at(lines, n.line, c, written) then return {line = n.line, col = c} end
+  return {line = 0, col = 0}
+end
+
+-- A record's j-th label, written `written`: {line, col, pun}, pun when the
+-- label stands for its own value or pattern (`{ x }`); line 0 when it isn't found.
+function label_place(f, rec, j, written)
+  local kid = f.nodes[f.nodes[rec].kids[j]]
+  local lines = f.lines
+  local at = before_blanks(lines, kid.line, kid.column)
+  if at.line > 0 and sub(lines[at.line], at.col, at.col) == "=" then
+    local p = ending_at(lines, at.line, at.col, written)
+    return {line = p.line, col = p.col, pun = false}
+  end
+  if find(written, ".") == nil and kid.line == kid.end_line and sub(lines[kid.line], kid.column, kid.end_column - 1) == written then
+    return {line = kid.line, col = kid.column, pun = true}
+  end
+  return {line = 0, col = 0, pun = false}
+end
+
+-- The tree: each file with its subtrees' ends and each node's module.
+
+-- A file of ocaml_tree's with, for each node, the last node of its subtree
+-- (`last`), the module it is in (`mpath`, `Check.Walk`), whether a functor is
+-- around it, and the source's lines.
+function prepared(f)
+  local nodes = f.nodes
+  local last = {}
+  for i = 1, #nodes do push(last, i) end
+  for i = #nodes, 1, -1 do
+    local ks = nodes[i].kids
+    if #ks > 0 then last[i] = last[ks[#ks]] end
+  end
+  local stem = strip_suffix(strip_suffix(basename(f.path), ".mli"), ".ml")
+  local unit = upper(sub(stem, 1, 1)) .. sub(stem, 2)
+  local mpath = {}
+  local functor = {}
+  for i = 1, #nodes do
+    local p = nodes[i].parent
+    if p == 0 then
+      push(mpath, unit)
+      push(functor, false)
+    else
+      local pk = nodes[p].kind
+      local m = mpath[p]
+      if pk == "module_binding" or pk == "module_declaration" then
+        m = m .. "." .. get(nodes[p], "name", "_")
+      elseif pk == "module_type_declaration" then
+        m = m .. ".<module type " .. get(nodes[p], "name", "_") .. ">"
+      end
+      push(mpath, m)
+      push(functor, functor[p] or pk == "Pmod_functor" or pk == "Pmty_functor")
+    end
+  end
+  return {path = f.path, nodes = nodes, last = last, unit = unit, mpath = mpath, functor = functor, lines = split(read(f.path), "\n")}
+end
+
+-- Every module the files hold, by its path: {alias, ctx}, `alias` the module
+-- it names when it is one (`module C = Check`), read from `ctx`.
+function known_modules(files)
+  local known = {}
+  for f in files do
+    known[f.unit] = {alias = "", ctx = f.unit}
+    for i = 1, #f.nodes do
+      local n = f.nodes[i]
+      if n.kind == "module_binding" or n.kind == "module_declaration" then
+        local alias = ""
+        if #n.kids > 0 and f.nodes[n.kids[1]].kind == "Pmod_ident" then alias = get(f.nodes[n.kids[1]], "name", "") end
+        known[f.mpath[i] .. "." .. get(n, "name", "_")] = {alias = alias, ctx = f.mpath[i]}
+      end
+    end
+  end
+  return known
+end
+
+-- The path of the module `parts` names from inside module `ctx`: the nearest
+-- module around it that holds the first part, then the files' own, each
+-- alias followed; "" for a module the files don't hold.
+function resolve_module(known, parts, ctx, depth)
+  if depth > 8 then return "" end
+  local around = split(ctx, ".")
+  local found = ""
+  local k = #around
+  while k >= 0 and found == "" do
+    local cand = parts[1]
+    if k > 0 then cand = join(take(around, k), ".") .. "." .. parts[1] end
+    if has_key(known, cand) then found = cand end
+    k = k - 1
+  end
+  local j = 1
+  while found ~= "" do
+    local m = known[found]
+    if m.alias ~= "" then found = resolve_module(known, split(m.alias, "."), m.ctx, depth + 1) end
+    j = j + 1
+    if found == "" or j > #parts then return found end
+    found = found .. "." .. parts[j]
+    if not has_key(known, found) then return "" end
+  end
+  return ""
+end
+
+-- Whether the parts of `path` end with `tail`'s.
+function path_ends_with(path, tail)
+  local p = split(path, ".")
+  if #tail > #p then return false end
+  for k = 0, #tail - 1 do
+    if p[#p - k] ~= tail[#tail - k] then return false end
+  end
+  return true
+end
+
+-- Whether the pattern node i is a value's declaration: the pattern of a
+-- module's `let`.
+function is_value_decl(nodes, i)
+  local a = nodes[i].parent
+  while a > 0 and is_pattern(nodes[a]) do a = nodes[a].parent end
+  return a > 0 and nodes[a].kind == "value_binding" and nodes[nodes[a].parent].kind == "Pstr_value"
+end
+
+-- The structure item node i is in, its structure, and whether an expression
+-- is anywhere around it.
+function placed(f, i)
+  local nodes = f.nodes
+  local item = 0
+  local struct = 0
+  local in_expr = false
+  local j = i
+  while nodes[j].parent > 0 do
+    local p = nodes[j].parent
+    if item == 0 and has_key(STRUCTURE_KINDS, nodes[p].kind) then
+      item = j
+      struct = p
+    end
+    if starts_with(nodes[p].kind, "Pexp_") then in_expr = true end
+    j = p
+  end
+  return {item = item, struct = struct, in_expr = in_expr}
+end
+
+-- The nearest expression around node i, or the file's node.
+function expr_holder(f, i)
+  local p = f.nodes[i].parent
+  while p > 1 and not starts_with(f.nodes[p].kind, "Pexp_") do p = f.nodes[p].parent end
+  return max(p, 1)
+end
+
+-- Every declaration in the files, by `kind:name` and by its identity (`kind:
+-- Check.Walk.name`; an inline field's, `field:Check.Draw_line.x1`): {id, kind,
+-- name, mpath, scope_path, file, node, item, struct, in_expr, functor,
+-- alias, owner, inline, rec}. `owner` is a constructor's type, an inline
+-- field's constructor. Also which module declares what (`module_has`) and
+-- which constructors have an inline record (`inline_of`).
+function indexed(files)
+  local by_name = {}
+  local by_id = {}
+  local module_has = {}
+  local inline_of = {}
+  for fi = 1, #files do
+    local f = files[fi]
+    local nodes = f.nodes
+    for i = 1, #nodes do
+      local n = nodes[i]
+      local k = n.kind
+      local kind = ""
+      if k == "constructor_declaration" or k == "extension_constructor" then
+        kind = "constructor"
+      elseif k == "type_declaration" then
+        kind = "type"
+      elseif k == "label_declaration" then
+        kind = "field"
+      elseif k == "value_description" then
+        kind = "value"
+      elseif (k == "Ppat_var" or k == "Ppat_alias") and is_value_decl(nodes, i) then
+        kind = "value"
+      end
+      if kind ~= "" then
+        local name = get(n, "name", "")
+        local at = placed(f, i)
+        local d = {kind = kind, name = name, mpath = f.mpath[i], scope_path = f.mpath[i], file = fi, node = i, item = at.item, struct = at.struct, in_expr = at.in_expr, functor = f.functor[i], alias = k == "Ppat_alias", owner = "", inline = false, rec = false}
+        local p = nodes[n.parent]
+        if kind == "constructor" then
+          if p.kind == "type_declaration" then d.owner = "type:" .. f.mpath[i] .. "." .. get(p, "name", "") else d.owner = "extension" end
+        elseif kind == "field" and p.kind == "constructor_declaration" then
+          d.inline = true
+          d.owner = "constructor:" .. f.mpath[i] .. "." .. get(p, "name", "")
+          d.scope_path = f.mpath[i] .. "." .. get(p, "name", "")
+          inline_of[d.owner] = true
+        elseif kind == "value" then
+          d.rec = at.item > 0 and get(nodes[at.item], "rec", "") == "true"
+        elseif kind == "type" then
+          d.rec = at.item == 0 or re_find(sub(f.lines[nodes[at.item].line], nodes[at.item].column), "^type\\s+nonrec\\b") == nil
+        end
+        d.id = kind .. ":" .. d.scope_path .. "." .. name
+        push_at(by_name, kind .. ":" .. name, d)
+        push_at(by_id, d.id, d)
+        if not d.inline and not d.in_expr then module_has[d.mpath .. "|" .. kind .. "|" .. name] = d.id end
+      end
+    end
+  end
+  return {by_name = by_name, by_id = by_id, module_has = module_has, inline_of = inline_of}
+end
+
+-- Each open and include in a file: {start, stop, target, unread, include,
+-- line, written}, its scope the nodes `start` to `stop`; `target` the module's
+-- path, "" for one the files don't hold; `unread` when the tree doesn't name
+-- the module (a pattern's `M.( ... )`, an .mli's `open`).
+function file_opens(known, f)
+  local opens = {}
+  local nodes = f.nodes
+  for i = 1, #nodes do
+    local n = nodes[i]
+    local k = n.kind
+    if k == "Pstr_open" or k == "Pstr_include" or k == "Psig_open" then
+      local written = ""
+      if #n.kids > 0 and nodes[n.kids[1]].kind == "Pmod_ident" then written = get(nodes[n.kids[1]], "name", "") end
+      local target = ""
+      if written ~= "" then target = resolve_module(known, split(written, "."), f.mpath[i], 0) end
+      push(opens, {start = f.last[i] + 1, stop = f.last[n.parent], target = target, unread = k == "Psig_open", include = k == "Pstr_include", line = n.line, written = written})
+    elseif k == "Pexp_open" then
+      local m = nodes[n.kids[1]]
+      local body = n.kids[#n.kids]
+      local written = ""
+      if m.kind == "Pmod_ident" then written = get(m, "name", "") end
+      local target = ""
+      if written ~= "" then target = resolve_module(known, split(written, "."), f.mpath[i], 0) end
+      push(opens, {start = body, stop = f.last[body], target = target, unread = written == "", include = false, line = n.line, written = written})
+    elseif k == "Ppat_open" then
+      push(opens, {start = i, stop = f.last[i], target = "", unread = true, include = false, line = n.line, written = ""})
+    end
+  end
+  return opens
+end
+
+-- What the files are, read once for every rename over them.
+function context(files)
+  local known = known_modules(files)
+  local opens = {}
+  for f in files do push(opens, file_opens(known, f)) end
+  return {files = files, known = known, idx = indexed(files), opens = opens, events = {}, ids = {}}
+end
+
+-- Resolution: what a use of a name binds to.
+
+-- The scope of a local binding, the pattern node i: {start, stop, unsure},
+-- the nodes it binds over; `unsure` where this doesn't read the construct.
+function binder_scope(f, i)
+  local nodes = f.nodes
+  local top = i
+  local a = nodes[i].parent
+  while a > 0 and is_pattern(nodes[a]) do
+    top = a
+    a = nodes[a].parent
+  end
+  local k = nodes[a].kind
+  if k == "value_binding" then
+    local l = nodes[a].parent
+    if nodes[l].kind == "Pexp_let" then
+      if get(nodes[l], "rec", "") == "true" then return {start = l, stop = f.last[l], unsure = false} end
+      local body = nodes[l].kids[#nodes[l].kids]
+      return {start = body, stop = f.last[body], unsure = false}
+    end
+    return {start = l, stop = f.last[l], unsure = true}
+  end
+  if k == "Pexp_fun" or k == "Pexp_for" then
+    local body = nodes[a].kids[#nodes[a].kids]
+    return {start = body, stop = f.last[body], unsure = false}
+  end
+  if has_key(MATCH_KINDS, k) then
+    local start = 0
+    local stop = 0
+    local seen = false
+    for kid in nodes[a].kids do
+      if seen then
+        if is_pattern(nodes[kid]) then break end
+        if start == 0 then start = kid end
+        stop = f.last[kid]
+      elseif kid == top then
+        seen = true
+      end
+    end
+    return {start = start, stop = stop, unsure = false}
+  end
+  return {start = a, stop = f.last[a], unsure = true}
+end
+
+-- The bindings of `name` (kind) in file fi, each with the nodes it binds over:
+-- {start, stop, id, unsure, line, what}. Built once a name.
+function events_of(ctx, fi, kind, name)
+  local key = fi .. "|" .. kind .. "|" .. name
+  if has_key(ctx.events, key) then return ctx.events[key] end
+  local f = ctx.files[fi]
+  local evs = {}
+  for d in get(ctx.idx.by_name, kind .. ":" .. name, {}) do
+    if d.file == fi and not d.inline then
+      if d.in_expr or d.item == 0 then
+        local a = expr_holder(f, d.node)
+        push(evs, {start = a, stop = f.last[a], id = d.id, unsure = true, line = f.nodes[d.node].line, what = "a declaration inside an expression"})
+      else
+        local start = f.last[d.item] + 1
+        if d.rec then start = d.item end
+        push(evs, {start = start, stop = f.last[d.struct], id = d.id, unsure = false, line = f.nodes[d.node].line, what = "the declaration"})
+      end
+    end
+  end
+  for o in ctx.opens[fi] do
+    if o.unread then
+      push(evs, {start = o.start, stop = o.stop, id = "", unsure = true, line = o.line, what = "an open whose module the tree doesn't name"})
+    elseif o.target ~= "" then
+      local id = get(ctx.idx.module_has, o.target .. "|" .. kind .. "|" .. name, "")
+      if id ~= "" then push(evs, {start = o.start, stop = o.stop, id = id, unsure = false, line = o.line, what = "the open of " .. o.written}) end
+    end
+  end
+  if kind == "value" then
+    local nodes = f.nodes
+    for i = 1, #nodes do
+      local k = nodes[i].kind
+      if (k == "Ppat_var" or k == "Ppat_alias") and get(nodes[i], "name", "") == name and not is_value_decl(nodes, i) then
+        local s = binder_scope(f, i)
+        push(evs, {start = s.start, stop = s.stop, id = "", unsure = s.unsure, line = nodes[i].line, what = "a local binding"})
+      end
+    end
+  end
+  ctx.events[key] = evs
+  return evs
+end
+
+-- The identities of the declarations named `name` (kind), each once.
+function identities(ctx, kind, name)
+  local key = kind .. ":" .. name
+  if has_key(ctx.ids, key) then return ctx.ids[key] end
+  local seen = {}
+  local got = {}
+  for d in get(ctx.idx.by_name, key, {}) do
+    if not has_key(seen, d.id) then
+      seen[d.id] = true
+      push(got, d.id)
+    end
+  end
+  ctx.ids[key] = got
+  return got
+end
+
+-- What the use at node u of file fi, written `written`, binds to: {id, how,
+-- start, line, what}. `id` is the declaration's, "" for none in the files;
+-- `how` says how it was read: `qualified`, `outside` (a module the files
+-- don't hold, `q`), `nearest` (the binding starting at node `start`),
+-- `unsure`, `by type`, `by type among several` (`ids`) or `unbound`.
+function resolved(ctx, fi, u, kind, written)
+  local f = ctx.files[fi]
+  local parts = split(written, ".")
+  local name = parts[#parts]
+  if #parts > 1 then
+    local q = take(parts, #parts - 1)
+    local target = resolve_module(ctx.known, q, f.mpath[u], 0)
+    if target == "" then return {id = "", how = "outside", q = join(q, "."), start = -1, line = 0} end
+    return {id = get(ctx.idx.module_has, target .. "|" .. kind .. "|" .. name, ""), how = "qualified", start = -1, line = 0}
+  end
+  local best = {start = -1}
+  for e in events_of(ctx, fi, kind, name) do
+    if e.start <= u and u <= e.stop and e.start > best.start then best = e end
+  end
+  if best.start >= 0 then
+    if best.unsure then return {id = "", how = "unsure", what = best.what, start = best.start, line = best.line} end
+    return {id = best.id, how = "nearest", what = best.what, start = best.start, line = best.line}
+  end
+  if has_key(BY_TYPE, kind) then
+    local ids = identities(ctx, kind, name)
+    if #ids == 1 then return {id = ids[1], how = "by type", start = -1, line = 0} end
+    if #ids > 1 then return {id = "", how = "by type among several", ids = ids, start = -1, line = 0} end
+  end
+  return {id = "", how = "unbound", start = -1, line = 0}
+end
+
+-- The module a record's labels are read in when one is qualified
+-- (`{ Check.x = 1; y }`), else "".
+function record_qualifier(nodes, rec)
+  for l in split(get(nodes[rec], "fields", ""), ",") do
+    local parts = split(l, ".")
+    if #parts > 1 then return join(take(parts, #parts - 1), ".") end
+  end
+  return ""
+end
+
+-- What a record's label `written` binds to: its constructor's inline field
+-- when the record is a constructor's inline record, else as `resolved` reads
+-- a field, in the record's qualifier's module when it has one.
+function label_resolved(ctx, fi, rec, written)
+  local nodes = ctx.files[fi].nodes
+  local p = nodes[rec].parent
+  local parts = split(written, ".")
+  if p > 0 and (nodes[p].kind == "Pexp_construct" or nodes[p].kind == "Ppat_construct") then
+    local c = resolved(ctx, fi, p, "constructor", get(nodes[p], "name", ""))
+    if c.id ~= "" and has_key(ctx.idx.inline_of, c.id) then
+      return {id = "field:" .. sub(c.id, #"constructor:" + 1) .. "." .. parts[#parts], how = "by its constructor", start = -1, line = 0}
+    end
+    if c.how == "unsure" or c.how == "by type among several" then
+      return {id = "", how = "unsure", what = "its constructor, which the tree can't resolve", start = -1, line = nodes[p].line}
+    end
+  end
+  local q = record_qualifier(nodes, rec)
+  if q ~= "" and #parts == 1 then written = q .. "." .. written end
+  return resolved(ctx, fi, rec, "field", written)
+end
+
+-- The uses of `name` (kind) in file fi: {node, written, rec, j}; `rec` the
+-- record whose j-th label it is, else 0.
+function uses_of(ctx, fi, kind, name)
+  local nodes = ctx.files[fi].nodes
+  local kinds = USE_KINDS[kind]
+  local got = {}
+  for i = 1, #nodes do
+    local n = nodes[i]
+    if has_key(kinds, n.kind) then
+      local w = get(n, "name", "")
+      local parts = split(w, ".")
+      if parts[#parts] == name then push(got, {node = i, written = w, rec = 0, j = 0}) end
+    elseif kind == "field" and has_key(RECORD_KINDS, n.kind) then
+      local j = 0
+      for w in split(get(n, "fields", ""), ",") do
+        j = j + 1
+        local parts = split(w, ".")
+        if parts[#parts] == name then push(got, {node = i, written = w, rec = i, j = j}) end
+      end
+    end
+  end
+  return got
+end
+
+-- What a use binds to, read as `written` (its own name, or another's in its place).
+function use_resolved(ctx, fi, use, kind, written)
+  if use.rec > 0 then return label_resolved(ctx, fi, use.rec, written) end
+  return resolved(ctx, fi, use.node, kind, written)
+end
+
+-- A use written as `name`'s, with its last part `other` in its place.
+function swapped(written, other)
+  local parts = split(written, ".")
+  parts[#parts] = other
+  return join(parts, ".")
+end
+
+-- The match whose arm node u heads (through or-patterns, aliases and
+-- constraints), or 0.
+function arm_match(nodes, u)
+  local p = nodes[u].parent
+  while p > 0 and has_key(HEAD_THROUGH, nodes[p].kind) do p = nodes[p].parent end
+  if p > 0 and has_key(MATCH_KINDS, nodes[p].kind) then return p end
+  return 0
+end
+
+-- The types of the constructors heading match m's arms that resolve to a
+-- declaration in the files.
+function arm_types(ctx, fi, m)
+  local nodes = ctx.files[fi].nodes
+  local todo = {}
+  for k in nodes[m].kids do
+    if is_pattern(nodes[k]) then push(todo, k) end
+  end
+  local types = {}
+  while #todo > 0 do
+    local k = pop(todo)
+    local kk = nodes[k].kind
+    if kk == "Ppat_construct" then
+      local r = resolved(ctx, fi, k, "constructor", get(nodes[k], "name", ""))
+      if r.id ~= "" then types[ctx.idx.by_id[r.id][1].owner] = true end
+    elseif kk == "Ppat_or" then
+      for c in nodes[k].kids do push(todo, c) end
+    elseif kk == "Ppat_alias" or kk == "Ppat_constraint" then
+      push(todo, nodes[k].kids[1])
+    end
+  end
+  return keys(types)
+end
+
+-- Whether the value use at node u is a record's punned field (`{ count }`).
+function value_punned(f, u, name)
+  local p = f.nodes[u].parent
+  if p == 0 or f.nodes[p].kind ~= "Pexp_record" then return false end
+  local labels = split(get(f.nodes[p], "fields", ""), ",")
+  local j = 0
+  for k in f.nodes[p].kids do
+    j = j + 1
+    if k == u then return j <= #labels and labels[j] == name and label_place(f, p, j, name).pun end
+  end
+  return false
+end
+
+function refuse(plan, path, line, why)
+  local key = path .. ":" .. line
+  if has_key(plan.refused_at, key) then return nil end
+  plan.refused_at[key] = true
+  push(plan.refusals, {path = path, line = line, why = why})
+  return nil
+end
+
+-- The plan: every change renaming the declaration `from` (kind) to `to`,
+-- {changes, refusals}, each change {path, line, col, old, new}.
+function planned(ctx, kind, from, to)
+  local plan = {changes = {}, refusals = {}, refused_at = {}}
+  local parts = split(from, ".")
+  local name = parts[#parts]
+  local q = take(parts, #parts - 1)
+  local ids = {}
+  for id in identities(ctx, kind, name) do
+    if path_ends_with(ctx.idx.by_id[id][1].scope_path, q) then push(ids, id) end
+  end
+  if #ids == 0 then fail("rename_identifier: the files declare no " .. kind .. " " .. from) end
+  if #ids > 1 then
+    for id in ids do
+      for d in ctx.idx.by_id[id] do refuse(plan, ctx.files[d.file].path, ctx.files[d.file].nodes[d.node].line, from .. " is declared more than once (" .. join(ids, ", ") .. "): name its module in from=") end
+    end
+    return plan
+  end
+  local ours = ids[1]
+  local decls = ctx.idx.by_id[ours]
+  local od = decls[1]
+  local in_paths = {}
+  for f in ctx.files do in_paths[f.path] = true end
+  for d in decls do
+    local f = ctx.files[d.file]
+    local line = f.nodes[d.node].line
+    if d.in_expr or d.item == 0 then refuse(plan, f.path, line, "the declaration is inside an expression, whose scope this doesn't read") end
+    if d.functor then refuse(plan, f.path, line, "the declaration is inside a functor, whose instances the tree doesn't name") end
+    if d.alias then refuse(plan, f.path, line, "the value is bound by an alias pattern (as)") end
+    if ends_with(f.path, ".ml") and exists(f.path .. "i") and not has_key(in_paths, f.path .. "i") then refuse(plan, f.path, line, "its interface " .. f.path .. "i is not among the paths") end
+  end
+  for d in get(ctx.idx.by_name, kind .. ":" .. to, {}) do
+    if d.scope_path == od.scope_path then refuse(plan, ctx.files[d.file].path, ctx.files[d.file].nodes[d.node].line, to .. " is already a " .. kind .. " of " .. od.scope_path .. ", declared here") end
+  end
+  for fi = 1, #ctx.files do
+    local f = ctx.files[fi]
+    for o in ctx.opens[fi] do
+      if o.include and o.target ~= "" and starts_with(od.mpath .. ".", o.target .. ".") then refuse(plan, f.path, o.line, o.written .. " is included here, so " .. from .. " is reached by another module's path too") end
+    end
+    if kind == "type" then
+      for n in f.nodes do
+        if n.kind == "Pmty_with" or n.kind == "Ptyp_package" then refuse(plan, f.path, n.line, "a with type constraint or a package type names types the tree doesn't give") end
+        if n.kind == "Pexp_newtype" then
+          local m = re_find(sub(f.lines[n.line], n.column), "type\\s+([a-z_][A-Za-z0-9_' ]*)")
+          if m ~= nil and (has_item(words(m.group), name) or has_item(words(m.group), to)) then refuse(plan, f.path, n.line, "a locally abstract type binds " .. name .. " or " .. to .. " here") end
+        end
+      end
+    end
+  end
+  for fi = 1, #ctx.files do
+    local f = ctx.files[fi]
+    for d in decls do
+      if d.file == fi then
+        local p = name_place(f, d.node, name)
+        if p.line == 0 then
+          refuse(plan, f.path, f.nodes[d.node].line, "the declaration's name isn't where its node puts it")
+        else
+          push(plan.changes, {path = f.path, line = p.line, col = p.col, old = name, new = to})
+        end
+      end
+    end
+    for use in uses_of(ctx, fi, kind, name) do
+      local line = f.nodes[use.node].line
+      local r = use_resolved(ctx, fi, use, kind, use.written)
+      local bare = find(use.written, ".") == nil
+      if r.id == ours then
+        local c = {line = 0}
+        if use.rec > 0 then
+          local p = label_place(f, use.rec, use.j, use.written)
+          if p.line > 0 and p.pun then
+            c = {line = p.line, col = p.col, old = name, new = to .. " = " .. name}
+          elseif p.line > 0 then
+            c = {line = p.line, col = p.col + #use.written - #name, old = name, new = to}
+          end
+        else
+          local p = name_place(f, use.node, use.written)
+          if p.line > 0 then c = {line = p.line, col = p.col + #use.written - #name, old = name, new = to} end
+        end
+        if c.line == 0 then
+          refuse(plan, f.path, line, "the name isn't where its node puts it (a comment or a line break inside it?)")
+        else
+          local before = char_at(f.lines, c.line, c.col - 1)
+          if kind == "value" and (before == "~" or before == "?") then
+            refuse(plan, f.path, c.line, "a punned label, " .. before .. name .. ": the label would be renamed too; write it " .. before .. name .. ":" .. name .. " first")
+          elseif kind == "value" and use.rec == 0 and value_punned(f, use.node, name) then
+            c.new = name .. " = " .. to
+          end
+          c.path = f.path
+          push(plan.changes, c)
+          if bare then
+            local rt = use_resolved(ctx, fi, use, kind, to)
+            if rt.how == "unsure" then
+              refuse(plan, f.path, line, "a binding of " .. to .. " around this use can't be read: " .. rt.what .. " (line " .. rt.line .. ")")
+            elseif rt.start >= 0 and rt.start > r.start then
+              refuse(plan, f.path, line, "renamed, this use would be taken by " .. rt.what .. " of " .. to .. " (line " .. rt.line .. ")")
+            elseif r.how == "by type" and #identities(ctx, kind, to) > 0 then
+              refuse(plan, f.path, line, "this bare use is chosen by type; renamed, it would be one of several " .. to)
+            end
+          end
+        end
+      elseif r.how == "outside" and (path_ends_with(od.mpath, split(r.q, ".")) or path_ends_with(r.q, split(od.mpath, "."))) then
+        refuse(plan, f.path, line, "qualified by " .. r.q .. ", which the files don't hold and which may be " .. od.mpath)
+      elseif r.how == "unsure" then
+        refuse(plan, f.path, line, "can't tell which " .. name .. " this is: " .. r.what .. " (line " .. r.line .. ")")
+      elseif r.how == "by type among several" and has_item(r.ids, ours) then
+        refuse(plan, f.path, line, "a bare " .. name .. " with no declaration around it: OCaml chooses it by type among " .. join(r.ids, ", "))
+      end
+      if kind == "constructor" and bare and r.id ~= "" and f.nodes[use.node].kind == "Ppat_construct" and #identities(ctx, kind, name) > 1 then
+        local m = arm_match(f.nodes, use.node)
+        if m > 0 and #arm_types(ctx, fi, m) > 1 then refuse(plan, f.path, line, "this match's arms name constructors of two types, so OCaml may choose this " .. name .. " by type") end
+      end
+    end
+    for use in uses_of(ctx, fi, kind, to) do
+      if find(use.written, ".") == nil then
+        local rt = use_resolved(ctx, fi, use, kind, use.written)
+        local rn = use_resolved(ctx, fi, use, kind, swapped(use.written, name))
+        local line = f.nodes[use.node].line
+        if rn.id == ours and rn.start > rt.start then
+          refuse(plan, f.path, line, "this " .. to .. " would become the renamed " .. from .. " (" .. rn.what .. ", line " .. rn.line .. ")")
+        elseif has_key(BY_TYPE, kind) and rt.start < 0 and rt.how ~= "by its constructor" and rt.how ~= "qualified" then
+          refuse(plan, f.path, line, "this bare " .. to .. " is chosen by type; renamed, " .. from .. " would be one of several " .. to)
+        end
+      end
+    end
+  end
+  local seen = {}
+  local kept = {}
+  for c in plan.changes do
+    local key = c.path .. ":" .. c.line .. ":" .. c.col
+    if not has_key(seen, key) then
+      seen[key] = true
+      push(kept, c)
+    end
+  end
+  sort(kept, {"path", "line", "col"})
+  plan.changes = kept
+  sort(plan.refusals, {"path", "line"})
+  return plan
+end
+
+-- A file's text with its changes made, each checked to replace what it says.
+function rewritten(source_lines, changes)
+  local out = {}
+  for l in source_lines do push(out, l) end
+  local todo = {}
+  for c in changes do push(todo, c) end
+  sort(todo, {{key = "line", desc = true}, {key = "col", desc = true}})
+  for c in todo do
+    local l = out[c.line]
+    if sub(l, c.col, c.col + #c.old - 1) ~= c.old then fail("rename_identifier: " .. c.path .. ":" .. c.line .. ":" .. c.col .. " holds no " .. c.old) end
+    out[c.line] = sub(l, 1, c.col - 1) .. c.new .. sub(l, c.col + #c.old)
+  end
+  return out
+end
+
+function change_lines(changes)
+  local got = {}
+  for c in changes do push(got, c.path .. ":" .. c.line .. ":" .. c.col .. " " .. c.old .. " -> " .. c.new) end
+  return got
+end
+
+function checked_name(kind, name, what)
+  local shape = "^[a-z_][A-Za-z0-9_']*$"
+  if kind == "constructor" then shape = "^[A-Z][A-Za-z0-9_']*$" end
+  if re_find(name, shape) == nil or has_item(KEYWORDS, name) then fail("rename_identifier: " .. what .. " " .. name .. " is no " .. kind .. "'s name") end
+  return name
+end
+
+-- The self-test: every case over its plants, each line's marks held, and
+-- each of REWRITES' lines held to its text after its case's changes.
+function self_test()
+  local plant_paths = ocaml_paths("rename_identifier", PLANTS .. "*.ml")
+  local parsed = parse_ocaml_files(plant_paths)
+  fail_if_ocaml_refused("rename_identifier", parsed.refused)
+  local by_base = {}
+  for f in parsed.files do by_base[basename(f.path)] = prepared(f) end
+  local found_at = {}
+  local checks = {}
+  local plans = {}
+  for case in SELF_TEST_CASES do
+    local files = {}
+    for b in split(case.files, ",") do push(files, by_base[b]) end
+    local plan = planned(context(files), case.kind, case.from, case.to)
+    plans[case.tag] = plan
+    if #plan.refusals > 0 then
+      push(checks, "refuse-" .. case.tag)
+      for r in plan.refusals do push_at(found_at, r.path .. ":" .. r.line, "refuse-" .. case.tag) end
+      print_findings("self_test " .. case.tag .. ": refused " .. #plan.refusals .. " lines", {})
+      for r in plan.refusals do print("  " .. r.path .. ":" .. r.line .. ": " .. r.why) end
+    else
+      push(checks, case.tag)
+      for c in plan.changes do push_at(found_at, c.path .. ":" .. c.line, case.tag) end
+      print("self_test " .. case.tag .. ": " .. #plan.changes .. " changes")
+    end
+  end
+  local held = want_mark_errors(plant_paths, found_at, checks)
+  local wrong = held.wrong
+  for rw in REWRITES do
+    local hits = 0
+    for f in parsed.files do
+      local p = by_base[basename(f.path)]
+      for n = 1, #p.lines do
+        if trim(re_replace(p.lines[n], "\\s*\\(\\* want: [^*]+ \\*\\)$", "")) == rw.before then
+          hits = hits + 1
+          local mine = {}
+          for c in plans[rw.tag].changes do
+            if c.path == p.path and c.line == n then push(mine, c) end
+          end
+          local after = trim(re_replace(rewritten(p.lines, mine)[n], "\\s*\\(\\* want: [^*]+ \\*\\)$", ""))
+          if after ~= rw.after then push(wrong, rw.tag .. ": [" .. rw.before .. "] became [" .. after .. "], want [" .. rw.after .. "]") end
+        end
+      end
+    end
+    if hits ~= 1 then push(wrong, rw.tag .. ": [" .. rw.before .. "] is on " .. hits .. " plant lines, want 1") end
+  end
+  for w in wrong do print("FAIL " .. w) end
+  if #wrong > 0 then fail("rename_identifier self_test: " .. #wrong .. " wrong") end
+  print("rename_identifier (OCaml) self_test: PASS (" .. #plant_paths .. " plants, " .. #SELF_TEST_CASES .. " cases, " .. held.marks .. " marked lines: each gives exactly its marks, no other line a change or a refusal, every case fires; " .. #REWRITES .. " rewrites exact)")
+  return nil
+end
+
+if SELF_TEST then
+  self_test()
+  return
+end
+
+if not has_key(USE_KINDS, KIND) then fail("rename_identifier: kind= is constructor, value, type or field") end
+if PATHS == "" then fail("rename_identifier: paths= names the files, comma-separated paths and globs") end
+if FROM == "" or TO == "" then fail("rename_identifier: from= names the declaration (Draw_line or Check.Draw_line) and to= the new name") end
+const from_parts = split(FROM, ".")
+checked_name(KIND, from_parts[#from_parts], "from=")
+checked_name(KIND, TO, "to=")
+if from_parts[#from_parts] == TO then fail("rename_identifier: from= and to= are the same name") end
+const paths = ocaml_paths("rename_identifier", PATHS)
+const parsed = parse_ocaml_files(paths)
+fail_if_ocaml_refused("rename_identifier", parsed.refused)
+local files = {}
+for f in parsed.files do push(files, prepared(f)) end
+const plan = planned(context(files), KIND, FROM, TO)
+local touched = {}
+for c in plan.changes do touched[c.path] = true end
+local summary = "rename_identifier (OCaml): " .. #paths .. " files; " .. KIND .. " " .. FROM .. " -> " .. TO .. ": " .. #plan.changes .. " changes in " .. count(touched) .. " files"
+if #plan.refusals > 0 then summary = summary .. "; " .. #plan.refusals .. " lines refused" end
+print_findings(summary, change_lines(plan.changes))
+if #plan.refusals > 0 then
+  for r in plan.refusals do print("refused: " .. r.path .. ":" .. r.line .. ": " .. r.why) end
+  fail("rename_identifier: refused " .. #plan.refusals .. " lines (named above); nothing was written")
+end
+if not WRITE then
+  print("dry run: nothing written; write=1 makes these changes")
+  return
+end
+for f in files do
+  local mine = {}
+  for c in plan.changes do
+    if c.path == f.path then push(mine, c) end
+  end
+  if #mine > 0 then
+    replace(f.path, join(rewritten(f.lines, mine), "\n"))
+    print("wrote " .. f.path .. ": " .. #mine .. " changes")
+  end
+end

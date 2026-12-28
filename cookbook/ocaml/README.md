@@ -30,6 +30,15 @@ findings.
   with `also=`, a lint failing on each match that names the constructor
   and not the other.
 
+## Renames
+
+- [rename_identifier.shale](rename_identifier.shale): renames one
+  constructor, value, type or record field by its exact name, with its uses
+  across the files, at the parser's positions. With no types in the tree,
+  each use is read by OCaml's scoping over the files' declarations, and a
+  use it can't resolve is refused, never guessed. A dry run prints each
+  change as `path:line:column old -> new`; `write=1` makes them.
+
 ## Plants
 
 Each recipe's plants are in `plants/<recipe>/`: small `.ml` files that
@@ -41,5 +50,14 @@ with a mark:
 and one that must give two, `(* want: arm a, unpaired *)`. The self-test
 holds every marked line to exactly its marks, every unmarked line to none,
 a `quiet_*.ml` plant to no mark, and each check to firing on some plant,
-as the Go recipes' plants are held (`cookbook/go/README.md`, "Plants"). No
-gate runs a self-test: whoever changes a recipe runs its `self_test=1`.
+as the Go recipes' plants are held (`cookbook/go/README.md`, "Plants"). A
+rename's tags are its self-test cases' names. No gate runs a self-test:
+whoever changes a recipe runs its `self_test=1`.
+
+## Libraries
+
+- [parsed.shale](parsed.shale): the files a `paths=` names, their trees and
+  the files ocaml-ast refused, a node's source, and the self-test's reading
+  of the want marks.
+- The recipes print with [findings.shale](../findings.shale)'s
+  `print_findings`, which the whole cookbook shares.

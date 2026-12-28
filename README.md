@@ -308,7 +308,7 @@ agent's workloads and the build's time, one TSV a run
   functions.
 - [cookbook/ocaml/README.md](cookbook/ocaml/README.md): queries over an
   OCaml tree, from the compiler's own parser: the match arms naming a
-  constructor.
+  constructor, and a rename of one name and its uses.
 - [docs/designs/DESIGN-shale-stream.md](docs/designs/DESIGN-shale-stream.md):
   a background run's output streamed as it runs; proposed, parked.
 

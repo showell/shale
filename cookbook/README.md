@@ -419,6 +419,10 @@ since that tier builds no Roc.
 - `ocaml/find_match_arms.shale`: finds every match arm naming a constructor;
   with `also=`, fails on each match naming it but not the other.
   `shale cookbook:ocaml/find_match_arms.shale paths=src/check.ml constructor=Print also=Draw_line`
+- `ocaml/rename_identifier.shale`: renames one constructor, value, type or
+  field, its uses found by OCaml's scoping over the parser's positions, and
+  refuses what the tree can't resolve; a dry run unless `write=1`.
+  `shale cookbook:ocaml/rename_identifier.shale paths=src/check.ml kind=constructor from=Check.Draw_line to=Line_step`
 
 ## zig/: Zig code ([README](zig/README.md))
 
