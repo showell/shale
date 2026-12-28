@@ -2,8 +2,7 @@
 
 **In a hurry? [SHALE-QUICK.md](SHALE-QUICK.md)** is the short version, enough to start; this is the full reference.
 
-**Shale was made for a site's own data on bare metal, and what it does
-there to stay safe is what an agent wants on Linux too:**
+**What Shale does to stay safe is what an agent wants:**
 
 - **Every run is bounded.** Its steps, its reads, its changes and **what
   it prints** each have a budget (`--budget NAME=N` sets one; a script
@@ -93,9 +92,7 @@ stage: a book outlives a deleted cache, and two worktrees share one.
 program starts.
 
 **On the box, a budget of steps, reads or bytes is not sacred.** A time
-budget is. Those are there for Shale on
-bare metal, where a runaway script takes a site's server down, and there
-they hold. A refactoring or lint tool on the box (the cookbook's recipes, a
+budget is. A refactoring or lint tool on the box (the cookbook's recipes, a
 one-off hunt or rewrite) may raise steps, reads and read bytes as far as its
 job needs: a stop on one says how big the job is, not that it is wrong.
 So may `call_depth` (64 unset), for a recursion over a deep tree. What still binds is
@@ -205,8 +202,7 @@ any other key). **Already there, and still rewritten:** `drop(l, n)`,
 `mkdir`, which makes the parents. The
 whole language is [`SHALE.md`](SHALE.md).
 
-**On Linux, the Linux prelude** (`c/preludes/linux.shale`; metal
-has none of it):
+**The Linux prelude** (`c/preludes/linux.shale`):
 - **Programs:** `run(argv, opts)` runs one and gives `{argv, code, ended,
   ms, cpu_ms, out, ...}`. `timeout_ms` and a keep, `head` or `tail` (lines)
   or `whole` (bytes), are required (unless `stdout_secret`); the rest are
@@ -1350,7 +1346,7 @@ exactly:
 - **a launch:** `[cd DIR && ]shale` (DIR `~/showell_repos`, a folder below
   it, or a mount's folder), or by an absolute path, the `shale` installed
   beside the gate, then any of `--verbose`, `--undo-on-stop`,
-  `--args-stdin`, `--budget NAME=N`, `--help`, `--version`, and plain words (a FILE, `mount:path` included, and
+  `--args-stdin`, `--check`, `--budget NAME=N`, `--help`, `--version`, and plain words (a FILE, `mount:path` included, and
   `NAME=VALUE`s), every word plain (no quotes, `$`, backticks, `\`, a tab,
   or `;|&<>()*?`; `-e` and `--root` are refused), optionally ending
   `<<'TAG'` (TAG `[A-Z_]+`), with the script below and a last line `TAG`
@@ -1450,7 +1446,7 @@ Edit and Write; where it should, a narrower list keeps it:
   cost is bounded before it runs, and the match is the one a backtracker
   would find, loops whose turn can take nothing among them.
 - **A file is read whole by `grep` and `edit`**, at most the call-bytes cap
-  (64 MiB under `shale`, `--budget call_bytes=N`; 1 MiB on a site): a
+  (64 MiB under `shale`, `--budget call_bytes=N`): a
   bigger one goes through `read_lines` a part at a time.
 - **Step budgets are real.** A walk of a large tree, or a script that loops
   over every line in Shale rather than in a builtin, runs out of the

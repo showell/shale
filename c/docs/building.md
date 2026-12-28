@@ -1,10 +1,9 @@
 # Building C Shale: the ladder
 
-This file says how C Shale is compiled, during the port and after it, and
-why each build exists. Two priorities set its shape. During the port, the
-C must build for Linux x86-64 quickly. After the cut-over from Zig, the
-runtime must be fast on the work that matters: cross-file greps, hunts and
-edit sweeps.
+This file says how C Shale is compiled, and why each build exists. Two
+priorities set its shape: the C must build for Linux x86-64 quickly, and
+the runtime must be fast on the work that matters: cross-file greps, hunts
+and edit sweeps.
 
 ## The compilers
 
@@ -27,14 +26,14 @@ both ends: TCC compiles the whole program at once, and GCC sees every
 function at once, so it inlines across modules as link-time optimization
 would.
 
-## During the port
+## The tiers
 
 `shale c/build.shale` is the fast tier; `shale c/build.shale full=1` adds
 the rest. Run the fast tier on every edit. Run the full tier before a
 merge, and defer it while you're about 90% sure it has nothing new to say.
 A change to a prelude or to docs/SHALE-AGENTS.md always has something new
 to say: the goldens freeze prelude line numbers in their stop messages and
-each docs example's line, so run `shale tests/golden.shale` before pushing
+each docs example's text, so run `shale tests/golden.shale` before pushing
 one.
 
 **The full tier on GitHub.** `.github/workflows/c-full.yml` runs `shale
@@ -91,9 +90,9 @@ the cookbook's self-tests (Steve, 2026-12-20): the language is settled, so
 the cookbook's gate is its `--check`, and whoever changes a recipe runs its
 `self_test=1`.
 
-No test runs at `-O2` during the port (Steve, 2026-11-17): the
-optimizer's value then is its warnings, and the sanitizers at `-O0` are
-where the real bugs show up.
+No unit test runs at `-O2` (Steve, 2026-11-17): the tests are compiled
+there for the optimizer's warnings, and the sanitizers at `-O0` are where
+the real bugs show up. The golden tests run under the `-O2` binary.
 
 **A plant is a one-time proof** (Steve, 2026-11-17: "We don't want
 overkill on plants... don't want to pay too much in future builds"). Once
@@ -178,28 +177,26 @@ reads the refusal) inside an `attempt` (the driver's `FALLBACK_CAUGHT`).
 
 When the full tier passes 150 seconds of wall time on an idle box, stop
 and propose ways to cut it, ranked by what they'd save, before adding more
-to it. (The line was 90 s until 2026-11-17, when the idle tier measured
-135 s.)
+to it.
 
-## After the cut-over
+## Faster release builds
 
-Each step is measured with `bench/baseline.shale` against the last C
-baseline (`bench/baselines/`), and taken only if it pays.
+The release build is GCC `-O2`, as one translation unit. Each step past it
+is measured with `bench/baseline.shale` against the last C baseline
+(`bench/baselines/`), and taken only if it pays.
 
-1. **GCC `-O2`, as one translation unit:** the default release build.
-2. **A baseline CPU, chosen once:** `-march=x86-64-v2` or `-v3`, for the
+1. **A baseline CPU, chosen once:** `-march=x86-64-v2` or `-v3`, for the
    byte scanning that dominates greps. Measure both.
-3. **Profile-guided optimization:** build once instrumented
+2. **Profile-guided optimization:** build once instrumented
    (`-fprofile-generate`), run the baseline harness's workloads, and
    rebuild with the profile (`-fprofile-use`). It typically buys 10 to 30%
    for an interpreter, with no code change.
-4. **Hot spots by hand, last, and only where `perf` points:** the list in
-   `after-cutover.md`.
+3. **Hot spots by hand, last, and only where `perf` points.**
 
 TCC stays the development compiler for editing Shale's C. Coverage may move
-to `gcc --coverage` then, if its counts mean what linecov's do.
+to `gcc --coverage`, if its counts mean what linecov's do.
 
-## Installing: the cut-over
+## Installing
 
 `shale c/install.shale` puts the C binary on PATH, and the C gate beside
 it. It runs the fast tier, builds `c/out/release/shale` through the
@@ -258,9 +255,9 @@ that one on PATH, as it requires.
 
 | Build | Compiler | When |
 |---|---|---|
-| Fast tier | TCC | every edit, during the port and after |
+| Fast tier | TCC | every edit |
 | Safety net | GCC `-O0`, ASan and UBSan | before a merge |
 | Warnings | GCC `-O2 -Werror`, run nowhere | before a merge |
 | Judged binary | GCC `-O2` | the golden tests in the full tier |
-| Release | GCC `-O2`, a chosen `-march`, then profile-guided | after the cut-over |
+| Release | GCC `-O2`; a chosen `-march`, then profile-guided, if they pay | every install |
 | Playground | Clang to wasm | later, a tiebreaker |

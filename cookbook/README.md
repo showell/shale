@@ -165,6 +165,9 @@ A door launched at the top level is the one that reads its secret: a nested
 - `folder_names.shale` (library): when a text names a folder, as a name
   standing alone.
   `use("cookbook:folder_names.shale")`
+- `golden_sections.shale` (library): a ported recipe's goldens file read
+  into its sections, for its `check_goldens.shale`.
+  `use("cookbook:golden_sections.shale")`
 - `print_lane_scratch.shale`: prints a lane's scratch folder,
   `build:scratch/<lane>/`, and its `review/` and `fixes/` subfolders, Shale
   path and folder on disk, so a brief gets its paths from it.
@@ -423,6 +426,9 @@ since that tier builds no Roc.
   field, its uses found by OCaml's scoping over the parser's positions, and
   refuses what the tree can't resolve; a dry run unless `write=1`.
   `shale cookbook:ocaml/rename_identifier.shale paths=src/check.ml kind=constructor from=Check.Draw_line to=Line_step`
+- `ocaml/parsed.shale` (library): the files `ocaml_tree` parses, the ones it
+  refused, a node's source text and the plants' self-test.
+  `use("cookbook:ocaml/parsed.shale")`
 
 ## zig/: Zig code ([README](zig/README.md))
 

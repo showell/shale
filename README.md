@@ -235,8 +235,8 @@ end
 
 `word` matches whole words only (`fetchUserName` is left), but in strings
 and comments too: read the summary, then `git diff`. `glob("**/*.ts")`
-enters `node_modules`; `walk_all` with `skip` passes it by. The `zig/` and
-`roc/` cookbooks are for those languages only.
+enters `node_modules`; `walk_all` with `skip` passes it by. The `zig/`, `zig17/`,
+`roc/`, `go/` and `ocaml/` cookbooks are for those languages only.
 
 ## Where to go next
 
@@ -249,7 +249,8 @@ enters `node_modules`; `walk_all` with `skip` passes it by. The `zig/` and
   Linux prelude (`run`, jobs, git, http) and the traps.
 - **[cookbook/](cookbook/README.md)**, recipes to run or copy, one line
   each in its README, `look.shale` first. Hunts over a Zig, Roc or Go tree
-  are in its `zig/`, `roc/` and `go/` folders.
+  are in its `zig/`, `roc/`, `go/` and `ocaml/` folders, and Zig's
+  0.16-to-0.17 upgrade in `zig17/`.
 - **[The tutorial](https://lynrummy.com/shale/tutorial.html)**: lessons
   that run in the browser, the language from the start (Zig Shale's
   browser build, `legacy_zig/web/`).
@@ -287,12 +288,13 @@ agent's workloads and the build's time, one TSV a run
   Linux.
 - [docs/SHALE-WANTS.md](docs/SHALE-WANTS.md): the ledger of what Claude
   reached past Shale for.
-- [docs/PORTING.md](docs/PORTING.md): which modules are bound to Linux,
-  and what a port to another kernel would replace.
-- [docs/C-SEAMS.md](docs/C-SEAMS.md): the C port's shared design, its values,
+- [docs/PORTING.md](docs/PORTING.md): which of Zig Shale's host modules
+  were bound to Linux, and what a port to another kernel would replace
+  (c/host ports them seam for seam).
+- [docs/C-SEAMS.md](docs/C-SEAMS.md): the C's shared design, its values,
   the arena's fidelity, the VM and the host's seams.
 - [c/docs/building.md](c/docs/building.md): how the C is compiled, with TCC,
-  GCC and its sanitizers, during the port and after it.
+  GCC and its sanitizers.
 - [zig-ast](https://github.com/showell/zig-ast): the program behind the
   Zig builtins, and the wire C Shale speaks to it (its wire.zig).
 - [legacy_zig/README.md](legacy_zig/README.md): Zig Shale, the first
@@ -309,8 +311,9 @@ agent's workloads and the build's time, one TSV a run
 - [cookbook/ocaml/README.md](cookbook/ocaml/README.md): queries over an
   OCaml tree, from the compiler's own parser: the match arms naming a
   constructor, and a rename of one name and its uses.
-- [docs/designs/DESIGN-shale-stream.md](docs/designs/DESIGN-shale-stream.md):
-  a background run's output streamed as it runs; proposed, parked.
+- [cookbook/zig17/README.md](cookbook/zig17/README.md): recipes for
+  moving Zig code from 0.16 to 0.17, kept as the shape of the next
+  upgrade.
 
 ## Lineage
 

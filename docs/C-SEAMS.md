@@ -1,14 +1,13 @@
-# The C port's seams
+# The C's seams
 
-Shale was rewritten in C (Steve, 2026-11-17). The language is frozen byte
-for byte, and the golden tests (`tests/golden.shale`), frozen from the Zig's
-output, are its one judge. This page is the design
-the agents porting it share: how the C represents a run, and where it meets
-what is outside it. It holds no code. The C's style and its foundation (the
-arena, `Str`, `vec`, `map`, err.h) are in c/docs/style.md and c/foundation,
-and how the C is compiled is in c/docs/building.md.
+The golden tests (`tests/golden.shale`) are the one judge of the C's
+behaviour. This page is the design the agents working on the C share: how
+it represents a run, and where it meets what is outside it. It holds no
+code. The C's style and its foundation (the arena, `Str`, `vec`, `map`,
+err.h) are in c/docs/style.md and c/foundation, and how the C is compiled
+is in c/docs/building.md.
 
-**What the port must match** is the golden tests (`tests/golden/`): every
+**What the C must match** is the golden tests (`tests/golden/`): every
 input's output, report, stop and exit code, the record of every stop's
 text. Since 2026-11-18 (Steve) the C's words may improve on the Zig's.
 Where this page and the goldens disagree, the goldens win.
@@ -38,9 +37,9 @@ Where this page and the goldens disagree, the goldens win.
 
 ## Fidelity: what the arena may change
 
-Steve decided on 2026-11-17 that **arena byte counts are outside what the
-goldens hold exactly.** Only 4 of the 1,024 inputs the port was judged on observe them,
-so mirroring Zig's layouts would buy little: the C lays out its values,
+**Arena byte counts are outside what the goldens hold exactly** (Steve,
+2026-11-17). Few inputs observe them, so mirroring Zig's layouts would buy
+little: the C lays out its values,
 tables, frames, ops and tree for itself, with no `_Static_assert` against a
 Zig size and no Zig probe of them.
 
@@ -106,12 +105,12 @@ Zig size and no Zig probe of them.
   Zig's does. Zig's error names that reach a message (`FileNotFound`,
   `AccessDenied`, ...) come from one table mapping errno to Zig's name.
 
-## Before `attempt` and yield are ported
+## Pointers a growth frees
 
 The foundation's containers hand out pointers that a growth frees (the
-`DRAGON:` at arena.h's `arena_free`). Nothing in the C holds a
-caller to drop them in time, so these tests are written, under ASan, before
-`attempt` and yield are ported, and fail on a read of freed memory:
+DRAGON at arena.h's `arena_free`). Nothing in the C holds a caller to drop
+them in time, and a read of freed memory shows only under ASan, in the
+full tier. The places it can bite:
 
 - a map key made in a buffer that later grows, or in an arena span later
   reset, then looked up (map.h's keys are held by pointer);
@@ -144,8 +143,7 @@ instead.
 
 ## The host interface
 
-The core makes no system call. What zig-webbox and the Linux host give
-today, the C gives as one set of calls and two vtables of function
+The core makes no system call. The C's host is one set of calls and two vtables of function
 pointers, each returning `Status` (the calls, a `FileSystemErr`) and leaving
 its error's Zig name for the message:
 
@@ -192,11 +190,12 @@ its error's Zig name for the message:
 
 ## The browser's host, as a tiebreaker
 
-The playground runs the core over an in-memory tree, with no `Host` at all
-(`legacy_zig/src/shale_wasm.zig`, `legacy_zig/src/wasm_io.zig`). **The C core builds to wasm with
-an in-memory file_system.c and no `Host`**, so whatever the browser cannot have
+Zig Shale's playground runs its core over an in-memory tree, with no
+`Host` at all (`legacy_zig/src/shale_wasm.zig`, `legacy_zig/src/wasm_io.zig`).
+**A C build to wasm, with an in-memory file_system.c and no `Host`,** is
+later (c/docs/building.md); until then, whatever the browser could not have
 stays out of the core: a question of where a piece goes is settled by
-whether the playground needs it.
+whether a playground would need it.
 
 ## The external tools
 
@@ -213,3 +212,21 @@ The parsers Shale reads code with are programs, not part of the C:
   program**; the protocol's one home is `zig-ast/wire.zig` (its repo's), and the C
   follows it, never a copy of it here.
 - `shale_tokens` stays the host's, since it is Shale's own lexer.
+
+## What new power may come as
+
+Steve set these on 2026-11-17:
+
+- **No foreign-function interface in the language.** A script that can
+  call arbitrary C escapes every budget, mount and secret rule. New power
+  arrives as reviewed builtins.
+- **Restraint with dependencies.** A small single-file library may be
+  vendored on purpose and named in one place. A large one has to beat a
+  spawned process in the baseline (bench/) first.
+- **A builtin's budget may rest on an outside proof.** Where a library is
+  known to run in linear time in its input, the builtin charges a budget
+  computed from the input's size, rather than counting steps inside the
+  library.
+- **An in-process builtin respects mounts and the secrets rule by hand,**
+  which `run` gets free at the process boundary. Its tests plant a secret
+  path to prove it.

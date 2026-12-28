@@ -1,16 +1,15 @@
 # Shale
 
-**Shale is a small language for a site's own data.** You use it to look
-through the store and print what you find, then write a script that
-changes things. It looks like Lua, with smaller semantics of its own. Every
-effect goes through webbox's `store`, so a script does the same on Linux
-and on bare metal. Every run stays inside its budgets.
+**Shale is a small scripting language that AI coding agents write and run
+in place of bash and Python scripts.** It looks like Lua, with smaller
+semantics of its own. A script reads and writes only the folders it is
+given, every program it starts has a timeout, and every run stays inside
+its budgets.
 
 A script **just runs.** Its effects happen as it goes. A run that stops
-keeps what it already did, and its effects log says what that was (always
-in the route's reply; with `--verbose` on the runner). There is no
-rollback by default: on Linux, git is the undo, and `shale
---undo-on-stop` puts back the paths a stopped run changed.
+keeps what it already did, and its effects log says what that was (with
+`--verbose`). There is no rollback by default: git is the undo, and
+`shale --undo-on-stop` puts back the paths a stopped run changed.
 
 **For an agent using Shale on a code checkout** in place of a shell,
 Python, sed or awk: [`SHALE-AGENTS.md`](SHALE-AGENTS.md). The code is C,
@@ -42,27 +41,22 @@ The usual traps, each with what avoids it:
 6. **A line is not 200 bytes.** `read(p, f, 200)` cuts a long line;
    `line_at(p, offset)` gives the whole line around an offset, and
    `read_lines` whole lines a part at a time.
-7. **Look before you change.** On Linux, work in a git checkout, so a
-   run's changes can be seen (`git diff`) and taken back; `edit` says what
-   it changes before it writes (a one-line summary, the whole diff with
-   `--verbose`). On metal there is no undo: rehearse a script on
-   a copy of the data first.
+7. **Look before you change.** Work in a git checkout, so a run's changes
+   can be seen (`git diff`) and taken back; `edit` says what it changes
+   before it writes (a one-line summary, the whole diff with `--verbose`).
 
-**Where it runs, and what it may do there:**
-
-| where | modes | its budgets |
-|---|---|---|
-| lynrummy.com (`POST /admin/script`, angry-gopher's `admin_script`) | atomic (changes, holds the turn); background (reads only, in slices) | atomic: 2,000,000 steps, 500 reads, 16 MiB read, 100 changes, 8 MiB arena; background: the same but 10,000 reads |
-| Dog Park, retired 2026-11-16 (`POST /admin/script`, its src/play/shale.zig) | background only: an atomic run is refused | 50,000,000 steps, 10,000 reads, 256 MiB read, no changes, 8 MiB arena |
-| an installed suite (`legacy_zig/src/shale_suite.zig`) | background, on a schedule | the application's background budgets, its output at most 64 KiB |
-| Linux, `shale` | atomic | Shale's defaults (the budgets' table), each settable with `--budget NAME=N` |
+**It runs as `shale`, on Linux,** under Shale's default budgets (the
+budgets' table), each settable with `--budget NAME=N`.
 
 ## A first script, step by step
 
-Every block of Shale on this page runs as a test, on a store shaped like
-angry-gopher's (the site examples' below), at `now()` = 2026-10-14. What it
-prints is in the box after it, exactly; a block that stops instead ends
-with `-- stops:` and the stop's class.
+Every block of Shale on this page is a golden case
+([tests/harness/README.md](../tests/harness/README.md)): the goldens hold
+what the C prints for it, run in an empty folder. The output boxes below
+are what Zig Shale's doc tests printed on a store shaped like
+angry-gopher's chat (`legacy_zig/README.md`, "Zig-only docs"), and
+nothing checks them now. A block that stops ends with `-- stops:` and the
+stop's class.
 
 **Look before you change.** List what is at the root:
 
@@ -168,24 +162,6 @@ Three things a first script needs to know, each said again below:
 - **A big file is read or scanned in parts:** one call brings at most a
   megabyte. The prelude's `walk_all`, `count_all` and `find_next` do the
   parts for you (The prelude).
-
-## What a run may do: atomic or background
-
-The host chooses, not the script; a signed request names it
-(`mode=background`, or none for atomic):
-
-| | atomic | background |
-|---|---|---|
-| when it runs | whole, inside one request, holding the site's other requests up | in slices between requests: a slice ends after any store call or a number of steps |
-| may change the store | yes | **no**: `replace`, `append`, `edit`, `mkdir`, `remove` and `remove_tree` stop it, an `argument` error naming `atomic` |
-| its budgets on the live sites | the site's own, small (the table above) | the background's, larger (the table above) |
-
-- **The runner** (`shale`, below) runs atomic.
-- A script can ask what is left with `budget()`, but not which mode it is
-  in: write a script that changes nothing when it may run either way.
-- A background run's walk passes over a file or folder that vanished
-  between its listing and its look, where an atomic run's stops with
-  `store`: requests change the store between a background run's slices.
 
 ## The language
 
@@ -401,7 +377,7 @@ was in. The classes are:
 | `file_system` | a file system call failed (it names the path) |
 | `budget` | a budget ran out (it names which) |
 | `fail` | the script's own: `fail(msg)`, its message as given |
-| `host` | `host(name, ...)` where the host has no such call (metal has none) |
+| `host` | `host(name, ...)` where the host has no such call |
 
 **How a stop reads,** on the runner and in the route's reply:
 
@@ -588,8 +564,8 @@ change_bytes` past those budgets.
 | `count_in(p, s[, offset[, n]])` | `s`'s occurrences in a file or a range | `argument` for "" or past the cap; `file_system` |
 | `find_in(p, s[, offset[, n]])` | the first `s`'s 0-based offset, or nil | as `count_in` |
 | `walk(p[, opts])` | the entries under `p`, a part at a time | `argument` for an unknown option or a bad `after`; `file_system` |
-| `replace(p, s)`, `append(p, s)` | a file written whole, or added to | `file_system`; in a background run, `argument` |
-| `mkdir(p)`, `remove(p)`, `remove_tree(p)` | a folder made, with its parents; a file or a tree removed | `file_system` (`remove` and `remove_tree` of a missing path too, `remove` of a folder too); in a background run, `argument` |
+| `replace(p, s)`, `append(p, s)` | a file written whole, or added to | `file_system` |
+| `mkdir(p)`, `remove(p)`, `remove_tree(p)` | a folder made, with its parents; a file or a tree removed | `file_system` (`remove` and `remove_tree` of a missing path too, `remove` of a folder too) |
 | `split(s, sep)`, `lines(s)`, `words(s)` | lists of strings | `argument` for `sep` = "" |
 | `join(l, sep)` | one string | `type` for an item not a string or integer |
 | `starts_with`, `ends_with`, `contains` `(s, t)` | booleans | |
@@ -625,7 +601,7 @@ change_bytes` past those budgets.
 | `keys(m)`, `has_key(m, k)`, `count(t)` | a list; a boolean; an integer | |
 | `get(t, k[, default])` | `t[k]`, or `default` where there is none | `type` for a key of the wrong kind |
 | `now()`, `budget()`, `call_bytes()` | the host's time; what is left; what one call may bring | |
-| `host(name, ...)` | what the host's call gives ("On Linux: behind the seam") | `host` where the host has no such call: metal has none |
+| `host(name, ...)` | what the host's call gives ("On Linux: behind the seam") | `host` where the host has no such call |
 | `print(...)` | nil | `type` for a map holding a table, an empty table, a table beside other arguments, or a list holding anything but strings |
 | `yield()` | nil | |
 | `arg(name[, default])` | the run's value by that name, or `default` | `argument` for a value not of an integer or boolean default's kind |
@@ -639,12 +615,12 @@ change_bytes` past those budgets.
 | builtin | gives | costs | errors |
 |---|---|---|---|
 | `ls(p)` | the names in a folder, sorted | a read; a step an entry, and the sort | `file_system`: missing, or not a folder |
-| `stat(p)` | `{size, kind, modified}`. `kind` is `"file"`, `"directory"` or `"other"`. `modified` is in seconds since 1970, as the host keeps it: metal's FAT to 2 s, and 0 where it keeps none | a read | `file_system` |
+| `stat(p)` | `{size, kind, modified}`. `kind` is `"file"`, `"directory"` or `"other"`. `modified` is in seconds since 1970, as the file system keeps it | a read | `file_system` |
 | `exists(p)` | whether anything is there | a read | `file_system`, only for a failure other than absence |
 | `is_dir(p)` | whether a folder is there | a read | `file_system` |
 | `read(p)` | the whole file | a read; each byte a read byte, and a step for 16 | `argument` for a file over the call-bytes cap (1 MiB): read it in parts; `budget read_bytes` when the file is longer than what is left; `file_system` |
 | `read_or(p, default)` | the whole file, or `default` when nothing is at `p` | one read: where `exists` then `read` was two; its bytes as `read`'s | as `read`; a folder is `file_system` |
-| `read(p, offset[, n])` | `n` bytes from byte `offset`, or to the end; fewer where the file ends, and "" from its end or past it. **Offsets are 0-based**, as the site's sidecars count them | a read; only those bytes | `argument` for a negative offset or count, or for more than the call-bytes cap; `file_system` for a folder or a missing file |
+| `read(p, offset[, n])` | `n` bytes from byte `offset`, or to the end; fewer where the file ends, and "" from its end or past it. **Offsets are 0-based** | a read; only those bytes | `argument` for a negative offset or count, or for more than the call-bytes cap; `file_system` for a folder or a missing file |
 | `read_lines(p[, offset[, n]])` | `{lines, next, done}`: the whole lines from byte `offset` (0 unset), at least `n` bytes (64 KiB unset) and on to the end of the line it stops in, so no line is cut; `lines` as `lines` splits them; `next` where the next part starts; `done` whether that is the file's end. `offset` is a line's start, as `next` is | a read; the part's bytes, then 512 bytes at a time past it to the last line's end, all of it at most the call-bytes cap; a step a byte of the part | `argument` for a negative offset, `n` under 1 or past the cap, or a line longer than the cap; `file_system` |
 | `grep(p, s)` | the lines of the file holding `s`, a literal, as `{line, text}`, `line` 1-based, in order, a line once however often it holds `s` | a read; the file whole, a step for 16 bytes, and each line kept a step a byte. At most the call-bytes cap: a bigger file goes through `read_lines` | `argument` for `s` empty or a file past the cap; `file_system` |
 | `edit(p, old, new[, {all, word}])` | the number of occurrences of `old` replaced by `new`; **the change's diff is printed first** (unified: `--- a/p`, `+++ b/p`, a hunk for the lines each occurrence is on). `old` must be in the file once, unless `all`; `word` takes only whole words (no letter, digit or `_` either side). Logged as `edit`. **Where the host says `summary`** (`Options.diffs`; the Linux CLI unless `--verbose`), the diff is one line, `edit p: N hunks, -O +N lines`, printed where the diff is, before the change budgets are checked; the hunk walk is charged as in full, and only the writes' charge goes. **`edit(p, {{old = ..., new = ...[, all = true][, word = true]}, ...})`**, its list form: at most 64 edits a call, in sequence, each to the file as the one before left it, each held to the rules above; one diff, from the file as it was to the file as the last edit left it; one write. An edit that fails stops the run with nothing printed and nothing written, and its error says which edit it was | a read, the file whole (at most the call-bytes cap), a step for 16 bytes, each edit; then `replace`'s change | `argument` for `old` empty, not there, or there more than once without `all`, and for an edit with no `old` or `new` or another key; `type` for an edit not a map; as `read` and `replace` |
@@ -652,7 +628,7 @@ change_bytes` past those budgets.
 | `count_lines(p[, offset[, n]])` | the lines in a file, as `#lines(read(p))` counts them. **Of a range**, `n` bytes from `offset` (or to the end), the newlines in it and, if it reaches the end, a last line without one: the parts' counts add up to the whole's | a read; each byte a read byte, and a step for 16; a step a line; one buffer of 128 KiB for every scan of the run, whatever the file's size, the needle's length and however many files | `argument` for a range (the whole file, without one) over the call-bytes cap (1 MiB): scan it in parts; `file_system` |
 | `count_in(p, s[, offset[, n]])` | how many times `s` occurs, none overlapping; of a range, the matches that start in it, each read to its end (at most `#s - 1` bytes past the range). The parts add up to the whole's unless a match that runs past a part's end overlaps one the next part counts, which only a needle that overlaps itself (`aa`) can do | as `count_lines`, and a step for each match, or first byte of one, it stops at | `argument` for "" or a needle over 64 KiB, or as `count_lines` |
 | `find_in(p, s[, offset[, n]])` | the 0-based offset of the first `s`, a `read` offset, or nil; of a range, the first that starts in it, so a file found in parts gives what the whole file's would | as `count_in`, stopping at the first | as `count_in` |
-| `walk(p[, opts])` | every entry under `p`, depth first, each folder's names sorted and a folder before what it holds, as `{path, size, kind, modified}`, `path` from the root. A folder's size is 0. A symlink is `"other"` (size and `modified` 0) and is never entered | **a read a folder listed and an entry stat'ed** (each a store call, a disk command on metal); a step an entry and each path's bytes. **At most `call_entries` (256) entries a call**: with more to come, the list ends with `{path, kind = "more"}`, and `walk(p, {after = that path})` goes on from it: the prelude's `walk_all` does the parts ("The prelude"). The `more` entry is always the part's last, `kind` and `like` keep it, and its `size` and `modified` are 0. A background run passes by an entry gone between its folder's listing and its stat | `file_system`; `argument` for an unknown option, or an `after` not under `p` |
+| `walk(p[, opts])` | every entry under `p`, depth first, each folder's names sorted and a folder before what it holds, as `{path, size, kind, modified}`, `path` from the root. A folder's size is 0. A symlink is `"other"` (size and `modified` 0) and is never entered | **a read a folder listed and an entry stat'ed** (each a file system call); a step an entry and each path's bytes. **At most `call_entries` (256) entries a call**: with more to come, the list ends with `{path, kind = "more"}`, and `walk(p, {after = that path})` goes on from it: the prelude's `walk_all` does the parts ("The prelude"). The `more` entry is always the part's last, `kind` and `like` keep it, and its `size` and `modified` are 0 | `file_system`; `argument` for an unknown option, or an `after` not under `p` |
 | `replace(p, s)` | writes the file whole: never a torn file. There is no plain `write` | a change; each byte a change byte and a step | `file_system`, logged |
 | `append(p, s)` | adds to the end | as `replace` | `file_system`, logged |
 | `mkdir(p)` | a folder, and its parents | a change | `file_system`, logged |
@@ -680,9 +656,7 @@ change_bytes` past those budgets.
 An entry that `like` or `kind` leaves out is never stat'ed.
 
 **One listing is one call, whatever the folder's size.** An `ls`, or a
-walk's listing of a folder, reads the whole folder in that call: on metal,
-all its directory sectors; and only a walk's stats are capped. How big a
-folder grows is the application's to bound.
+walk's listing of a folder, reads the whole folder in that call; only a walk's stats are capped.
 
 ### Text
 
@@ -856,10 +830,10 @@ Perl and Python sometimes take one more turn after it, so on "a",
 | `budget()` | a map of what is left of `steps`, `reads`, `read_bytes`, `changes`, `change_bytes`, `output` and `arena_bytes` (the values' arena, which every string read stays in), so a script can stop at a point of its own (the other budgets are not in it) |
 | `call_bytes()` | what one store call may bring, the call-bytes cap (a cap, never spent), so a scan sizes its parts to it: an integer, built without a map |
 | `print(...)` | scalars, or one list of strings. It evaluates every argument first, joins them with tabs, and ends with a newline: `print()` is an empty line, `print(nil, true)` is `nil<TAB>true`. One list of strings, alone, prints each on its own line (`print(head_lines(p, 5))`); one flat map, alone, prints each key and its value on a line, a tab between, in the order the keys were first set (`print(budget())`); a list holding anything else, a map holding a table, an empty table, or a table beside other arguments stops |
-| `arg(name[, default])` | the value the run was given as `name` (the runner's `name=value`), or `default` (nil unset): a script's inputs. An integer or boolean default reads the value as one (`true`, `false`, `1`, `0`); any other, the string. The live site's route gives no values |
+| `arg(name[, default])` | the value the run was given as `name` (the runner's `name=value`), or `default` (nil unset): a script's inputs. An integer or boolean default reads the value as one (`true`, `false`, `1`, `0`); any other, the string |
 | `arg_names()` | the names of the values the run was given, a list in the launch's order (`{}` for none): for a launcher that hands its values on to another program, which reads them by a name it made, so Shale's check before the run (a value no `arg("NAME")` reads stops it) cannot see them, and the launcher refuses an unknown one itself (`roc_platform/run.shale`) |
 | `fail(msg)` | the run stops here, class `fail`, `msg` its message: one line and its trail, as any stop. The script's own assertion: `if #found == 0 then fail("no config under " .. dir) end`. `attempt` catches it; the CLI exits 1 on it |
-| `yield()` | nil: a collection point, where the run keeps only the values it still reaches (see "The VM"). When a run pauses is the host's to say, never the script's |
+| `yield()` | nil: a collection point, where the run keeps only the values it still reaches (see `yield`, below) |
 
 ## The prelude
 
@@ -896,8 +870,7 @@ are the prelude's, whatever the script has declared.
 the script does next, and says where it stopped; the script prints what it
 found and `resume after <path>`, and a later run starts from there (`const
 START`, given to `opts.after`). Work done an entry at a time guards each
-with `room_for` and resumes after the last entry it finished. The
-site examples' walks all do this:
+with `room_for` and resumes after the last entry it finished:
 
 ```shale
 const START = ""
@@ -1058,8 +1031,7 @@ print(TIMES_KEPT)                    -- and its const
   `prelude.shale` under `.shale`) is every script's that runs at that root,
   without a word; a library is the
   script's that names it, wherever the script runs. A recipe that runs
-  from other repositories' roots uses a library. Metal's host loads none:
-  `use` stops there, class `host`.
+  from other repositories' roots uses a library.
 
 ## The store
 
@@ -1075,8 +1047,7 @@ print(TIMES_KEPT)                    -- and its const
   write `scratch:<session>/x.out`, and one under the root gives the root's
   own path. A path no folder holds, one in a `secrets` mount's folder and
   one that is still no script's path (a `..` in it) get the plain stop,
-  which names no mount and points at `shale --help`'s list of them. Metal's
-  stop is the plain one, without the pointer.
+  which names no mount and points at `shale --help`'s list of them.
 - `""` is the root (and so is `"."`), for `ls`, `stat`, `exists`, `is_dir` and `walk` only. Every
   change needs a path of at least one part.
 - The store's own limits (a name's length, a path's, its depth) still
@@ -1089,15 +1060,8 @@ print(TIMES_KEPT)                    -- and its const
   takes it as done.
 
 **A store error stops the script,** naming the path and the store's
-error. The error names can differ between Linux and metal, so don't match
-on them. A failed change is in the effects log, and it is the reason the
+error. A failed change is in the effects log, and it is the reason the
 run stopped.
-
-**The same on both hosts.** Every store builtin goes through webbox's
-`store` (`list`, `stat`, `statOrNull`, `has`, `readAt`, `replace`,
-`append`, `makeDir`, `remove`, `removeTree`), which Linux and metal both
-implement. The one value that can
-differ is `modified` (above).
 
 ## The budgets
 
@@ -1111,95 +1075,23 @@ and on Linux `programs`, the programs a run may start ("On Linux").
 (`interp.Budgets`, `--budget`): `arena_bytes` is `arena`, `output_bytes`
 is `output`, `source_bytes` is `source`.
 
-**What metal passes:** the route is the
-application's, not the kernel's, so zig-metal-unikernel sets no budgets of
-its own. The site's column is angry-gopher's `admin_script.budgets`, which
-lynrummy.com's route hands `script_route.handle` on metal for an atomic
-run (a background run's are the same but 10,000 reads,
-`admin_script.background_budgets`); a budget it does not name is Shale's
-default, the machine's included.
-
-| budget | what it counts | default | the site's (angry-gopher `admin_script.budgets`) |
-|---|---|---|---|
-| steps | each statement, expression and loop iteration, and every byte or item a builtin touches | 5,000,000 | 2,000,000 |
-| arena | **the memory the run holds, all of it.** (The tree a source parses to and the machine's own memory are beside it, under the machine budget.) Every value lives in the run's own arena, which takes chunks from the host only up to this budget (its headers included), so the budget is a hard bound on the memory a script can take, whatever it does. An allocation of 64 KiB or more has a chunk of its own, given back when it is freed, so a list grown to megabytes holds only its live buffer. An allocation that fails, a store call's included, stops the run here | 16 MiB | 8 MiB |
-| call depth | the script's function calls the run is inside of at once, for a recursion over a deep tree. **`--budget call_depth=N` or a `-- budget:` line raises it**; `depth`, below, no command line sets | 64 | 64 |
-| depth | expressions and statements the walk is inside of at once, across every call (see below) | 2,000 | 2,000 |
-| output | at most `out.len` | 256 KiB | 256 KiB |
-| reads | `ls`, `stat`, `exists`, `is_dir`, `read` and each scan count one; `walk` one a folder and one an entry's stat | 10,000 | 500 |
-| read bytes | what the reads bring; `read` gets what remains as its limit | 64 MiB | 16 MiB |
-| changes | each change | 1,000 | 100 |
-| change bytes | what the changes write | 16 MiB | 16 MiB |
-| machine | the machine's own memory: the tree the source parses to, the compiled code, the frames' slots, the operands, the `..` chains' parts and a yield's copying, from one arena of its own beside the values'. With the arena, the whole of what a run can take from the host. **Every source within the source budget compiles in half of it**; the other half is for the frames and the operands. What is made and dropped over and over (the regex cache's compiled patterns, a long call's arguments) is given back when it is dropped, so a loop over more patterns than the cache holds runs in it. **`--budget machine_bytes=N` or a `-- budget:` line raises it, up to 1 GiB** | 16 MiB | 16 MiB (the route sets none; with its 8 MiB arena, a run takes at most 24 MiB of the host's memory) |
-| call bytes | **what one builtin call brings from the store** (a builtin is never cut, so its work is bounded instead). A `read` or a scan past it is an `argument` error; a bigger file is read or scanned in parts, `read(p, offset, n)` or `count_in(p, s, offset, n)`, a call each, so a host can let a request in between | 1 MiB | 1 MiB |
-| call entries | **what one `walk` call considers:** its folders' entries, each a stat if it is kept. A walk with more ends its part with a `more` entry and goes on from it | 256 | 256 |
-| kept | what a `yield` keeps: the arena it copies the reachable values into (see "The VM"). **`--budget kept_bytes=N` or a `-- budget:` line raises it, up to 256 MiB** | 1 MiB | 1 MiB |
-| source | | 64 KiB | 64 KiB |
-| nesting | how deep the source nests when parsed (a parenthesis costs two: an expression and its operand) | 200 | 200 |
-
-**Plan for the site's budgets.** A whole-chat line scan can't fit: the
-chat is about 190 MB. Use what the site keeps instead (the `.count`
-sidecars, `walk`'s sizes and times), read parts of files, and use
-`budget()` to stop at a point of your own. The site examples do all three.
-At a step for 16 bytes, the site's 16 MiB of read bytes cost 1M of its 2M
-steps when read, more when scanned for something that is often there (a
-step a match).
-
-## The site examples
-
-The scripts in `legacy_zig/src/script/examples/` run as tests (`examples_test.zig`)
-against a store shaped like angry-gopher's own data. Its formats come from
-angry-gopher's sources:
-- **Transcripts:** `chat/<a>_<b>/sessions/<sid>.md` and
-  `chat/channels/<name>/sessions/<sid>.md`. Each message is a block,
-  `MSG_<sid>_<n>\nfrom: <name>\ndate: <RFC 3339>\n\n<body>`, and blocks are
-  joined by `\n\n-------------\n` (`chat_store.zig`, `chat_codec.zig`).
-- **Count sidecars:** `<sid>.count`, "<count> <size>\n<offset> <uid>\n".
-  `<offset>` is where the last message's block begins, the separator
-  before it, or 0 for a first message; `<uid>` is `-` when unknown
-  (`chat_count.zig`).
-- **Next to each topic:** `<sid>.reactions.jsonl` and the `<sid>.uploads/`
-  folder; and, from an older server, `<sid>.lastauthor`, which nothing
-  writes or reads now but which angry-gopher's `chat_retire.zig` removes
-  with its topic, as `delete_topic.shale` does.
-- **Each channel's members:** `chat/channels/<name>.channel`, beside the
-  channel's folder (`chat_paths.zig`), not inside it.
-
-Every read-only script among them is also run under the site's own
-budgets, and changes nothing.
-
-| script | what it does | how it keeps to the budgets |
+| budget | what it counts | default |
 |---|---|---|
-| `where_the_bytes_are.shale` | each top-level folder's files, bytes and empty files, then the largest files | the prelude's `walk_upto`: a read a folder and an entry, as far as the reads go, then `resume after` |
-| `chat_topics.shale` | the chat topic by topic: messages from the count caches, the quiet topics, and the caches stale or missing | reads no transcript: the sizes come from `walk`, the messages from the sidecars; the walk takes at most half the reads, each cache `room_for` one, then `resume after` |
-| `stale_caches.shale` | every count cache checked against its transcript's own separators | `count_all`, a transcript of any size, until the read budget has no room for the next; the rest are listed by size; past the reads, `resume after` |
-| `find_message.shale` | a phrase found in each topic, with its message's id, sender and date | `find_next`, a megabyte at a time (the call-bytes cap), then 2 KiB read before the match; stops at the read budget, says how far it got and where to resume |
-| `topics.shale` | every topic with its message count | `count_in` of `MSG_` a transcript, `count_all` past the cap: none held |
-| `big_files.shale` | files over a size | `walk_upto`, files only, then `resume after` |
-| `bad_utf8.shale` | every text file (by extension) that is not valid UTF-8, with where its first bad byte is | a read a text file, and the walk; past the budgets, `resume after` |
-| `dup_topics.shale` | the topic names in more than one conversation (a DM or a channel), with where each is; no message text | reads no transcript: the walk alone, as far as the reads go, then `resume after` |
-| `dup_refs.shale` | the message references (`MSG_<topic>_<n>` in a message) to the topic names in `DUPS`, filled from `dup_topics`' output, each with how it resolves; no message text | each transcript read a chunk (the call-bytes cap) at a time, the chunks overlapping; stops, named, when the reads have no room for the next |
-| `delete_topic.shale` | one topic deleted, as `chat_retire.zig` does: its transcript, sidecars and uploads | a change each |
-| `first_change.shale` | one small change, a folder and a file, easy to check and to undo | |
-| `stale_topics.shale` | every topic untouched for 30 days (its transcript's modified time), with its message count and that time | as `topics.shale` |
-| `delete_stale_topics.shale` | the topics given (`topics=`), each deleted as `delete_topic.shale` does, after every one is checked there and still 30 days untouched: one that is not removes nothing | a check of the changes left first, then five changes a topic at most |
-
-### How large a site each script fits
-
-Zig Shale's `zig build shale-scale` (`legacy_zig/src/shale_scale.zig`) generates a store shaped
-like angry-gopher's at a growing number of topics (10, 100 and 1,000
-messages a topic) and runs each read-only script on it, atomic and
-background, under the site's budgets, until it no longer fits; it prints
-a table of the largest site each fits and what stopped it.
-
-**Atomically, the reads bind first.** Every `walk` stat is a read (a store
-call, a disk command on metal), so at the site's 500 reads a script that
-walks the chat answers for at most a couple of hundred topics, and
-`chat_topics`, which keeps half its reads for the count caches, for a few
-dozen. **In the background** (10,000 reads) the arena or the steps bind
-instead, and the scripts fit several times more. At angry-gopher's scale
-(its chat is about 190 MB) nothing that reads transcripts finishes in one
-run: each stops on its budget, says what it found, and where to resume.
+| steps | each statement, expression and loop iteration, and every byte or item a builtin touches | 5,000,000 |
+| arena | **the memory the run holds, all of it.** (The tree a source parses to and the machine's own memory are beside it, under the machine budget.) Every value lives in the run's own arena, which takes chunks from the host only up to this budget (its headers included), so the budget is a hard bound on the memory a script can take, whatever it does. An allocation of 64 KiB or more has a chunk of its own, given back when it is freed, so a list grown to megabytes holds only its live buffer. An allocation that fails, a store call's included, stops the run here | 16 MiB |
+| call depth | the script's function calls the run is inside of at once, for a recursion over a deep tree. **`--budget call_depth=N` or a `-- budget:` line raises it**; `depth`, below, no command line sets | 64 |
+| depth | expressions and statements the walk is inside of at once, across every call (see below) | 2,000 |
+| output | at most `out.len` | 256 KiB |
+| reads | `ls`, `stat`, `exists`, `is_dir`, `read` and each scan count one; `walk` one a folder and one an entry's stat | 10,000 |
+| read bytes | what the reads bring; `read` gets what remains as its limit | 64 MiB |
+| changes | each change | 1,000 |
+| change bytes | what the changes write | 16 MiB |
+| machine | the machine's own memory: the tree the source parses to, the compiled code, the frames' slots, the operands, the `..` chains' parts and a yield's copying, from one arena of its own beside the values'. With the arena, the whole of what a run can take from the host. **Every source within the source budget compiles in half of it**; the other half is for the frames and the operands. What is made and dropped over and over (the regex cache's compiled patterns, a long call's arguments) is given back when it is dropped, so a loop over more patterns than the cache holds runs in it. **`--budget machine_bytes=N` or a `-- budget:` line raises it, up to 1 GiB** | 16 MiB |
+| call bytes | **what one builtin call brings from the store** (a builtin is never cut, so its work is bounded instead). A `read` or a scan past it is an `argument` error; a bigger file is read or scanned in parts, `read(p, offset, n)` or `count_in(p, s, offset, n)`, a call each, so a host can let a request in between | 1 MiB |
+| call entries | **what one `walk` call considers:** its folders' entries, each a stat if it is kept. A walk with more ends its part with a `more` entry and goes on from it | 256 |
+| kept | what a `yield` keeps: the arena it copies the reachable values into (see `yield`). **`--budget kept_bytes=N` or a `-- budget:` line raises it, up to 256 MiB** | 1 MiB |
+| source | | 64 KiB |
+| nesting | how deep the source nests when parsed (a parenthesis costs two: an expression and its operand) | 200 |
 
 ## The runner
 
@@ -1262,16 +1154,12 @@ SHALE_ROOT=/a/copy/of/data shale legacy_zig/src/script/examples/topics.shale
   the script is stdin**, and a stop names it `stdin`; a terminal on stdin
   is refused.
 - `NAME=VALUE` is a value the script reads with `arg(NAME, default)`.
-  On the live site's route a script has no values: `arg` gives its
-  default.
 - `now()` is the wall clock **when the run started**, the same at every
   call (`SHALE_NOW` pins it): to time a program, use `run`'s own `ms`
   (wall time) or `cpu_ms` (CPU time),
   and to wait, the Linux prelude's `sleep(ms)`.
 - **The Linux host, its mounts and the preludes after the core's** are
   "On Linux: behind the seam", below.
-- The runner sets the store's bases as a server does, so path limits are
-  measured as metal measures them.
 - **Terse**: it prints the output, then a stop as `name:line:column (in
   \`f\`)` (a later prelude's line by that prelude's name) and its trail;
   what the run used only past half a budget or on a stop; an `edit`'s
@@ -1307,28 +1195,19 @@ SHALE_ROOT=/a/copy/of/data shale legacy_zig/src/script/examples/topics.shale
   among them), stdin, the mounts, a prelude, a `-- budget:` line, or a
   `SHALE_NOW` that is not an integer.
 
-**Run it against a copy**, never the live data folder.
-
-Zig Shale's `zig build script-bench` timed the interpreter's hot paths in ReleaseSafe
-(a loop, a list, a map, calls, strings built by `..` and by `join`, a scan
-and a whole read), the VM's beside the tree-walker's. This box's runs
-differ by up to half from one day to the next: compare runs made side by
-side, never a day's with another's (`legacy_zig/tools/bench.shale` reads
-the logs of both).
-
 ## On Linux: behind the seam
 
-**Metal's core and Linux's are one** (the lexer, the parser, both
-engines, the budgets, the store, text, regex, lists); the Linux CLI hands
+**The core makes no system call** (the lexer, the parser, the VM, the
+budgets, the file system's rules, text, regex, lists); the Linux CLI hands
 it a host, a path hook and the preludes through `Options` (beside the
-script's `args` and how diffs print, `diffs`), and metal hands none of the
-three:
+script's `args` and how diffs print, `diffs`):
 
 - **`host(name, ...)`**, the one builtin that reaches outside. It is
-  `Options.host`, and on metal it stops with class `host` ("not on this
-  host"). On Linux it is `legacy_zig/src/shale_host_linux.zig`:
+  `Options.host`, and a name the host has no call for stops with class
+  `host` ("not on this host"). Linux's calls are the ones
+  `c/host/host_call.c` dispatches:
   - `run`, a program under a timeout, a keep and a filter (its options
-    are `Opts` in `legacy_zig/src/shale_host_run.zig`). **Its filter is charged to the
+    are `RunOpts` in `c/host/host_run.c`). **Its filter is charged to the
     caller's step budget:** the host searches each line of the output for
     `re` and `not_re`, and what each search spent (by the pattern's size and
     the places it tried) is the run's steps, besides the steps the output's
@@ -1406,177 +1285,22 @@ three:
     take their names too);
   - the git prelude (`c/preludes/git.shale`): `git_status`,
     `git_log`, `git_commit`, ...;
-  - the repo's `<repo>/.shale/prelude.shale` at the root, as metal-vmm's queue
-    tool was;
+  - the repo's `<repo>/.shale/prelude.shale` at the root;
   - the user's: `SHALE_PRELUDE`'s file (`""` for none), else
     `~/.config/shale/prelude.shale`.
 
-  A later prelude may not redefine an earlier one's function. **Metal's
-  parse compiles none of this**: zig-webbox's [host_io_std.zig](https://github.com/showell/zig-webbox/blob/master/src/host_io_std.zig) says
-  `shale_preludes`, and metal's host_io doesn't.
+  A later prelude may not redefine an earlier one's function.
 - **A run starts at most 1,000 programs** unless its `programs` budget says otherwise (`--budget programs=N`, or a `-- budget: programs=N` line); `budget().programs` says how many are left.
 - **The gate** (`c/shale_gate.c`, installed on the box beside `shale`) is the
   PreToolUse hook that holds an agent to Shale (SHALE-AGENTS.md, "The gate").
 
 What each function takes and gives is in SHALE-AGENTS.md; the tests are
-`legacy_zig/src/shale_*_test.zig` and the host's own.
+`c/tests/host_builtins/`'s and `c/tests/host/`'s.
 
-## On the live site: `script_route`
-
-`shale.script_route` (`legacy_zig/src/script_route.zig`) is the reusable half of an
-application's `POST /admin/script`, which angry-gopher mounts. Every
-refusal comes before the script runs, in this order, each with its status
-and reason:
-1. the roots: 500 `bad_config` when the auth root and the data root nest
-   (before the body is read);
-2. the envelope, read: 400 `malformed`;
-3. the server's config (`{auth}/shale.conf`): 403 `no_key` when there is
-   none (the route never falls open), 500 `bad_config`;
-4. the Ed25519 signature: 403 `bad_signature`;
-5. the target: 403 `wrong_target`;
-6. the expiry: 403 `expired`, or `expires_too_far`;
-7. the sequence: 409 `replayed` at or under the last one run, 503
-   `sequence_unreadable`;
-8. the mode: 501 `no_background` on a host that steps no background run,
-   503 `busy` while one runs, 409 `not_running` for a kill with none;
-9. the sequence written, the source kept (`{auth}/shale/runs/<n>.shale`)
-   and the start logged, then the store made durable (`store.makeDurable`,
-   which each host sets): 503 `not_recorded` when any of it failed.
-
-Then the script runs and the reply is in the runner's layout: an atomic run
-is 200 however it ended (500 when its end could not be logged), a
-background run's start is 202 with its number, and a kill is 200. The
-envelope's format, and the `mode` field (`background`, `kill`), are in the
-file's header.
-
-**Keys and the sequence.** A key is set only by `installKey`
-(angry-gopher's `/admin/script-key`), which raises the sequence to the
-clock's seconds with it. A missing sequence file is refused, never read as
-0, and a key set again reopens nothing signed before.
-
-**The roots.** The route refuses when the auth root and the data root
-nest, by their spellings. Symlinks inside the data root are not checked
-(metal has none).
-
-**The signer is gone** (2026-11-17): Shale's `shale-sign`, which made the
-key pair and signed a script, was a relic of bare metal. angry-gopher
-removed its `/admin/script` route on 2026-11-18, so nothing imports the
-route now; it goes with the Zig source.
-
-## The installed suite: scripts on a schedule
-
-**An application's own scripts, run every so often** (`legacy_zig/src/shale_suite.zig`):
-it declares each as `{name, source =
-@embedFile(...), args, period_s}`, installs them once (`Suite.install`, with
-its long-lived allocator, the background budgets and the auth paths), and
-calls `suite.step(io, now)` from its `between`, which answers a `Wake`.
-
-- **Each runs as a background run**: it only reads, a slice at a time
-  between requests. A change is the background run's `argument` error.
-- **On a schedule**: every script at the first step, then every
-  `period_s` from when it was due (`wake.periodAfter`), never from when it
-  ran, so lateness does not accumulate. One runs at a time.
-- **A signed background run goes first**: while one is going, the suite
-  waits.
-- **What it keeps**: each name's last run, `{auth}/shale/suite/<name>.out`,
-  replaced whole: its first line `<unix seconds> <how it ended>`, then what
-  it printed, at most 64 KiB (the run's output budget, capped). A line in
-  `shale/log` as each ends. `readKept` reads one; `writeStatus` is a GET's
-  page of them.
-- **Not built: running one by name on request** (it would be a run behind
-  the admin's bearer key alone, with no signature).
-
-## For a host
-
-### The Zig API
-
-```zig
-script.run(io, backing_allocator, root, source, budgets, now, out) -> Result
-```
-
-The `Result` owns the run's arena, so call `result.deinit()` when done. It
-says:
-- whether the run finished, or where it stopped: line, column, class, the
-  budget if a budget stopped it, and the function it was in;
-- what `print` wrote, a prefix of `out`;
-- every store change the script attempted, in order, each with its outcome.
-
-A script's top-level `return v` ends it; `v` goes nowhere.
-
-
-### The contract: a run as a host sees it
-
-**`legacy_zig/src/script/process.zig` is the whole of what a host may know of a
-run:** the VM is an opaque box to the kernel. A host starts a run with
-`Process.start` (or `startWith`, which takes `Options`: the mode, the
-script's values for `arg`, and on Linux the host, its path hook and the
-preludes after the core's), steps it with `step`, reads `output`,
-`status` and `effects`, and ends it with `kill`, and touches nothing
-else of the script module's insides. A source that doesn't parse or fit
-gives a process already stopped, saying why.
-
-- **A slice** (`step(.{ .steps, .now })`) ends between ops, after at most
-  `steps` **or after any store call**, whichever comes first, and says
-  `paused`, `finished` or `stopped`; `now()` is the slice's clock. A store
-  call is synchronous, so its end is where a host can let a request in,
-  whether it returned or failed into an `attempt`. Pure work is cut by
-  `steps`; a builtin is never cut, its work bounded by the caps instead
-  (`call_bytes`, `call_entries`).
-- **It owns all it holds,** from the allocator `start` is handed, never a
-  request's heap: the values' arena, the machine's memory and its
-  output, each under its budget. `kill` gives back every byte, whatever
-  state the run is in.
-- **Two modes.** `atomic` runs whole inside one handler, and may change
-  the store. `background` is stepped in slices between handlers and
-  **only reads**: `replace`, `append`, `edit`, `mkdir`, `remove` and
-  `remove_tree` are `argument` errors naming `atomic`. A script that
-  finds and then deletes is a background run to find, then an atomic
-  one to act.
-- **The one-shot route and the runner run through it too** (slice after
-  slice, with nothing between), so every test holds the contract
-  (`process_test.zig`).
-
-### The VM
-
-**A script runs on a bytecode VM** (`legacy_zig/src/script/compile.zig`,
-`legacy_zig/src/script/vm.zig`). The route and the runner use it. The tree-walker
-(`interp.zig`) stays in the tests as the second implementation. The VM is
-a stack machine over the walker's own semantics: every operator, index,
-builtin and charge is the walker's code, called from an op. What is the
-VM's own is the control flow: the operand stack, the frames, the loops'
-hidden slots, and `attempt` as a frame marked with its answer. It never
-recurses, so a run's whole state is data, which a `yield` can keep.
-
-**The same run, step for step.** The walker charges a step as it enters
-each node, and checks the depth budget there. The compiler keeps those
-enters in the walker's order, each with its node's place and its depth in
-its function, and hangs each run of them on the op whose work follows.
-The VM charges a run at once when it fits the budgets, and node by node
-when it doesn't, so a stop names the same node.
-
-**The gate.** In the tests every `script.run` runs twice: the VM on the
-store it was given, and the walker on a copy made before (same path
-length, same file times). The two must agree on the output, the
-effects, the stop (class, budget, line, column, function, message), the
-steps, the work counted, the arena held, and the store each leaves, so
-every test that runs a script is a parity test (`gate_test.zig`). A
-difference panics with both runs, and the test it happened in is the
-reproduction.
-
-**The machine's memory is not the arena.** The frames, the operands and
-the code come from the machine's own arena (the `machine` budget,
-`machine_bytes`), beside the values' arena, so the two engines take the
-same values' arena and stop on it at the same place.
-
-Speed is not the VM's point (Zig Shale's `zig build script-bench` timed the
-two side by side, within noise of each other); the state a yield can keep is.
-
-### `yield`: a collection point
+## `yield`: a collection point
 
 `yield()` **collects**: the run keeps only the values it still reaches. It
-takes nothing and schedules nothing. Where a long run pauses is the
-host's to choose (after a store call, or a number of steps), never the
-script's.
+takes nothing and schedules nothing.
 
 - **What a yield keeps:** the values the run still reaches are copied
   into a fresh arena: every local of every frame, the parts of an
@@ -1608,45 +1332,13 @@ print(total)
 20000
 ```
 
-The tree-walker kept as the VM's second implementation never collects,
-so the tests' gate holds a script that yields to the same output,
-effects and stop, but not to the same steps or arena.
-
-### The Zig stack, and the run's memory
-
-- Metal's stack is 16 MB, and Linux's main thread has 8 MB.
-- Debug frames are about a kilobyte, so the call depth times the nesting
-  (64 × 200) would need about 20 MB.
-- So the walk is bounded by the **depth** budget instead, and its
-  recursive frames are kept small. The VM (above) never recurses, but
-  keeps the depth budget exactly, so a script stops at the same place on
-  either.
-- `interp_test.zig` measures the deepest parse and the deepest walk and
-  holds both under 4 MB in Debug, and the VM's run of the same script
-  under 512 KiB.
-
-**The run allocates its values only from its arena** and writes only
-the caller's `out`; the machine's own memory (the frames' slots, the VM's
-operands and frames, the compiled code) comes from the caller's
-allocator beside the arena, bounded by the call-depth and depth budgets
-and by `machine_bytes`, and freed when the run ends. It assumes no threads. `legacy_zig/src/script/portable_test.zig` reads each of the
-module's sources and refuses anything that names the host outside its
-tests: `std.posix`, `std.os`, `std.c`, `std.process`, `std.Thread`,
-`std.time`, `Io.Dir`, `Threaded`, `page_allocator`, `std.debug.print`, and
-`std.fs` other than `std.fs.path`. The test also checks that its own list
-holds every source of the module.
-
 ## What was decided, and what was refused
 
 - **Written for a well-meaning author who makes mistakes,** not a hostile
   one: a slip must end in a clear stop, never a wrong answer, a panic or
   damage. `run`'s refusals catch habits, not adversaries, and mounts are
   naming, not a sandbox.
-- **No dry run:** on Linux, git is the undo; on metal, rehearse a script
-  on a copy of the data.
-- **On metal, no effects beyond the store.** No network, no clock but
-  `now()`, no host. Linux's Shale has more behind one seam, metal's
-  unchanged ("On Linux: behind the seam").
+- **No dry run:** git is the undo.
 - **Shale does text itself:** it runs a program only for what that
   program alone can give (git's view, a compiler's verdict, a server's
   answer); filtering, matching, counting and editing the text are
@@ -1660,11 +1352,10 @@ holds every source of the module.
   script does.
 - **`continue` is in; `goto` is not.** No more keywords are planned.
 - **Errors are values only through `attempt`**, and budgets never.
-- **No remove from a list or a map.** A list only grows, which is what
-  lets `for x in` walk it in place.
+- **No remove from a map.** A list loses items only from its end, by
+  `pop`, and a `for` over it stops at its new end.
 - **No floats, no closures.** Patterns only as the regular expressions'
   linear subset, `re_find` and `re_match`: nine groups, no backreferences,
   no backtracking.
 - **Offsets in files are 0-based; positions in strings are 1-based.** The
-  first are the site's (sidecars count bytes from 0); the second are
-  Lua's.
+  first count bytes, as the file system does; the second are Lua's.

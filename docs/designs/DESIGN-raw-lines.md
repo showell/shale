@@ -1,8 +1,6 @@
 # Design: raw text by the line, Zig's `\\` strings (proposed)
 
-**Status:** proposed, 2026-12-16; nothing is built. It answers the quoting
-work of the shale-quoting branch: a `.` path part dropped, the `\$` stop,
-and `run` stopping at a mount path. What is left is the cost of writing
+**Status:** proposed; nothing is built. It answers the cost of writing
 text that holds backslashes and brackets.
 
 ## The problem
@@ -10,15 +8,12 @@ text that holds backslashes and brackets.
 Shale has two ways to write text:
 
 - `"..."`, with escapes. A regex pays twice: `"^(\\d+)\\t(.*)$"` is the
-  pattern `^(\d+)\t(.*)$`. A count of the `.shale` lines holding a
-  doubled backslash, on 2026-12-16: shale 236, kava-compiler 128, roc-apps
-  71, essay-surface 35.
+  pattern `^(\d+)\t(.*)$`.
 - A long string, `[=[ ... ]=]`, which is raw. It needs a closer that the
   text doesn't hold, and its first and last newlines follow their own rules
   (one after the opener is dropped; one before the closer is kept). Code
   being edited is full of `]]` and `]=]`, so a writer picks a level by
-  looking. `.shale` lines holding `[=[`: shale 125, roc-apps 28,
-  essay-surface 6.
+  looking.
 
 ## The proposal
 

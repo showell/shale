@@ -28,9 +28,9 @@ without changing any behavior.
    C. A file split along Zig's module lines where C's natural unit is
    different.
 3. **Layouts that exist only to mirror Zig,** such as padding or field
-   order kept for the arena's byte counts. These are deliberate during the
-   port (see `c/docs/after-cutover.md`), so note them as debts to free
-   after the cut-over, not as errors.
+   order kept for the arena's byte counts. Arena byte counts are outside
+   what the goldens hold (docs/C-SEAMS.md, "Fidelity"), so these are
+   findings, not errors.
 4. **Standard C left unused.** A hand-rolled loop where `memchr`, `memcmp`
    or `qsort` would do the same thing, if using it wouldn't change a byte
    of output or a budget charge.
@@ -46,9 +46,8 @@ Each finding takes one of three labels:
 - **Now:** a pure readability change that moves no behavior, no stop
   text, no budget charge and no allocation. The fidelity reviewer's rules
   still hold, and the golden tests must stay green after it.
-- **After the cut-over:** anything that changes behavior, layout or
-  allocation, however small. It goes into `c/docs/after-cutover.md`, under
-  "Idioms to adopt", with the file and the change.
+- **Later:** anything that changes behavior, layout or allocation, however
+  small. It is filed as a follow-up, with the file and the change.
 - **Bug:** a C pitfall (item 5), fixed at once, with a test.
 
 ## How you report
@@ -57,5 +56,5 @@ For each finding: the file and line, the Zig shape you see, the C idiom
 you'd use, and its label. Group the findings by label, with **Bug** first.
 End with a sentence on how C-like the file reads overall.
 
-Be brief, and remember the trade. During the port, a little transcribed
-Zig is the price of matching the Zig exactly.
+Be brief, and remember the trade: a little transcribed Zig is the price
+of matching the goldens exactly.

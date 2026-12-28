@@ -18,7 +18,8 @@ Every Bash call is one `shale` launch (the gate is `c/gate/gate.c`):
   `cd DIR && `, where DIR is `~/showell_repos`, a folder below it, or a
   mount's folder (never the home folder, `~/.ssh`, `~/.config` or `~/.claude`).
 - **The options it passes:** `--verbose`, `--undo-on-stop`, `--args-stdin`,
-  `--budget NAME=N`, `--help` (the mounts in force) and `--version`. It
+  `--check` (parses and compiles, runs nothing), `--budget NAME=N`, `--help`
+  (the mounts in force) and `--version`. It
   refuses `-e` and `--root`.
 - **With a FILE**, the launch runs that script (`shale cookbook:look.shale
   at=README.md:1-3`); with no FILE, the heredoc is the script.
