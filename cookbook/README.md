@@ -414,6 +414,12 @@ since that tier builds no Roc.
 - `go/parsed.shale` (library): Go's parse trees and the plants' self-test.
   `use("cookbook:go/parsed.shale")`
 
+## ocaml/: OCaml code ([README](ocaml/README.md))
+
+- `ocaml/find_match_arms.shale`: finds every match arm naming a constructor;
+  with `also=`, fails on each match naming it but not the other.
+  `shale cookbook:ocaml/find_match_arms.shale paths=src/check.ml constructor=Print also=Draw_line`
+
 ## zig/: Zig code ([README](zig/README.md))
 
 - `zig/add_missing_pubs.shale`: builds, and adds the `pub`s the compiler asks

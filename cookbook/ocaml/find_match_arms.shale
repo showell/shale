@@ -1,0 +1,263 @@
+-- Every match arm whose pattern names an OCaml constructor, read from
+-- OCaml's own parser (ocaml_tree, Shale's tools/ocaml_ast), so a comment or
+-- a string never counts. With `also=`, the matches that name the
+-- constructor in some arm and the other in none, as a lint: kava's question
+-- "does every walk that matches Print also match Draw_line?" is one run.
+--
+--   cd <repo> && shale cookbook:ocaml/find_match_arms.shale paths=src/check.ml constructor=Check.Print
+--   cd <repo> && shale cookbook:ocaml/find_match_arms.shale --args-stdin <<'ARGS'
+--   paths=src/**/*.ml
+--   constructor=Print
+--   also=Draw_line
+--   ARGS
+--   shale cookbook:ocaml/find_match_arms.shale self_test=1
+--
+-- The arguments: `paths=` the files, comma-separated paths and globs (a glob
+-- with `*` goes on stdin with `--args-stdin`), `constructor=` the name,
+-- bare (`Print`) or qualified (`Check.Print`), and `also=` the other
+-- constructor, read the same way.
+--
+-- An arm is a case of `match`, `function` or `try`, and its pattern names
+-- the constructor anywhere inside it: in an or-pattern, nested in another
+-- constructor, a tuple, a list or a record, under `as` or `exception`. A
+-- function's parameter (`fun (Print x) ->`), a `let`'s pattern and a
+-- constructor built in an expression are no arms. An arm's guard and body
+-- are not its pattern, so a match inside a body is a match of its own.
+-- The tree has no types, so a name is compared by its last parts: `Print`
+-- is any constructor of that name, written bare or qualified, and
+-- `Check.Print` is one written `Print`, `Check.Print` or `X.Check.Print`,
+-- never `Other.Print`. So two types with a constructor of one name are
+-- one to this recipe: name the other module's files apart in `paths=`.
+--
+-- Each arm is one line, at the line of its first mention of the
+-- constructor, then the top-level value it is in (`Walk.step` inside
+-- `module Walk`) and the arm's whole pattern, its lines joined by spaces:
+--   path:line: value: pattern
+-- With `also=`, each match that names the constructor in an arm and the
+-- other in none is one line instead, at the match's first line, and the
+-- run then fails, so it serves as a lint; a catch-all arm (`_`, or a bare
+-- variable) is named, since the other constructor falls into it:
+--   path:line: value: unpaired: match names Print (line 7) but not Draw_line; catch-all at line 8
+-- The lines come between two copies of the counts; a file ocaml-ast
+-- refuses is listed after them and fails the run. `self_test=1` reads
+-- `cookbook/ocaml/plants/find_match_arms/` with constructor=Check.Print
+-- also=Draw_line, each line ending `(* want: arm <value> *)` or `(* want:
+-- unpaired *)` giving exactly those findings.
+-- budget: steps=200000000 arena_bytes=2000000000 output_bytes=4000000
+
+const SELF_TEST = arg("self_test", "") == "1"
+const PLANTS = "cookbook:ocaml/plants/find_match_arms/"
+const PATHS = SELF_TEST and (PLANTS .. "*.ml") or arg("paths", "")
+const CONSTRUCTOR = SELF_TEST and "Check.Print" or arg("constructor", "")
+const ALSO = SELF_TEST and "Draw_line" or arg("also", "")
+use("cookbook:findings.shale")
+
+const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
+const CATCH_ALL_KINDS = {Ppat_any = true, Ppat_var = true}
+const STRUCTURE_KINDS = {structure = true, Pmod_structure = true}
+
+-- Each plant's arm whose whole pattern the self-test holds, by its value.
+const PLANT_PATTERNS = {
+  spread = "Assign _ | Draw_line _ | Print _",
+  nested = "Some (Check.Print e) :: _",
+  raised = "exception Check.Print _",
+  ["Walk.step"] = "Print _",
+}
+
+-- The files `spec` names, comma-separated paths and globs, each once, in
+-- order; a path that is no file stops.
+function ocaml_paths(spec)
+  local seen = {}
+  local got = {}
+  for part in split(spec, ",") do
+    local p = trim(part)
+    if p ~= "" then
+      if find(p, "*") == nil and not exists(p) then fail("find_match_arms: no file " .. p) end
+      for q in glob(p) do
+        if not has_key(seen, q) then
+          seen[q] = true
+          push(got, q)
+        end
+      end
+    end
+  end
+  return got
+end
+
+function is_pattern(n)
+  return starts_with(n.kind, "Ppat_")
+end
+
+-- Whether `written` names the constructor whose parts are `wanted`: their
+-- last parts agree as far as the shorter goes.
+function names_constructor(written, wanted)
+  local w = split(written, ".")
+  local k = 0
+  while k < #w and k < #wanted do
+    if w[#w - k] ~= wanted[#wanted - k] then return false end
+    k = k + 1
+  end
+  return true
+end
+
+-- The line of the first constructor named `wanted` in the pattern at `i`,
+-- or 0 when it names none.
+function line_naming(nodes, i, wanted)
+  local j = i
+  while j <= #nodes and (j == i or nodes[j].depth > nodes[i].depth) do
+    local n = nodes[j]
+    if n.kind == "Ppat_construct" and names_constructor(n.name, wanted) then return n.line end
+    j = j + 1
+  end
+  return 0
+end
+
+-- A node's source text, its lines trimmed and joined by spaces.
+function source_of(source_lines, n)
+  if n.line == n.end_line then return sub(source_lines[n.line], n.column, n.end_column - 1) end
+  local parts = {trim(sub(source_lines[n.line], n.column))}
+  for l = n.line + 1, n.end_line - 1 do push(parts, trim(source_lines[l])) end
+  push(parts, trim(sub(source_lines[n.end_line], 1, n.end_column - 1)))
+  return join(parts, " ")
+end
+
+-- A binding's name: its pattern's variable, else the pattern's text (`()`).
+function binding_name(nodes, source_lines, i)
+  for k in nodes[i].kids do
+    local p = nodes[k]
+    if is_pattern(p) then
+      if p.kind == "Ppat_constraint" and #p.kids > 0 and nodes[p.kids[1]].kind == "Ppat_var" then return nodes[p.kids[1]].name end
+      if p.kind == "Ppat_var" then return p.name end
+      return source_of(source_lines, p)
+    end
+  end
+  return "-"
+end
+
+-- The top-level value that node `i` is in, with the modules around it
+-- (`Walk.step`), or `-` outside any.
+function value_of(nodes, source_lines, i)
+  local value = "-"
+  local modules = {}
+  local p = nodes[i].parent
+  while p > 0 do
+    local n = nodes[p]
+    if n.kind == "value_binding" and nodes[n.parent].kind == "Pstr_value" and has_key(STRUCTURE_KINDS, nodes[nodes[n.parent].parent].kind) then
+      value = binding_name(nodes, source_lines, p)
+      modules = {}
+    elseif n.kind == "module_binding" and value ~= "-" then
+      push(modules, get(n, "name", "_"))
+    end
+    p = n.parent
+  end
+  local parts = {}
+  for k = #modules, 1, -1 do push(parts, modules[k]) end
+  push(parts, value)
+  return join(parts, ".")
+end
+
+const wanted = split(CONSTRUCTOR, ".")
+const other = split(ALSO, ".")
+if CONSTRUCTOR == "" then fail("find_match_arms: constructor= names the constructor (`Print` or `Check.Print`)") end
+if PATHS == "" then fail("find_match_arms: paths= names the files, comma-separated paths and globs") end
+const paths = ocaml_paths(PATHS)
+local arm_lines = {}
+local unpaired_lines = {}
+local refused = {}
+const found_at = {}
+const pattern_of = {}
+for f in ocaml_tree(paths) do
+  if f.err ~= "" then
+    push(refused, f.path .. ": " .. f.err)
+  else
+    local nodes = f.nodes
+    local source_lines = {}
+    for i = 1, #nodes do
+      if has_key(MATCH_KINDS, nodes[i].kind) then
+        local first_line = 0
+        local names_other = false
+        local catch_all = 0
+        for k in nodes[i].kids do
+          if is_pattern(nodes[k]) then
+            local at = line_naming(nodes, k, wanted)
+            if at > 0 then
+              if #source_lines == 0 then source_lines = split(read(f.path), "\n") end
+              local value = value_of(nodes, source_lines, i)
+              local pattern = source_of(source_lines, nodes[k])
+              push(arm_lines, f.path .. ":" .. at .. ": " .. value .. ": " .. pattern)
+              push_at(found_at, f.path .. ":" .. at, "arm " .. value)
+              push_at(pattern_of, value, pattern)
+              if first_line == 0 then first_line = at end
+            end
+            if ALSO ~= "" and line_naming(nodes, k, other) > 0 then names_other = true end
+            if catch_all == 0 and has_key(CATCH_ALL_KINDS, nodes[k].kind) then catch_all = nodes[k].line end
+          end
+        end
+        if ALSO ~= "" and first_line > 0 and not names_other then
+          local line = nodes[i].line
+          local fall = catch_all > 0 and ("catch-all at line " .. catch_all) or "no catch-all"
+          push(unpaired_lines, f.path .. ":" .. line .. ": " .. value_of(nodes, source_lines, i) .. ": unpaired: match names " .. CONSTRUCTOR .. " (line " .. first_line .. ") but not " .. ALSO .. "; " .. fall)
+          push_at(found_at, f.path .. ":" .. line, "unpaired")
+        end
+      end
+    end
+  end
+end
+
+local summary = "find_match_arms (OCaml): " .. #paths .. " files; " .. #arm_lines .. " arms name " .. CONSTRUCTOR
+if ALSO == "" then
+  print_findings(summary, arm_lines)
+else
+  print_findings(summary .. "; " .. #unpaired_lines .. " matches name it but not " .. ALSO, unpaired_lines)
+end
+for r in refused do print("refused: " .. r) end
+if #refused > 0 then fail("find_match_arms: ocaml-ast refused " .. #refused .. " files (named above), which have no tree to read; every other file was read") end
+
+-- The self-test. A plant line ending `(* want: a, b *)` must give exactly
+-- those findings, in any order; an unmarked line none; a `quiet_*.ml`
+-- plant no mark; both checks must fire; and each of PLANT_PATTERNS' arms
+-- must have exactly its pattern.
+function check_want_marks(paths, found_at, checks)
+  local wrong = {}
+  local fired = {}
+  local marks = 0
+  for p in paths do
+    local n = 0
+    for l in lines(read(p)) do
+      n = n + 1
+      local key = p .. ":" .. n
+      local got = sort(get(found_at, key, {}))
+      for g in got do fired[split(g, " ")[1]] = true end
+      local mark = re_find(l, "\\(\\* want: ([^*]+) \\*\\)$")
+      if mark ~= nil then
+        marks = marks + 1
+        if starts_with(basename(p), "quiet_") then push(wrong, key .. ": a quiet plant holds a want mark") end
+        local want = {}
+        for w in split(mark.group, ",") do push(want, trim(w)) end
+        sort(want)
+        if join(got, ", ") ~= join(want, ", ") then push(wrong, key .. ": found [" .. join(got, ", ") .. "], want [" .. join(want, ", ") .. "]") end
+      elseif #got > 0 then
+        push(wrong, key .. ": found [" .. join(got, ", ") .. "] on a line not marked for it")
+      end
+    end
+  end
+  if marks == 0 then push(wrong, "no plant holds a want mark") end
+  for c in checks do
+    if not has_key(fired, c) then push(wrong, "`" .. c .. "` fires on no plant") end
+  end
+  for value in keys(PLANT_PATTERNS) do
+    local got = join(get(pattern_of, value, {}), " / ")
+    if got ~= PLANT_PATTERNS[value] then push(wrong, value .. ": pattern [" .. got .. "], want [" .. PLANT_PATTERNS[value] .. "]") end
+  end
+  for w in wrong do print("FAIL " .. w) end
+  if #wrong > 0 then fail("find_match_arms self_test: " .. #wrong .. " wrong") end
+  print("find_match_arms (OCaml) self_test: PASS (" .. #paths .. " plants, " .. marks .. " marked lines: each gives exactly its marks, no other line a finding, both checks fire, " .. count(PLANT_PATTERNS) .. " patterns exact)")
+  return nil
+end
+
+if SELF_TEST then
+  print_findings("arms (self_test): " .. #arm_lines, arm_lines)
+  check_want_marks(paths, found_at, {"arm", "unpaired"})
+elseif #unpaired_lines > 0 then
+  fail("find_match_arms: " .. #unpaired_lines .. " matches name " .. CONSTRUCTOR .. " but not " .. ALSO .. " (listed above)")
+end

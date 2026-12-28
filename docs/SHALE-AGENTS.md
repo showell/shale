@@ -692,7 +692,8 @@ has none of it):
   `module`, ...), one each for an item that names several, and a `value`
   with `rec`, plus `value` and `lit` when it is a constant (`let
   refused_status = 1` gives `value = "1"`, `lit = "integer"`). A file
-  that does not parse stops, naming the line.
+  that does not parse stops, naming the line. The OCaml recipes are
+  [`cookbook/ocaml/`](../cookbook/ocaml/README.md).
   **The types beside the tree:**
   [roc-types](https://github.com/showell/roc-types), a repo of its own, is
   Roc's own checker at the same pin, through the compiler's embedding API:

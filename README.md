@@ -306,6 +306,9 @@ agent's workloads and the build's time, one TSV a run
 - [cookbook/go/README.md](cookbook/go/README.md): hunts over a Go tree,
   from Go's own parser: awkward names, nested calls, long and deep
   functions.
+- [cookbook/ocaml/README.md](cookbook/ocaml/README.md): queries over an
+  OCaml tree, from the compiler's own parser: the match arms naming a
+  constructor.
 - [docs/designs/DESIGN-shale-stream.md](docs/designs/DESIGN-shale-stream.md):
   a background run's output streamed as it runs; proposed, parked.
 
