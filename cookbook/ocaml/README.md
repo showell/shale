@@ -51,6 +51,14 @@ findings.
   variant type by its guard arms, the audit's worklist, and counts by type
   the guard arms no type's flow counts, reading the types.
 
+- [map_table_flow.shale](map_table_flow.shale): each Map, Hashtbl and
+  assoc-list table the files write or read by key, known by where the typer
+  says each operation is declared: its type, its key type and what its keys
+  are made from (`local_slot _`, `Value.index _`), each write, read and
+  partial read, reads through reader functions, and the guard arms over the
+  reads; and the tables each functor's module serves (one `Map.Make (Int)`
+  keyed by several kinds of id).
+
 ## Renames
 
 - [rename_identifier.shale](rename_identifier.shale): renames one

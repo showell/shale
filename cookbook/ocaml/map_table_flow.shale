@@ -1,0 +1,721 @@
+-- Each table an OCaml program keeps, read from OCaml's own parser
+-- (ocaml_tree, Shale's tools/ocaml_ast) and the typed tree dune's .cmt
+-- files hold (typed.shale): every Map, Hashtbl and assoc list the files
+-- write or read by key, with its key type, what its keys are made from,
+-- each write and read, the partial reads, and the guard arms over the
+-- reads: for a type audit, what a table holds, who writes it, and what its
+-- code refuses to find missing. A map, not a lint: it stops only on no
+-- `paths=`, a path that is no file, a file ocaml-ast refuses, a build it
+-- can't read, a record the typed tree gives no type, or a `table=` no
+-- table is.
+--
+--   cd <repo> && shale cookbook:ocaml/map_table_flow.shale paths=src/lower.ml
+--   shale cookbook:ocaml/map_table_flow.shale --args-stdin <<'ARGS'
+--   paths=src/**/*.ml
+--   table=Lower.env.locals
+--   ARGS
+--   shale cookbook:ocaml/map_table_flow.shale self_test=1
+--
+-- The arguments: `paths=` the files, comma-separated paths and globs (a
+-- glob with `*` goes on stdin with `--args-stdin`); `table=` one table's
+-- name, exactly as a run prints it, to print only its lines and its
+-- module's; `build=` the dune build folder whose .cmt files hold the
+-- files' types (`_build/default`, the repo's, by default: `dune build`
+-- first), and `ocaml_ast=` the ocaml-ast to read them with, a fresh
+-- build's to test it before installing (typed.shale).
+--
+-- A site is a name of a table operation, known by where the typer says it
+-- is declared (map.mli, hashtbl.mli or list.mli, and the name), so a
+-- functor's (`Slots.add` of a `Map.Make (Int)`, `Names.replace` of a
+-- `Hashtbl.Make`), an opened module's and an alias's count, and a
+-- function of the files' own never does:
+-- - write: Map's add, update and remove; Hashtbl's add, replace and
+--   remove; List's remove_assoc and remove_assq;
+-- - read: Map's find_opt and mem; Hashtbl's find_opt, find_all and mem;
+--   List's assoc_opt, assq_opt, mem_assoc and mem_assq;
+-- - partial: a read that raises when the key is missing, Map's and
+--   Hashtbl's find, List's assoc and assq;
+-- - a read through a reader: a call of a function whose body after its
+--   parameters ends in a read (through `let ... in` and `;`), or in a
+--   call of another reader, found to a fixpoint over every file: the
+--   reader's table (`via known`). A reader is known by its declaration,
+--   and the last one of its name at a file's top level also by its name
+--   when an .mli declares it; one in a module inside a file, called
+--   through an .mli, is not.
+-- - guard_arm: an arm whose body ends in one that always fails
+--   (parsed.shale's "Guards") in a `match` over a read, or over a tuple
+--   holding reads (the arm counts for each), or a `try` around one, at the
+--   guard's line: a key its code says is never missing, or a value found
+--   that it refuses.
+-- An operation's arguments are read in order through `|>` and `@@`; one
+-- passed on unapplied (`List.filter_map (Hashtbl.find_opt t)`) has no key,
+-- and one given no table (`fun k -> Slots.find_opt k`) is a table of its
+-- own, `(none given, at path:line)` by the run's path, in no module's line
+-- and no reader. Not sites: an operation on the whole table (`create`,
+-- `empty`, `iter`, `fold`, `length`, `filter_map_inplace`), Map's
+-- `split` and `find_first`, an assoc list built by `::`, and the Labels
+-- twins' operations (ListLabels, MoreLabels), whose labelled arguments the
+-- tree doesn't give: the counts say how many were skipped. Nor is a
+-- read's `Option.get` a partial read, or `if not (mem ...) then fail` a
+-- guard, and a function that matches a read and fails on the rest is no
+-- reader (wasm's `read`): its callers are uncounted.
+--
+-- A table is named by the argument the operation takes it as: a record
+-- field by its record's type and the field (`Lower.env.locals`), reached
+-- through `r.f` or bound by a record pattern (`{ integers; _ }`, `{ f =
+-- (x as y) }`; not where two names on its line are one, which the typed
+-- tree's declaration line can't tell apart), its type's arguments
+-- dropped (`'a poly.slots` is one table), a name
+-- by its path and where the build says it is declared (`seen
+-- (compiler_layers/x86/x86.ml:974)`, so each parameter is a table of its
+-- own), and anything else by its text and the run's path and line. A
+-- record type declared in a module inside a file can print with the
+-- compiler's stamp (`t/22.integers`), which an unrelated edit can change
+-- (typed.shale's header). A field's table follows the field; a value built and then stored in a
+-- field (`Slots.add k v found` folded into `fixed`), and a table handed
+-- to a function that writes it (x86's `touched`), is a table of its own:
+-- writes are not traced through functions as reads are.
+--
+-- The lines: first each functor's module (a Map.Make's, a Hashtbl.Make's),
+-- at its first site, then each table, by its first site, with its sites in
+-- the order they stand, the files in the order `paths=` gives:
+-- - `path:line: module Slots / S = Map.Make(Int) (map.mli): 4 tables: A,
+--   B, C, D`: one key type serving several tables, each keyed by its own
+--   kind of id. A module is its table type's module as the typer
+--   canonicalizes it, so an alias is the module it names, spelled each way
+--   it is written, and two modules of one functor applied to one argument
+--   are one, as OCaml's applicative functors make their types one.
+-- - `path:line: table T: <its types>; key <key types>; Slots (<.mli>);
+--   keys local_slot _ 7, index 2, via known 1; 7 writes, 4 reads, 1
+--   partial, 3 guard arms`: its module as spelled at its sites, and what
+--   its keys are made from, by the key's head (a call's function `f _`, a
+--   name, a constructor, `_.field`, `a constant`, else its text), each
+--   with its count.
+-- - `path:line: write T in v: Slots.add (local_slot local)`, and `read`
+--   and `partial` alike, `v` the top-level value it is in; a read through
+--   a reader is `via known: <the call>`.
+-- - `path:line: guard_arm T in v: None <- Slots.find_opt ...`, the arm's
+--   pattern and what its match is over.
+-- Types print with the stdlib's modules by their own names (`Hashtbl.t`,
+-- not `Stdlib__Hashtbl.t`). The lines come between two copies of the
+-- counts. `self_test=1` reads `cookbook/ocaml/plants/map_table_flow/`,
+-- built by dune in a folder of the run's (typed.shale's `build_plants`),
+-- each line ending `(* want: <tags> *)` giving exactly those lines, a
+-- table's first site `table` and a module's first `module`, and a
+-- `quiet_*.ml` plant none; and holds exactly the summary, every module's
+-- text and the texts of the tables PLANT_TEXTS names, each table's lines
+-- in site order, and `table=`'s lines for one table.
+-- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
+
+const SELF_TEST = arg("self_test", "") == "1"
+const PLANTS = "cookbook:ocaml/plants/map_table_flow"
+const PATHS = SELF_TEST and (PLANTS .. "/*.ml") or arg("paths", "")
+const ROOT = SELF_TEST and PLANTS or "."
+const TABLE = arg("table", "")
+const OCAML_AST_RUN = arg("ocaml_ast", "")
+use("cookbook:findings.shale")
+use("cookbook:ocaml/parsed.shale")
+use("cookbook:ocaml/typed.shale")
+
+const CHECKS = {"table", "module", "write", "read", "partial", "guard_arm"}
+
+-- Each table operation by its .mli and name: its kind, and which of its
+-- arguments are the table and the key, counted from 1.
+const OPS = {
+  ["map.mli"] = {
+    add = {kind = "write", table = 3, key = 1},
+    update = {kind = "write", table = 3, key = 1},
+    remove = {kind = "write", table = 2, key = 1},
+    find = {kind = "partial", table = 2, key = 1},
+    find_opt = {kind = "read", table = 2, key = 1},
+    mem = {kind = "read", table = 2, key = 1},
+  },
+  ["hashtbl.mli"] = {
+    add = {kind = "write", table = 1, key = 2},
+    replace = {kind = "write", table = 1, key = 2},
+    remove = {kind = "write", table = 1, key = 2},
+    find = {kind = "partial", table = 1, key = 2},
+    find_opt = {kind = "read", table = 1, key = 2},
+    find_all = {kind = "read", table = 1, key = 2},
+    mem = {kind = "read", table = 1, key = 2},
+  },
+  ["list.mli"] = {
+    assoc = {kind = "partial", table = 2, key = 1},
+    assq = {kind = "partial", table = 2, key = 1},
+    assoc_opt = {kind = "read", table = 2, key = 1},
+    assq_opt = {kind = "read", table = 2, key = 1},
+    mem_assoc = {kind = "read", table = 2, key = 1},
+    mem_assq = {kind = "read", table = 2, key = 1},
+    remove_assoc = {kind = "write", table = 2, key = 1},
+    remove_assq = {kind = "write", table = 2, key = 1},
+  },
+}
+
+-- The plants' table and module texts the self-test holds, by name.
+const PLANT_TEXTS = {
+  ["Map.Make(Int) (map.mli)"] = "module M / S / Slots = Map.Make(Int) (map.mli): 6 tables: Tables.env.arrays, Tables.env.locals, found (tables.ml:33), m (ops.ml:24), m (ops.ml:33), m (ops.ml:6)",
+  ["Registers.Names (hashtbl.mli)"] = "module Names = Registers.Names (hashtbl.mli): 1 table: named (registers.ml:28)",
+  ["h (ops.ml:6)"] = "table h (ops.ml:6): (int, int) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys (if b.key > 0 then 1 else 2) 1, _.key 1, a constant 1, fst _ 1; 2 writes, 2 reads, 0 partial, 0 guard arms",
+  ["c (ops.ml:6)"] = "table c (ops.ml:6): (Ops.k, int) Hashtbl.t; key Ops.k; Hashtbl (hashtbl.mli); keys K 1; 0 writes, 1 read, 0 partial, 0 guard arms",
+  ["Ops.held.cells"] = "table Ops.held.cells: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 3, a constant 1; 1 write, 3 reads, 0 partial, 1 guard arm",
+  ["summary"] = "map_table_flow (OCaml): 8 files; 23 tables, 2 functor modules, 19 readers; 15 writes, 35 reads, 5 partial, 9 guard arms; 1 Labels operation not read",
+  ["Tables.env.locals"] = "table Tables.env.locals: Tables.bound Map.Make(Int).t; key int; Slots (map.mli); keys local_slot _ 5, via Tables.known 3, a constant 2, via Lookup.find_local 1, via User.look 1, via early 1, via known 1, via known_again 1; 2 writes, 13 reads, 0 partial, 4 guard arms",
+  ["Tables.env.arrays"] = "table Tables.env.arrays: int Map.Make(Int).t; key int; Slots (map.mli); keys array_slot _ 3; 1 write, 1 read, 1 partial, 1 guard arm",
+  ["Registers.state.reads"] = "table Registers.state.reads: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys index 2; 1 write, 1 read, 0 partial, 1 guard arm",
+  ["seen (registers.ml:10)"] = "table seen (registers.ml:10): (string, int) Hashtbl.t; key string; H (hashtbl.mli) / Hashtbl (hashtbl.mli); keys a constant 2; 1 write, 0 reads, 1 partial, 0 guard arms",
+  ["t (registers.ml:18)"] = "table t (registers.ml:18): (int, 'a) Hashtbl.t; key (none given); Hashtbl (hashtbl.mli); keys (no key) 1; 0 writes, 1 read, 0 partial, 0 guard arms",
+  ["(none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32)"] = "table (none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32): (none given); key int; Slots (map.mli); keys k 1; 0 writes, 1 read, 0 partial, 0 guard arms",
+  ["readers"] = "19",
+  ["Ops.poly.slots"] = "table Ops.poly.slots: (int, 'a) Hashtbl.t / (int, int) Hashtbl.t / (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys a constant 3; 0 writes, 3 reads, 0 partial, 0 guard arms",
+}
+
+-- A type as the typer prints it, the stdlib's modules by their own names
+-- (`Stdlib__Hashtbl.t` is `Hashtbl.t`).
+function shown_type(s)
+  return substitute(s, "Stdlib__", "", {missing_ok = true})
+end
+
+function cut(s, n)
+  if #s > n then return sub(s, 1, n - 3) .. "..." end
+  return s
+end
+
+function padded(n)
+  local s = "" .. n
+  while #s < 7 do s = "0" .. s end
+  return s
+end
+
+-- A function type's parameters and result, split at its arrows outside
+-- parentheses, brackets and an object type's `< >`.
+function arrow_parts(s)
+  local parts = {}
+  local depth = 0
+  local start = 1
+  local i = 1
+  while i <= #s do
+    local ch = sub(s, i, i)
+    if sub(s, i, i + 3) == " -> " then
+      if depth == 0 then
+        push(parts, sub(s, start, i - 1))
+        start = i + 4
+      end
+      i = i + 3
+    elseif ch == "(" or ch == "[" or ch == "<" then
+      depth = depth + 1
+    elseif ch == ")" or ch == "]" or ch == ">" then
+      depth = depth - 1
+    end
+    i = i + 1
+  end
+  push(parts, sub(s, start))
+  return parts
+end
+
+-- The module whose `t` an operation's table argument is, by the typer's
+-- canonical path (`Stdlib__Map.Make(Stdlib__Int)`, `Lower.Operands`),
+-- from the operation's type and its table's place; "" when that isn't a
+-- `t`.
+function table_module(typed_as, place)
+  local parts = arrow_parts(typed_as)
+  if place > #parts then return "" end
+  local words = split(trim(parts[place]), " ")
+  local last = words[#words]
+  if not ends_with(last, ".t") then return "" end
+  return sub(last, 1, #last - 2)
+end
+
+-- The operation node `i` names, {kind, table, key, mli, module (as
+-- spelled), id (table_module's), functor}, or nil.
+function op_named(t, nodes, i)
+  local v = value_declared(t, nodes, i)
+  if v == nil or not has_key(OPS, v.file) then return nil end
+  local name = last_part(v.path)
+  if not has_key(OPS[v.file], name) then return nil end
+  local op = OPS[v.file][name]
+  local parts = split(v.path, ".")
+  local held = {}
+  for k = 1, #parts - 1 do
+    if not (k == 1 and parts[k] == "Stdlib") then push(held, parts[k]) end
+  end
+  local id = table_module(expr_type(t, nodes, i) or "", op.table)
+  if id == "" then id = join(held, ".") end
+  local own = v.file == "list.mli" or id == "Stdlib__Hashtbl"
+  return {kind = op.kind, table = op.table, key = op.key, mli = v.file, module = join(held, "."), id = id, functor = not own}
+end
+
+-- The arguments a name at `i` is applied to, in order, through `|>` and
+-- `@@`, and the node of the whole call: {args, at}.
+function call_args(nodes, i)
+  local args = {}
+  local at = i
+  local p = nodes[i].parent
+  if p > 0 and nodes[p].kind == "Pexp_apply" and nodes[p].kids[1] == i then
+    for k = 2, #nodes[p].kids do push(args, nodes[p].kids[k]) end
+    at = p
+  end
+  local q = nodes[at].parent
+  if q > 0 and nodes[q].kind == "Pexp_apply" and #nodes[q].kids == 3 and nodes[nodes[q].kids[1]].kind == "Pexp_ident" then
+    local f = get(nodes[nodes[q].kids[1]], "name", "")
+    if f == "|>" and nodes[q].kids[3] == at then
+      push(args, nodes[q].kids[2])
+      at = q
+    elseif f == "@@" and nodes[q].kids[2] == at then
+      push(args, nodes[q].kids[3])
+      at = q
+    end
+  end
+  return {args = args, at = at}
+end
+
+-- Each variable a file's patterns bind (`x`, and `as x`'s) by
+-- `name:line`, the declaration the typer gives a name; 0 where two on one
+-- line share a name, which that can't tell apart.
+function variables_of(nodes)
+  local got = {}
+  for i = 1, #nodes do
+    local n = nodes[i]
+    if n.kind == "Ppat_var" or n.kind == "Ppat_alias" then
+      local key = get(n, "name", "") .. ":" .. n.line
+      got[key] = has_key(got, key) and 0 or i
+    end
+  end
+  return got
+end
+
+-- A type's head, its arguments dropped (`int Tbl.poly` is `Tbl.poly`).
+function type_head(s)
+  local words = split(trim(s), " ")
+  return words[#words]
+end
+
+-- The field a name declared at `line` binds, when it is a record
+-- pattern's (`{ integers; _ }`, `{ locals = l; _ }`, under any `as` or
+-- constraint): `Type.field` by the record pattern's type; else "".
+function field_bound(t, nodes, vars, name, line)
+  local i = get(vars, name .. ":" .. line, 0)
+  if i == 0 then return "" end
+  local j = i
+  local p = nodes[i].parent
+  while p > 0 and (nodes[p].kind == "Ppat_constraint" or nodes[p].kind == "Ppat_alias") do
+    j = p
+    p = nodes[p].parent
+  end
+  if p == 0 or nodes[p].kind ~= "Ppat_record" then return "" end
+  local fields = split(get(nodes[p], "fields", ""), ",")
+  for k = 1, #nodes[p].kids do
+    if nodes[p].kids[k] == j and k <= #fields then
+      local record = pattern_type(t, nodes, p)
+      if record == nil then fail("map_table_flow: the typed tree holds no type for the record pattern at " .. nodes[p].line .. ":" .. nodes[p].column) end
+      return type_head(record) .. "." .. last_part(trim(fields[k]))
+    end
+  end
+  return ""
+end
+
+-- A table's name, from the argument `k` an operation takes it as (0 for
+-- none given: the site's own, at `path:line`).
+function table_named(t, nodes, source_lines, path, line, k, vars)
+  if k == 0 then return "(none given, at " .. path .. ":" .. line .. ")" end
+  local j = bare_expr(nodes, k)
+  local n = nodes[j]
+  if n.kind == "Pexp_field" then
+    local record = expr_type(t, nodes, n.kids[1])
+    if record == nil then fail("map_table_flow: the typed tree holds no type for the record at " .. path .. ":" .. n.line .. ":" .. n.column) end
+    return type_head(record) .. "." .. last_part(get(n, "name", ""))
+  end
+  if n.kind == "Pexp_ident" then
+    local v = value_declared(t, nodes, j)
+    if v ~= nil and v.line > 0 and v.file == below_root(ROOT, path) then
+      local field = field_bound(t, nodes, vars, v.path, v.line)
+      if field ~= "" then return field end
+    end
+    if v ~= nil and v.line > 0 then return v.path .. " (" .. v.file .. ":" .. v.line .. ")" end
+    if v ~= nil then return v.path end
+  end
+  return cut(source_of(source_lines, n), 40) .. " (" .. path .. ":" .. n.line .. ")"
+end
+
+-- What a key at `k` is made from: a call's function, a name, a
+-- constructor, a field, a constant, else its text.
+function key_head(nodes, source_lines, k)
+  if k == 0 then return "(no key)" end
+  local n = nodes[bare_expr(nodes, k)]
+  if n.kind == "Pexp_apply" then
+    local c = call_of(nodes, bare_expr(nodes, k))
+    if c.name ~= "" then return c.name .. " _" end
+  elseif n.kind == "Pexp_ident" or n.kind == "Pexp_construct" then
+    return get(n, "name", "")
+  elseif n.kind == "Pexp_field" then
+    return "_." .. last_part(get(n, "name", ""))
+  elseif n.kind == "Pexp_constant" then
+    return "a constant"
+  end
+  return cut(source_of(source_lines, n), 30)
+end
+
+-- The match or try node `at` is what it's over, alone or in a tuple, or 0.
+function match_over(nodes, at)
+  local j = at
+  local p = nodes[j].parent
+  while p > 0 and nodes[p].kind == "Pexp_constraint" do
+    j = p
+    p = nodes[p].parent
+  end
+  if p > 0 and nodes[p].kind == "Pexp_tuple" then
+    local q = nodes[p].parent
+    if q > 0 and nodes[q].kind == "Pexp_match" and nodes[q].kids[1] == p then return q end
+    return 0
+  end
+  if p > 0 and (nodes[p].kind == "Pexp_match" or nodes[p].kind == "Pexp_try") and nodes[p].kids[1] == j then return p end
+  return 0
+end
+
+-- The last binding at a file's top level of `name`, the one an .mli
+-- exports, or 0.
+function last_top(nodes, name)
+  local last = 0
+  for item in nodes[1].kids do
+    if nodes[item].kind == "Pstr_value" then
+      for b in nodes[item].kids do
+        if nodes[b].kind == "value_binding" and #nodes[b].kids >= 1 then
+          local p = nodes[bare_pattern(nodes, nodes[b].kids[1])]
+          if p.kind == "Ppat_var" and p.name == name then last = b end
+        end
+      end
+    end
+  end
+  return last
+end
+
+-- A binding's declaration keys, `file:line name` as the typer names its
+-- file, and for the last one of its name at the file's top level
+-- `file.ml top name` too (what a call of the file's own top-level value
+-- names when an .mli declares it); none for a binding that is no
+-- named function.
+function binding_keys(f, nodes, b)
+  local p = nodes[bare_pattern(nodes, nodes[b].kids[1])]
+  if p.kind ~= "Ppat_var" or function_body(nodes, nodes[b].kids[#nodes[b].kids]) == 0 then return {} end
+  local file = below_root(ROOT, f.path)
+  local got = {file .. ":" .. p.line .. " " .. p.name}
+  local item = nodes[b].parent
+  if nodes[item].kind == "Pstr_value" and nodes[nodes[item].parent].kind == "structure" and last_top(nodes, p.name) == b then push(got, file .. " top " .. p.name) end
+  return got
+end
+
+-- The declaration key of the function a call at `i` names, or "".
+function called_key(t, nodes, i)
+  local n = nodes[i]
+  if n.kind ~= "Pexp_apply" or nodes[n.kids[1]].kind ~= "Pexp_ident" then return "" end
+  local v = value_declared(t, nodes, n.kids[1])
+  if v == nil or v.line == 0 then return "" end
+  if ends_with(v.file, ".mli") then
+    local parts = split(v.path, ".")
+    local stem = basename(sub(v.file, 1, #v.file - 4))
+    local unit = upper(sub(stem, 1, 1)) .. sub(stem, 2)
+    local inside = #parts >= 2 and parts[#parts - 1] or ""
+    if inside ~= unit and not ends_with(inside, "__" .. unit) then return "" end
+    return sub(v.file, 1, #v.file - 1) .. " top " .. last_part(v.path)
+  end
+  return v.file .. ":" .. v.line .. " " .. last_part(v.path)
+end
+
+-- The Labels twins' .mli files, each with the .mli whose operations it
+-- relabels.
+const LABELS_TWINS = {["listLabels.mli"] = {"list.mli"}, ["moreLabels.mli"] = {"hashtbl.mli", "map.mli"}}
+
+-- Whether node `i` names a Labels twin's table operation, which this
+-- doesn't read: ListLabels' assoc lists, and MoreLabels' Hashtbl and Map
+-- by the operation's type (not its Set, whose `mem` and `add` share the
+-- names).
+function labels_twin_op(t, nodes, i)
+  local v = value_declared(t, nodes, i)
+  if v == nil or not has_key(LABELS_TWINS, v.file) then return false end
+  local typed_as = expr_type(t, nodes, i) or ""
+  if v.file == "moreLabels.mli" and not contains(typed_as, "Hashtbl") and not contains(typed_as, "Map.") then return false end
+  for mli in LABELS_TWINS[v.file] do
+    if has_key(OPS[mli], last_part(v.path)) then return true end
+  end
+  return false
+end
+
+-- Every file's direct sites, {path, line, kind, table, module, mli, text,
+-- head, key_type, table_type, value, at, functor, id}, by `path|at`, and
+-- how many Labels operations were skipped.
+function direct_sites(files, typed)
+  local sites = {}
+  local at = {}
+  local skipped = 0
+  for f in files do
+    local t = typed[f.path]
+    local nodes = f.nodes
+    local source_lines = split(read(f.path), "\n")
+    local vars = variables_of(nodes)
+    for i = 1, #nodes do
+      local op = nodes[i].kind == "Pexp_ident" and op_named(t, nodes, i) or nil
+      if nodes[i].kind == "Pexp_ident" and labels_twin_op(t, nodes, i) then skipped = skipped + 1 end
+      if op ~= nil then
+        local call = call_args(nodes, i)
+        local tk = get(call.args, op.table, 0)
+        local kk = get(call.args, op.key, 0)
+        local text = get(nodes[i], "name", "")
+        if kk > 0 then text = text .. " " .. cut(source_of(source_lines, nodes[kk]), 60) end
+        local s = {passed = tk == 0, path = f.path, line = nodes[call.at].line, kind = op.kind, table = table_named(t, nodes, source_lines, f.path, nodes[call.at].line, tk, vars), module = op.module, mli = op.mli, text = text, head = key_head(nodes, source_lines, kk), key_type = kk > 0 and shown_type(expr_type(t, nodes, kk) or "?") or "", table_type = tk > 0 and shown_type(expr_type(t, nodes, tk) or "?") or "", value = value_of(nodes, source_lines, i), at = call.at, functor = op.functor, id = op.id}
+        push(sites, s)
+        at[f.path .. "|" .. call.at] = s
+      end
+    end
+  end
+  return {sites = sites, at = at, skipped = skipped}
+end
+
+-- The readers to a fixpoint, each a function whose body ends in a read or
+-- a reader's call: {by_key, count}, each by its declaration keys
+-- (binding_keys) as {table, kind, module, mli, functor, id}.
+function readers_of(files, typed, at)
+  local readers = {}
+  local n = 0
+  local grew = true
+  while grew do
+    grew = false
+    for f in files do
+      local nodes = f.nodes
+      for b = 1, #nodes do
+        local held = (nodes[b].kind == "value_binding" and #nodes[b].kids >= 2) and binding_keys(f, nodes, b) or {}
+        if #held > 0 and not has_key(readers, held[1]) then
+          local tail = tail_expr(nodes, function_body(nodes, nodes[b].kids[#nodes[b].kids]))
+          local s = get(at, f.path .. "|" .. tail, nil)
+          local via = called_key(typed[f.path], nodes, tail)
+          local found = nil
+          if s ~= nil and not s.passed and (s.kind == "read" or s.kind == "partial") then
+            found = {table = s.table, kind = s.kind, module = s.module, mli = s.mli, functor = s.functor, id = s.id}
+          elseif via ~= "" and has_key(readers, via) then
+            found = readers[via]
+          end
+          if found ~= nil then
+            for key in held do readers[key] = found end
+            n = n + 1
+            grew = true
+          end
+        end
+      end
+    end
+  end
+  return {by_key = readers, count = n}
+end
+
+-- Each read through a reader: a call of one, as a site.
+function reader_sites(files, typed, readers)
+  local sites = {}
+  for f in files do
+    local t = typed[f.path]
+    local nodes = f.nodes
+    local source_lines = split(read(f.path), "\n")
+    for i = 1, #nodes do
+      local key = called_key(t, nodes, i)
+      if key ~= "" and has_key(readers, key) then
+        local r = readers[key]
+        local name = get(nodes[nodes[i].kids[1]], "name", "")
+        push(sites, {path = f.path, line = nodes[i].line, kind = r.kind, table = r.table, module = r.module, mli = r.mli, text = "via " .. name .. ": " .. cut(source_of(source_lines, nodes[i]), 60), head = "via " .. name, key_type = "", table_type = "", value = value_of(nodes, source_lines, i), at = i, functor = r.functor, id = r.id})
+      end
+    end
+  end
+  return sites
+end
+
+-- The guard arms over the reads among `sites`, as sites.
+function guard_sites(files, sites, helpers)
+  local by_path = {}
+  for f in files do by_path[f.path] = f end
+  local got = {}
+  for s in sites do
+    if s.kind == "read" or s.kind == "partial" then
+      local nodes = by_path[s.path].nodes
+      local m = match_over(nodes, s.at)
+      if m > 0 then
+        local source_lines = split(read(s.path), "\n")
+        for arm in arms_of(nodes, m) do
+          if arm.body > 0 and diverges(nodes, tail_expr(nodes, arm.body), helpers, s.path) then
+            local guard = tail_expr(nodes, arm.body)
+            push(got, {path = s.path, line = nodes[guard].line, kind = "guard_arm", table = s.table, module = s.module, mli = s.mli, text = source_of(source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, source_lines, m), head = "", key_type = "", table_type = "", value = value_of(nodes, source_lines, m), at = guard, functor = s.functor, id = s.id})
+          end
+        end
+      end
+    end
+  end
+  return got
+end
+
+-- `items`' distinct strings, sorted, joined by " / ", "" left out.
+function distinct(items)
+  local seen = {}
+  for x in items do
+    if x ~= "" then seen[x] = true end
+  end
+  return join(sort(keys(seen)), " / ")
+end
+
+-- The tally of `items`, most first, then by name: `a 3, b 1`.
+function tallied(items)
+  local n = {}
+  for x in items do
+    if x ~= "" then n[x] = get(n, x, 0) + 1 end
+  end
+  local order = {}
+  for x in keys(n) do push(order, padded(9999999 - n[x]) .. "\t" .. x) end
+  local got = {}
+  for k in sort(order) do
+    local x = split(k, "\t")[2]
+    push(got, x .. " " .. n[x])
+  end
+  return join(got, ", ")
+end
+
+function plural(n, one, many)
+  return n .. " " .. (n == 1 and one or many)
+end
+
+-- Each table's header text, from its sites.
+function table_text(name, sites)
+  local types = {}
+  local key_types = {}
+  local heads = {}
+  local served = {}
+  local n = {write = 0, read = 0, partial = 0, guard_arm = 0}
+  for s in sites do
+    push(types, s.table_type)
+    push(key_types, s.key_type)
+    push(heads, s.head)
+    push(served, s.module .. " (" .. s.mli .. ")")
+    n[s.kind] = n[s.kind] + 1
+  end
+  local key = distinct(key_types)
+  local typed_as = distinct(types)
+  return "table " .. name .. ": " .. (typed_as ~= "" and typed_as or "(none given)") .. "; key " .. (key ~= "" and key or "(none given)") .. "; " .. distinct(served) .. "; keys " .. tallied(heads) .. "; " .. plural(n.write, "write", "writes") .. ", " .. plural(n.read, "read", "reads") .. ", " .. n.partial .. " partial, " .. plural(n.guard_arm, "guard arm", "guard arms")
+end
+
+if PATHS == "" then fail("map_table_flow: paths= names the files, comma-separated paths and globs") end
+const paths = ocaml_paths("map_table_flow", PATHS)
+const parsed = parse_ocaml_files(paths)
+const parsed_paths = {}
+const file_order = {}
+for f in parsed.files do
+  push(parsed_paths, f.path)
+  file_order[f.path] = #parsed_paths
+end
+const typed = SELF_TEST and ocaml_types(parsed_paths, {root = PLANTS, build = build_plants(PLANTS), program = OCAML_AST_RUN}) or ocaml_types(parsed_paths, {build = arg("build", ""), program = OCAML_AST_RUN})
+const helpers = guard_helpers(parsed.files)
+const direct = direct_sites(parsed.files, typed)
+const readers_found = readers_of(parsed.files, typed, direct.at)
+const readers = readers_found.by_key
+const all_sites = {}
+for s in direct.sites do push(all_sites, s) end
+for s in reader_sites(parsed.files, typed, readers) do push(all_sites, s) end
+for s in guard_sites(parsed.files, all_sites, helpers) do push(all_sites, s) end
+
+-- The sites in order, each table's together, the tables by first site.
+const ordered = {}
+for k = 1, #all_sites do
+  local s = all_sites[k]
+  push(ordered, padded(file_order[s.path]) .. padded(s.line) .. padded(k) .. "\t" .. k)
+end
+sort(ordered)
+const by_table = {}
+const table_order = {}
+const module_tables = {}
+const module_order = {}
+for o in ordered do
+  local s = all_sites[parse_int(split(o, "\t")[2])]
+  if not has_key(by_table, s.table) then
+    by_table[s.table] = {}
+    push(table_order, s.table)
+  end
+  push(by_table[s.table], s)
+  local m = shown_type(s.id) .. " (" .. s.mli .. ")"
+  if s.functor and not get(s, "passed", false) then
+    if not has_key(module_tables, m) then
+      module_tables[m] = {first = s, tables = {}, spelled = {}}
+      push(module_order, m)
+    end
+    module_tables[m].tables[s.table] = true
+    module_tables[m].spelled[s.module] = true
+  end
+end
+
+-- The lines for `only` (one table's name, or "" for all): each functor's
+-- module serving it, then each table's; {shown, found_at, text_of,
+-- counts}.
+function rendered(only)
+  local shown = {}
+  local found_at = {}
+  local text_of = {}
+  local counts = {write = 0, read = 0, partial = 0, guard_arm = 0}
+  for m in module_order do
+    local held = module_tables[m]
+    local names = sort(keys(held.tables))
+    local text = "module " .. join(sort(keys(held.spelled)), " / ") .. " = " .. m .. ": " .. plural(#names, "table", "tables") .. ": " .. join(names, ", ")
+    text_of[m] = text
+    if only == "" or has_key(held.tables, only) then
+      push(shown, held.first.path .. ":" .. held.first.line .. ": " .. text)
+      push_at(found_at, held.first.path .. ":" .. held.first.line, "module")
+    end
+  end
+  for name in table_order do
+    local sites = by_table[name]
+    local text = table_text(name, sites)
+    text_of[name] = text
+    for s in sites do counts[s.kind] = counts[s.kind] + 1 end
+    if only == "" or only == name then
+      push(shown, sites[1].path .. ":" .. sites[1].line .. ": " .. text)
+      push_at(found_at, sites[1].path .. ":" .. sites[1].line, "table")
+      for s in sites do
+        push(shown, s.path .. ":" .. s.line .. ": " .. s.kind .. " " .. name .. " in " .. s.value .. ": " .. cut(s.text, 160))
+        push_at(found_at, s.path .. ":" .. s.line, s.kind)
+      end
+    end
+  end
+  return {shown = shown, found_at = found_at, text_of = text_of, counts = counts}
+end
+
+if TABLE ~= "" and not has_key(by_table, TABLE) then fail("map_table_flow: no table is named " .. TABLE .. " in these files; a run without table= prints every name") end
+const out = rendered(TABLE)
+const counts = out.counts
+const summary = "map_table_flow (OCaml): " .. #paths .. " files; " .. plural(#table_order, "table", "tables") .. ", " .. plural(#module_order, "functor module", "functor modules") .. ", " .. plural(readers_found.count, "reader", "readers") .. "; " .. plural(counts.write, "write", "writes") .. ", " .. plural(counts.read, "read", "reads") .. ", " .. counts.partial .. " partial, " .. plural(counts.guard_arm, "guard arm", "guard arms") .. (direct.skipped > 0 and ("; " .. plural(direct.skipped, "Labels operation", "Labels operations") .. " not read") or "") .. (TABLE ~= "" and ("; shown: " .. TABLE) or "")
+print_findings(summary, out.shown)
+fail_if_ocaml_refused("map_table_flow", parsed.refused)
+
+-- Whether each table's lines in `shown` stand in its sites' order: the
+-- files as `paths=` gives them, then by line.
+function in_site_order(shown)
+  local wrong = {}
+  local last = {}
+  for l in shown do
+    local m = re_find(l, "^([^:]+:[^:]+):([0-9]+): (write|read|partial|guard_arm) (.+) in ")
+    if m ~= nil then
+      local at = padded(file_order[m.groups[1]]) .. padded(parse_int(m.groups[2]))
+      local name = m.groups[4]
+      if has_key(last, name) and last[name] > at then push(wrong, "out of order: " .. l) end
+      last[name] = at
+    end
+  end
+  return wrong
+end
+
+if SELF_TEST then
+  local held = want_mark_errors(paths, out.found_at, CHECKS)
+  local text_of = out.text_of
+  text_of["readers"] = "" .. readers_found.count
+  text_of["summary"] = summary
+  for key in keys(PLANT_TEXTS) do
+    if get(text_of, key, "") ~= PLANT_TEXTS[key] then push(held.wrong, key .. ": text [" .. get(text_of, key, "") .. "], want [" .. PLANT_TEXTS[key] .. "]") end
+  end
+  for w in in_site_order(out.shown) do push(held.wrong, w) end
+  local one = rendered("Tables.env.arrays").shown
+  if #one ~= 6 then push(held.wrong, "table=Tables.env.arrays: " .. #one .. " lines, want 6 (its module, its header, its 4 sites)") end
+  for l in one do
+    if not contains(l, "Tables.env.arrays") then push(held.wrong, "table=Tables.env.arrays shows another's line: " .. l) end
+  end
+  for w in held.wrong do print("FAIL " .. w) end
+  if #held.wrong > 0 then fail("map_table_flow self_test: " .. #held.wrong .. " wrong") end
+  print("map_table_flow (OCaml) self_test: PASS (" .. #paths .. " plants, " .. held.marks .. " marked lines: each gives exactly its marks, no other line a finding, every kind fires; " .. count(PLANT_TEXTS) .. " texts exact, the summary's among them; each table's lines in site order; table= shows one table's lines)")
+end
