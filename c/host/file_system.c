@@ -30,6 +30,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "buf.h"
@@ -263,13 +264,32 @@ typedef enum {
 } FileSystemKind;
 
 // What `stat` answers, as Zig's `Stat`: the size, the kind, and the
-// modification time in whole seconds and their nanoseconds.
+// modification time in whole seconds and their nanoseconds; the change time
+// in whole seconds, which any change to the file or to what a folder holds
+// sets to the time it was made; and which file it is, its device and inode.
 typedef struct {
     uint64_t size;
     FileSystemKind kind;
     int64_t mtime_s;
     int64_t mtime_ns;
+    int64_t ctime_s;
+    uint64_t device;
+    uint64_t inode;
 } FileSystemStat;
+
+// Which folder a listing read: its device and inode, from the listing's own
+// open folder, so a later stat can say whether a path still names it.
+typedef struct {
+    uint64_t device;
+    uint64_t inode;
+} FileSystemIdentity;
+
+// The clock's time in whole seconds, as a file's change time is kept.
+static inline int64_t file_system_now_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec;
+}
 
 static FileSystemKind file_system_kind_of(mode_t m) {
     if (S_ISREG(m)) return FILE_SYSTEM_KIND_FILE;
@@ -458,6 +478,9 @@ static inline FileSystemErr file_system_stat(const FileSystem *fs, OsStr path, F
     out->kind = file_system_kind_of(st.st_mode);
     out->mtime_s = (int64_t)st.st_mtim.tv_sec;
     out->mtime_ns = (int64_t)st.st_mtim.tv_nsec;
+    out->ctime_s = (int64_t)st.st_ctim.tv_sec;
+    out->device = (uint64_t)st.st_dev;
+    out->inode = (uint64_t)st.st_ino;
     return FILE_SYSTEM_OK;
 }
 
@@ -491,11 +514,13 @@ static FileSystemKind file_system_kind_of_dirent(unsigned char t) {
     return FILE_SYSTEM_KIND_OTHER;
 }
 
-// What a folder holds, in the order the disk gives it; a folder that is not
-// there holds nothing.
-static inline FileSystemErr file_system_list(const FileSystem *fs, Arena *a, OsStr dir, FileSystemEntries *out) {
+// What a folder holds, in the order the disk gives it, and, when `of` is not
+// NULL, which folder it was; a folder that is not there holds nothing, and
+// is none (0, 0).
+static inline FileSystemErr file_system_list_of(const FileSystem *fs, Arena *a, OsStr dir, FileSystemEntries *out, FileSystemIdentity *of) {
     (void)fs;
     *out = FileSystemEntries_make(a);
+    if (of != NULL) memset(of, 0, sizeof *of);
     FileSystemCPath cp;
     const char *c = NULL;
     FileSystemErr e = file_system_cstr(&cp, dir, &c);
@@ -503,6 +528,16 @@ static inline FileSystemErr file_system_list(const FileSystem *fs, Arena *a, OsS
     DIR *d = opendir(c);
     if (d == NULL && errno == ENOENT) return FILE_SYSTEM_OK; // skip: every caller stats the folder first
     if (d == NULL) return file_system_err_of(errno);
+    if (of != NULL) {
+        struct stat st;
+        if (fstat(dirfd(d), &st) != 0) {
+            FileSystemErr why = file_system_err_of(errno);
+            closedir(d);
+            return why;
+        }
+        of->device = (uint64_t)st.st_dev;
+        of->inode = (uint64_t)st.st_ino;
+    }
     FileSystemErr got = FILE_SYSTEM_OK;
     struct dirent *ent = NULL;
     Str n = S("");
@@ -515,6 +550,12 @@ static inline FileSystemErr file_system_list(const FileSystem *fs, Arena *a, OsS
     }
     closedir(d);
     return got;
+}
+
+// What a folder holds, in the order the disk gives it; a folder that is not
+// there holds nothing.
+static inline FileSystemErr file_system_list(const FileSystem *fs, Arena *a, OsStr dir, FileSystemEntries *out) {
+    return file_system_list_of(fs, a, dir, out, NULL);
 }
 
 // Up to `buf.len` bytes from `offset`, into `*got`.

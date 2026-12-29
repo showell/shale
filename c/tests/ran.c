@@ -199,6 +199,7 @@ static void ran_run(Ran *x, Str src, Budgets b) {
     x->files.path = path;
     if (!paths_run_folders_make(&x->lh.paths, &x->files.path)) abort();
     x->files.effects = Effects_make(&x->values);
+    x->files.walk = NULL;
     r->files = &x->files;
     RunHost host = {&x->lh, host_call};
     RunHost metal = {NULL, NULL};

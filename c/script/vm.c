@@ -300,6 +300,7 @@ static STATUS_MUST_USE Status collect_run(Run *r, Pos pos, Values stack, Values 
         r->files->effects = kept;
         r->files->scan_buf.ptr = NULL;
         r->files->scan_buf.len = 0;
+        r->files->walk = NULL;
     }
     Status s = OK;
     for (size_t i = 0; s == OK && i < stack.len; i++) s = copier_copy(&c, &at(stack, i));

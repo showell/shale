@@ -267,6 +267,9 @@ const SLOW_TESTS = {
   {file = "c/tests/host/test_jobs.c", waits = {}},
   -- Its attack waits out a TERM's grace before the KILL.
   {file = "c/tests/host_builtins/test_host_procs.c", waits = {}},
+  -- A walk's cursor holds a folder only once it is a second older than its
+  -- listing: the test sleeps past that.
+  {file = "c/tests/file_system/test_builtins.c", waits = {"a_walk_from_its_cursor_sees_every_change_between_parts_once_its_folders_are_old"}},
 }
 
 -- ── Binaries of several parts ───────────────────────────────────────────

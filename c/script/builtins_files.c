@@ -30,6 +30,13 @@ typedef struct RunFiles {
     Effects effects;
     // The buffer every scan reuses, in the values' arena; a yield drops it.
     Bytes scan_buf;
+    // Where the last `walk` part ended, so the next goes on from there
+    // (builtins_walk.c's WalkCursor); NULL for none. In the values' arena:
+    // a yield drops it.
+    struct WalkCursor *walk;
+    // Seconds added to the clock a walk reads: 0 in a run; a test's, so the
+    // files it put before a run read as older than the walk's listings.
+    int64_t clock_ahead_s;
     // A change's diff as one line, the CLI's way unless `--verbose`.
     bool diffs_summary;
 } RunFiles;
@@ -128,17 +135,22 @@ static int builtin_entry_order(const void *x, const void *y) {
 }
 
 // A folder's entries sorted by name, charged as `ls` is: a step an entry and
-// the sort's bound. The caller counts the read. A folder's names are distinct,
-// so qsort, which is not stable, gives the one order there is.
-static STATUS_MUST_USE Status builtin_sorted_entries(Run *r, Pos pos, Builtin b, OsStr full, Str rel, FileSystemEntries *out) {
+// the sort's bound, and, when `of` is not NULL, which folder it was. The
+// caller counts the read. A folder's names are distinct, so qsort, which is
+// not stable, gives the one order there is.
+static STATUS_MUST_USE Status builtin_sorted_entries_of(Run *r, Pos pos, Builtin b, OsStr full, Str rel, FileSystemEntries *out, FileSystemIdentity *of) {
     RunFiles *rs = builtin_files_of(r);
-    FileSystemErr e = file_system_list(rs->file_system, r->ctx.values, full, out);
+    FileSystemErr e = file_system_list_of(rs->file_system, r->ctx.values, full, out, of);
     if (e != FILE_SYSTEM_OK) return builtin_file_system_failed(r, pos, b, rel, e);
     uint64_t name_bytes = 0;
     for (size_t i = 0; i < out->len; i++) name_bytes += at(*out, i).name.len;
     TRY(run_charge(r, pos, out->len + builtin_sort_bound(out->len, name_bytes)));
     if (out->len > 1) qsort(out->ptr, out->len, sizeof(FileSystemEntry), builtin_entry_order);
     return OK;
+}
+
+static STATUS_MUST_USE Status builtin_sorted_entries(Run *r, Pos pos, Builtin b, OsStr full, Str rel, FileSystemEntries *out) {
+    return builtin_sorted_entries_of(r, pos, b, full, rel, out, NULL);
 }
 
 // ── `ls`, `stat`, `exists`, `is_dir` ──

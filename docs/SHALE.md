@@ -647,6 +647,15 @@ change_bytes` past those budgets.
   or "" for the start). The walk goes on after it in its own order, the
   path there or not: each folder on it is listed again, and the walk
   takes the first name past it. In parts, a walk gives each entry once.
+  When the run's last part ended there, on the same walk (its path,
+  `depth` and `skip`), the part goes on from where that one stopped
+  instead, a stat of each folder it was in in place of its listing: so a
+  walk in parts costs in proportion to what it gives, however big a
+  folder. A folder's listing is kept only while its path names the same
+  folder and nothing in it has changed since a second before the listing;
+  any other folder on the path, and one the walk had finished, is listed
+  again. A `yield` drops where the last part stopped, and so does a part
+  of another walk.
 - `keep_reads`: the reads to keep for the rest of the run.
   The part ends with its `more` entry before an entry could leave fewer:
   an entry takes at most two (its stat, and a folder's listing). With no

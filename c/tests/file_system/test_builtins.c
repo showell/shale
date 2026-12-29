@@ -331,6 +331,222 @@ TEST(many_creates_hold_under_900_bytes_of_the_arena_each) {
     EXPECT(each < 900);
 }
 
+// ── A walk in parts, from its cursor ──
+
+// Every entry of `walk("t")`, a part at a time, each path printed, then the
+// count; CHANGE runs after the first part.
+#define WALK_EVERY_PART(CHANGE) "local after = \"\"\nlocal n = 0\nlocal parts = 0\nlocal going = true\nwhile going do\n  local more = nil\n  for e in walk(\"t\", {after = after}) do\n    if e.kind == \"more\" then more = e.path else\n      n = n + 1\n      print(e.path)\n    end\n  end\n  parts = parts + 1\n  if parts == 1 then\n" CHANGE "\n  end\n  if more == nil then going = false else after = more end\nend\nprint(n)\n"
+static const char *const SRC_WALK_EVERY_PART = WALK_EVERY_PART("    local _ = 0");
+static const char *const SRC_WALK_EVERY_PART_YIELD = WALK_EVERY_PART("    yield()");
+// Each case's tree walked in parts, from the cursor and, in its twin
+// `<case>_ref`, with a yield before each part, which drops the cursor so
+// every folder is listed again; after the first part, the case's change. The
+// first part ends inside `a` (keep, gone, file, new), at `a`'s last file,
+// which the walk then finishes (finished), at the empty folder `az` (empty),
+// or inside `a/d` (deep), and the change is in that folder (new, finished,
+// empty, deep), or takes `a` away (gone, file). Says per case whether both
+// gave the same paths, and for `keep` whether the cursor's walk calls cost
+// fewer steps.
+static const char *const SRC_WALK_CHANGES_BETWEEN_PARTS =
+    "function change(name, root)\n"
+    "  if name == \"gone\" then remove_tree(root .. \"/a\") end\n"
+    "  if name == \"file\" then\n    remove_tree(root .. \"/a\")\n    replace(root .. \"/a\", \"x\")\n  end\n"
+    "  if name == \"new\" then replace(root .. \"/a/f00300x\", \"n\") end\n"
+    "  if name == \"finished\" then replace(root .. \"/a/f00254x\", \"n\") end\n"
+    "  if name == \"empty\" then replace(root .. \"/az/new\", \"n\") end\n"
+    "  if name == \"deep\" then replace(root .. \"/a/d/f00300x\", \"n\") end\n"
+    "end\n"
+    "function walk_case(name, root, drop)\n"
+    "  local got = {}\n  local spent = 0\n  local after = \"\"\n  local parts = 0\n  local going = true\n"
+    "  while going do\n"
+    "    if drop then yield() end\n"
+    "    local before = budget().steps\n"
+    "    local part = walk(root, {after = after})\n"
+    "    spent = spent + before - budget().steps\n"
+    "    local more = nil\n"
+    "    for e in part do\n      if e.kind == \"more\" then more = e.path else push(got, sub(e.path, #root + 2)) end\n    end\n"
+    "    parts = parts + 1\n"
+    "    if parts == 1 then change(name, root) end\n"
+    "    if more == nil then going = false else after = more end\n"
+    "  end\n"
+    "  return {paths = join(got, \"\\n\"), spent = spent}\n"
+    "end\n"
+    "for name in {\"keep\", \"gone\", \"file\", \"new\", \"finished\", \"empty\", \"deep\"} do\n"
+    "  local from = walk_case(name, name, false)\n"
+    "  local again = walk_case(name, name .. \"_ref\", true)\n"
+    "  local cheaper = \"-\"\n"
+    "  if name == \"keep\" then cheaper = tostring(from.spent < again.spent) end\n"
+    "  print(name, from.paths == again.paths, cheaper)\n"
+    "end\n";
+static const char *const OUT_WALK_CHANGES_BETWEEN_PARTS = "keep\ttrue\ttrue\ngone\ttrue\t-\nfile\ttrue\t-\nnew\ttrue\t-\nfinished\ttrue\t-\nempty\ttrue\t-\ndeep\ttrue\t-\n";
+// The count alone, for a folder too big to print.
+static const char *const SRC_WALK_COUNT_PARTS = "local after = \"\"\nlocal n = 0\nlocal going = true\nwhile going do\n  local more = nil\n  for e in walk(\"t\", {after = after}) do\n    if e.kind == \"more\" then more = e.path else n = n + 1 end\n  end\n  if more == nil then going = false else after = more end\nend\nprint(n)\n";
+// A part that ends with `more`, then perhaps a yield.
+static const char *const SRC_WALK_ONE_PART = "local got = walk(\"t\")\nprint(#got, got[#got].kind)\n";
+static const char *const SRC_WALK_ONE_PART_YIELD = "local got = walk(\"t\")\nyield()\nprint(#got, got[#got].kind)\n";
+
+// A file made between two parts, in a folder the run changed, is in the second.
+static const char *const SRC_WALK_SEES_A_NEW_FILE = "-- budget: call_entries=3\nmkdir(\"p\")\nfor n in {\"a\", \"b\", \"c\", \"d\"} do replace(\"p/\" .. n, n) end\nlocal part = walk(\"p\")\nprint(part[4].path)\nreplace(\"p/cc\", \"cc\")\npart = walk(\"p\", {after = part[4].path})\nprint(#part, part[1].path, part[2].path)\n";
+static const char *const OUT_WALK_SEES_A_NEW_FILE = "p/c\n2\tp/cc\tp/d\n";
+
+// How far ahead a test's clock reads, so the folders it put before the run
+// read as unchanged since a second before the walk listed them.
+enum { BUILTINS_TEST_AHEAD_S = 5 };
+
+// Puts `files` files in `<top>/<sub>` and three beside it in `top`, before
+// the run.
+static void builtins_test_put_tree_at(Ran *x, const char *top, const char *sub, int files) { // cstr: the test's literals
+    for (int i = -3; i < files; i++) {
+        char rel[96];
+        int n = i < 0 ? snprintf(rel, sizeof rel, "%s/%c", top, "0bc"[i + 3]) : snprintf(rel, sizeof rel, "%s/%s/f%05d", top, sub, i);
+        if (n <= 0 || (size_t)n >= sizeof rel) abort();
+        ran_put(x, rel, "x");
+    }
+}
+
+static void builtins_test_put_tree(Ran *x, int files) {
+    builtins_test_put_tree_at(x, "root/t", "a", files);
+}
+
+// The run of `src` over a tree of `files` files, the clock `ahead` seconds on.
+static void builtins_test_walk_tree(Ran *x, const char *src, int files, int64_t ahead) { // cstr: the test's literal
+    ran_init(x, builtins_test_verbose());
+    builtins_test_put_tree(x, files);
+    x->files.clock_ahead_s = ahead;
+    ran_run(x, ran_cs(src), builtins_test_budgets());
+}
+
+// How far behind the reference runs' clock reads, so no folder ever holds
+// and every part lists its folders again, however slow the run.
+enum { BUILTINS_TEST_BEHIND_S = -10 };
+
+TEST(a_walk_from_its_cursor_gives_what_listing_every_folder_again_gives) {
+    static Ran again;
+    static Ran cursor;
+    builtins_test_walk_tree(&again, SRC_WALK_EVERY_PART, 600, BUILTINS_TEST_BEHIND_S);
+    builtins_test_walk_tree(&cursor, SRC_WALK_EVERY_PART, 600, BUILTINS_TEST_AHEAD_S);
+    EXPECT(again.ran == OK && cursor.ran == OK);
+    EXPECT(str_eq(buf_view(&again.r.out), buf_view(&cursor.r.out)));
+    Str out = buf_view(&cursor.r.out);
+    EXPECT(out.len > 5 && str_eq(str_sub(out, out.len - 5, out.len), S("\n604\n")));
+    // A part's stat of each folder on the cursor's stack is the read its
+    // listing again would be.
+    EXPECT_EQ(cursor.r.reads, again.r.reads);
+    EXPECT(cursor.r.steps < again.r.steps);
+    ran_free(&again);
+    ran_free(&cursor);
+}
+
+// It waits out real time: a folder holds only once it is more than a second
+// older than its listing, so the trees are put, then the test sleeps past that
+// before the run, and the run reads the clock as it is (SLOW_TESTS).
+TEST(a_walk_from_its_cursor_sees_every_change_between_parts_once_its_folders_are_old) {
+    static Ran x;
+    ran_init(&x, builtins_test_verbose());
+    builtins_test_put_tree_at(&x, "root/keep", "a", 600);
+    builtins_test_put_tree_at(&x, "root/keep_ref", "a", 600);
+    builtins_test_put_tree_at(&x, "root/gone", "a", 600);
+    builtins_test_put_tree_at(&x, "root/gone_ref", "a", 600);
+    builtins_test_put_tree_at(&x, "root/file", "a", 600);
+    builtins_test_put_tree_at(&x, "root/file_ref", "a", 600);
+    builtins_test_put_tree_at(&x, "root/new", "a", 600);
+    builtins_test_put_tree_at(&x, "root/new_ref", "a", 600);
+    // 0, a and 254 files are the first part's 256 entries.
+    builtins_test_put_tree_at(&x, "root/finished", "a", 254);
+    builtins_test_put_tree_at(&x, "root/finished_ref", "a", 254);
+    // 0, a, 253 files and the empty az are the first part's 256.
+    builtins_test_put_tree_at(&x, "root/empty", "a", 253);
+    builtins_test_put_tree_at(&x, "root/empty_ref", "a", 253);
+    if (file_system_make_path(os_str_own(ran_at(&x, "root/empty/az"))) != FILE_SYSTEM_OK) abort();
+    if (file_system_make_path(os_str_own(ran_at(&x, "root/empty_ref/az"))) != FILE_SYSTEM_OK) abort();
+    builtins_test_put_tree_at(&x, "root/deep", "a/d", 600);
+    builtins_test_put_tree_at(&x, "root/deep_ref", "a/d", 600);
+    struct timespec wait = {2, 200000000};
+    while (nanosleep(&wait, &wait) != 0) {
+    }
+    ran_run(&x, ran_cs(SRC_WALK_CHANGES_BETWEEN_PARTS), builtins_test_budgets());
+    EXPECT(x.ran == OK);
+    EXPECT(str_eq(buf_view(&x.r.out), ran_cs(OUT_WALK_CHANGES_BETWEEN_PARTS)));
+    if (!str_eq(buf_view(&x.r.out), ran_cs(OUT_WALK_CHANGES_BETWEEN_PARTS))) fprintf(stderr, "  printed:\n%.*s\n", (int)x.r.out.len, x.r.out.ptr);
+    ran_free(&x);
+}
+
+// Steve 12-29: "Why is the _build tree so expensive to walk? That actually
+// seems like a root cause thing that shale should not have to paper over."
+// Listing each folder again, a part of 256 cost the whole folder: a walk of
+// 2,097 files took 3,176 steps a file, of 539 files 625. From its cursor, a
+// walk's steps a file hold within a quarter from 500 files to 2,000.
+TEST(a_walk_in_parts_costs_steps_in_proportion_to_what_it_gives) {
+    static Ran few;
+    static Ran many;
+    builtins_test_walk_tree(&few, SRC_WALK_COUNT_PARTS, 500, BUILTINS_TEST_AHEAD_S);
+    builtins_test_walk_tree(&many, SRC_WALK_COUNT_PARTS, 2000, BUILTINS_TEST_AHEAD_S);
+    EXPECT(few.ran == OK && many.ran == OK);
+    EXPECT(str_eq(buf_view(&many.r.out), S("2004\n")));
+    EXPECT(many.r.steps * 500 * 4 < few.r.steps * 2000 * 5);
+    ran_free(&few);
+    ran_free(&many);
+}
+
+TEST(a_yield_between_parts_drops_the_cursor_and_the_walk_goes_on) {
+    static Ran held;
+    static Ran dropped;
+    builtins_test_walk_tree(&held, SRC_WALK_ONE_PART, 600, BUILTINS_TEST_AHEAD_S);
+    builtins_test_walk_tree(&dropped, SRC_WALK_ONE_PART_YIELD, 600, BUILTINS_TEST_AHEAD_S);
+    EXPECT(held.ran == OK && dropped.ran == OK);
+    EXPECT(held.files.walk != NULL);
+    EXPECT(dropped.files.walk == NULL);
+    ran_free(&held);
+    ran_free(&dropped);
+    static Ran plain;
+    static Ran yielding;
+    builtins_test_walk_tree(&plain, SRC_WALK_EVERY_PART, 600, BUILTINS_TEST_AHEAD_S);
+    builtins_test_walk_tree(&yielding, SRC_WALK_EVERY_PART_YIELD, 600, BUILTINS_TEST_AHEAD_S);
+    EXPECT(plain.ran == OK && yielding.ran == OK);
+    EXPECT(str_eq(buf_view(&plain.r.out), buf_view(&yielding.r.out)));
+    ran_free(&plain);
+    ran_free(&yielding);
+}
+
+TEST(a_folder_changed_during_the_run_is_listed_again_so_a_new_file_is_walked) {
+    static Ran x;
+    ran_init(&x, builtins_test_verbose());
+    Budgets b = builtins_test_budgets();
+    b.call_entries = 3;
+    ran_run(&x, ran_cs(SRC_WALK_SEES_A_NEW_FILE), b);
+    EXPECT(x.ran == OK);
+    EXPECT(str_eq(buf_view(&x.r.out), ran_cs(OUT_WALK_SEES_A_NEW_FILE)));
+    ran_free(&x);
+}
+
+TEST(a_listing_holds_only_for_the_same_folder_unchanged_since_a_second_before_it) {
+    WalkLevel lv;
+    memset(&lv, 0, sizeof lv);
+    lv.id.device = 7;
+    lv.id.inode = 42;
+    lv.listed_s = 1000;
+    FileSystemStat st;
+    memset(&st, 0, sizeof st);
+    st.kind = FILE_SYSTEM_KIND_DIRECTORY;
+    st.device = 7;
+    st.inode = 42;
+    st.ctime_s = 998;
+    EXPECT(walk_listing_holds(&lv, &st));
+    st.ctime_s = 999;
+    EXPECT(!walk_listing_holds(&lv, &st));
+    st.ctime_s = 1000;
+    EXPECT(!walk_listing_holds(&lv, &st));
+    st.ctime_s = 998;
+    st.inode = 43;
+    EXPECT(!walk_listing_holds(&lv, &st));
+    st.inode = 42;
+    st.device = 8;
+    EXPECT(!walk_listing_holds(&lv, &st));
+    st.device = 7;
+    st.kind = FILE_SYSTEM_KIND_FILE;
+    EXPECT(!walk_listing_holds(&lv, &st));
+}
+
 TEST_PART(builtins, TEST_CASE(ls_stat_exists_and_is_dir_look_without_changing_and_name_a_missing_path), TEST_CASE(the_reads_whole_in_parts_by_lines_and_scans_across_a_chunks_edge),
           TEST_CASE(the_read_budgets_stop_a_read_before_its_bytes_are_taken), TEST_CASE(walk_sorts_filters_skips_resumes_and_names_its_mistakes),
           TEST_CASE(walk_in_parts_ends_each_with_more_and_keep_reads_reads_nothing), TEST_CASE(every_change_is_logged_with_its_outcome_a_failed_one_too),
@@ -339,4 +555,8 @@ TEST_PART(builtins, TEST_CASE(ls_stat_exists_and_is_dir_look_without_changing_an
           TEST_CASE(edit_word_holds_only_the_edges_where_old_ends_in_a_word_byte), TEST_CASE(read_lines_at_the_call_bytes_cap_ends_a_part_at_its_last_whole_line),
           TEST_CASE(edits_write_writes_every_file_or_none_and_refuses_one_named_twice), TEST_CASE(a_yield_keeps_the_effects_log),
           TEST_CASE(attack_a_change_through_a_read_only_mount_is_refused_before_it_is_written), TEST_CASE(undo_on_stop_puts_back_a_file_changed_and_deletes_one_made),
-          TEST_CASE(many_creates_hold_under_900_bytes_of_the_arena_each));
+          TEST_CASE(many_creates_hold_under_900_bytes_of_the_arena_each), TEST_CASE(a_walk_from_its_cursor_gives_what_listing_every_folder_again_gives),
+          TEST_CASE(a_walk_in_parts_costs_steps_in_proportion_to_what_it_gives), TEST_CASE(a_yield_between_parts_drops_the_cursor_and_the_walk_goes_on),
+          TEST_CASE(a_folder_changed_during_the_run_is_listed_again_so_a_new_file_is_walked),
+          TEST_CASE(a_listing_holds_only_for_the_same_folder_unchanged_since_a_second_before_it),
+          TEST_CASE(a_walk_from_its_cursor_sees_every_change_between_parts_once_its_folders_are_old));

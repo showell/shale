@@ -4,18 +4,47 @@
 // keeps its own stack of folders, so a tree's depth is the file system's to
 // choose, never the C stack's.
 //
+// A part goes on from the run's cursor, the stack the last part ended with,
+// when that part ended where this one starts, on the same walk: each folder
+// on the stack that still holds (walk_listing_holds) is kept, and the rest of
+// `after`'s path is listed again (walk_resume). So a walk in parts costs in
+// proportion to what it gives, not a folder's size for every part of it. The
+// run holds one cursor: a part of another walk in between drops it, and the
+// walk lists its folders again, as before.
+//
 // A program includes it after builtins_files.c.
 
-// A folder the walk is in: its entries, and the index of the next to take.
+// A folder the walk is in: its entries, and the index of the next to take;
+// which folder its listing read, and the clock's second just before it.
 typedef struct {
     Str rel;
     OsStr full;
     FileSystemEntries entries;
     size_t at;
     uint64_t depth;
+    FileSystemIdentity id;
+    int64_t listed_s;
 } WalkLevel;
 
 VEC_DEFINE(WalkLevels, WalkLevel)
+
+// Where the last part of a walk ended: the walk it was (its root, `depth` and
+// `skip`, the options that say which folders it goes into), the `more`
+// path it ended with, and its stack, each folder's sorted entries and the
+// next to take. `ended_levels` is how deep the stack was when the walk took
+// `ended`, with every folder on its path it had gone into: a folder the walk
+// finished after it is no longer on the stack, and is listed again. In the
+// values' arena, held by RunFiles' `walk`; a yield, which frees that arena,
+// drops it.
+typedef struct WalkCursor {
+    Str root;
+    uint64_t depth;
+    bool has_skip;
+    Str skip;
+    Str ended;
+    size_t ended_levels;
+    WalkLevels levels;
+} WalkCursor;
 
 // What `walk`'s second argument asks: how deep, which entries (`like`, `kind`),
 // what to pass over (`skip`), where an earlier part ended (`after`), and the
@@ -93,6 +122,29 @@ static STATUS_MUST_USE Status walk_resumes_into(Run *r, Pos pos, const WalkOptio
     return OK;
 }
 
+// Whether the level's listing still holds, its path's stat now `st`: the
+// path names the folder the listing read, and that folder's change time is
+// more than a second before the listing, so nothing in it has changed since.
+// DRAGON: a stale listing. A file made or removed in a folder sets its change
+// time to the clock's time then, in whole seconds here, so a change just
+// after a listing can share the listing's second.
+// REMEDY: a second's margin: a folder changed in the second before its
+// listing or since is listed again. A clock set back by more than a second
+// between two parts defeats it, as does a network file system whose server
+// keeps change times by a clock more than a second behind this one's, as
+// they defeat every build tool that trusts a file's times.
+static bool walk_listing_holds(const WalkLevel *lv, const FileSystemStat *st) {
+    bool same = st->kind == FILE_SYSTEM_KIND_DIRECTORY && st->device == lv->id.device && st->inode == lv->id.inode;
+    return same && st->ctime_s < lv->listed_s - 1;
+}
+
+// The level's folder listed and sorted: the clock read first, then the
+// listing, which says which folder it read. The caller counts the read.
+static STATUS_MUST_USE Status walk_list(Run *r, Pos pos, WalkLevel *lv) {
+    lv->listed_s = file_system_now_s() + builtin_files_of(r)->clock_ahead_s;
+    return builtin_sorted_entries_of(r, pos, BUILTIN_WALK, lv->full, lv->rel, &lv->entries, &lv->id);
+}
+
 static uint64_t walk_reads_left(const Run *r) {
     return run_sat_sub(r->ctx.budgets.reads, r->reads);
 }
@@ -166,9 +218,10 @@ static STATUS_MUST_USE Status walk_more(Run *r, Pos pos, Str path, Value *out) {
 
 // Puts the walk back where `after` left it: each folder on `after`'s path
 // listed again and set at the first name past `after`'s part, so a walk in
-// parts takes each entry once whatever came or went in between. "" or the
-// walk's own path is the start.
-static STATUS_MUST_USE Status walk_resume(Run *r, Pos pos, const CheckedPath *p, const WalkOptions *o, WalkLevels *levels) {
+// parts takes each entry once whatever came or went in between. The first
+// `held` folders on the path are already on `levels`, set past it, and are
+// left as they are. "" or the walk's own path is the start.
+static STATUS_MUST_USE Status walk_resume(Run *r, Pos pos, const CheckedPath *p, const WalkOptions *o, WalkLevels *levels, size_t held) {
     Str after = o->after;
     Str rel = p->rel;
     if (after.len == 0 || str_eq(after, rel)) return OK;
@@ -183,6 +236,11 @@ static STATUS_MUST_USE Status walk_resume(Run *r, Pos pos, const CheckedPath *p,
         rest = str_sub(after, skip, after.len);
     }
     size_t from = 0;
+    for (size_t k = 0; k < held; k++) {
+        size_t to = path_part_end(rest, from);
+        if (to == rest.len) return OK;
+        from = to + 1;
+    }
     while (from <= rest.len) {
         size_t to = path_part_end(rest, from);
         Str part = str_sub(rest, from, to);
@@ -205,11 +263,79 @@ static STATUS_MUST_USE Status walk_resume(Run *r, Pos pos, const CheckedPath *p,
         TRY(walk_full(r, pos, top->full, en.name, &next.full));
         next.depth = top->depth + 1;
         TRY(builtin_count_read(r, pos));
-        TRY(builtin_sorted_entries(r, pos, BUILTIN_WALK, next.full, next.rel, &next.entries));
+        TRY(walk_list(r, pos, &next));
         if (WalkLevels_push(levels, next) != OK) return run_values_oom(r, pos);
         if (to == rest.len) break;
         from = to + 1;
     }
+    return OK;
+}
+
+// Whether the cursor `c` (NULL for none) ended at this part's `after` on the
+// same walk: its root, and the options that say which folders it goes into.
+static bool walk_cursor_fits(const WalkCursor *c, const CheckedPath *p, const WalkOptions *o) {
+    if (c == NULL || !o->has_after || c->levels.len == 0) return false;
+    if (!str_eq(c->ended, o->after) || !str_eq(c->root, p->rel)) return false;
+    return c->depth == o->depth && c->has_skip == o->has_skip && (!o->has_skip || str_eq(c->skip, o->skip));
+}
+
+// The stack this part starts from, onto `levels`. When the run's cursor
+// ended at this part's `after` on the same walk, and the walk's own folder
+// (its stat `root_st`) still holds, each folder below it on the cursor's
+// stack is stat'ed in turn, a read each, as listing it again would be: those
+// that hold are kept, and from the first that doesn't (or the first folder
+// on `ended`'s path the walk had finished), the rest of the path is listed
+// again. Otherwise every folder on `after`'s path is listed
+// again. Either way the run holds no cursor after: a part that stops part
+// way leaves none, and one that ends with `more` makes its own.
+static STATUS_MUST_USE Status walk_start(Run *r, Pos pos, const CheckedPath *p, const WalkOptions *o, const FileSystemStat *root_st, WalkLevels *levels) {
+    RunFiles *rs = builtin_files_of(r);
+    WalkCursor *c = rs->walk;
+    rs->walk = NULL;
+    if (walk_cursor_fits(c, p, o) && walk_listing_holds(&at(c->levels, 0), root_st)) {
+        size_t held = 1;
+        while (held < c->levels.len) {
+            const WalkLevel *lv = &at(c->levels, held);
+            TRY(builtin_count_read(r, pos));
+            bool found = false;
+            FileSystemStat st;
+            FileSystemErr e = file_system_stat_or_null(rs->file_system, lv->full, &found, &st);
+            if (e != FILE_SYSTEM_OK) return builtin_file_system_failed(r, pos, BUILTIN_WALK, lv->rel, e);
+            if (!found || !walk_listing_holds(lv, &st)) break;
+            held++;
+        }
+        TRY(run_charge(r, pos, held));
+        *levels = c->levels;
+        bool whole = held == levels->len && levels->len >= c->ended_levels;
+        levels->len = held;
+        if (whole) return OK;
+        return walk_resume(r, pos, p, o, levels, held - 1);
+    }
+    WalkLevel first;
+    memset(&first, 0, sizeof first);
+    first.rel = p->rel;
+    first.full = p->full;
+    first.depth = 1;
+    TRY(walk_list(r, pos, &first));
+    if (WalkLevels_push(levels, first) != OK) return run_values_oom(r, pos);
+    if (o->has_after) TRY(walk_resume(r, pos, p, o, levels, 0));
+    return OK;
+}
+
+// The run's cursor made from a part that ends with `more` at `ended`, the
+// stack `ended_levels` deep when the walk took it.
+static STATUS_MUST_USE Status walk_keep_cursor(Run *r, Pos pos, const CheckedPath *p, const WalkOptions *o, WalkLevels levels, Str ended, size_t ended_levels) {
+    WalkCursor *c = ARENA_NEW(r->ctx.values, WalkCursor);
+    if (c == NULL) return run_values_oom(r, pos);
+    memset(c, 0, sizeof *c);
+    c->root = p->rel;
+    c->depth = o->depth;
+    c->has_skip = o->has_skip;
+    c->skip = o->skip;
+    c->ended = ended;
+    c->ended_levels = ended_levels;
+    c->levels = levels;
+    builtin_files_of(r)->walk = c;
     return OK;
 }
 
@@ -278,16 +404,12 @@ static STATUS_MUST_USE Status builtin_walk(Run *r, Pos pos, ConstValues args, Va
     if (!found) return builtin_file_system_failed(r, pos, BUILTIN_WALK, p.rel, FILE_SYSTEM_FILE_NOT_FOUND);
     if (st.kind != FILE_SYSTEM_KIND_DIRECTORY) return builtin_file_system_failed(r, pos, BUILTIN_WALK, p.rel, FILE_SYSTEM_NOT_DIR);
     WalkLevels levels = WalkLevels_make(r->ctx.values);
-    WalkLevel first;
-    memset(&first, 0, sizeof first);
-    first.rel = p.rel;
-    first.full = p.full;
-    first.depth = 1;
-    TRY(builtin_sorted_entries(r, pos, BUILTIN_WALK, p.full, p.rel, &first.entries));
-    if (WalkLevels_push(&levels, first) != OK) return run_values_oom(r, pos);
-    if (o.has_after) TRY(walk_resume(r, pos, &p, &o, &levels));
+    TRY(walk_start(r, pos, &p, &o, &st, &levels));
     uint64_t considered = 0;
     Str last = S("");
+    // How deep the stack was when the walk took `last` (or, before any
+    // entry, `after`), the folder it went into counted.
+    size_t last_levels = levels.len;
     while (levels.len > 0) {
         WalkLevel *top = &at(levels, levels.len - 1);
         if (top->at == top->entries.len) {
@@ -310,9 +432,11 @@ static STATUS_MUST_USE Status builtin_walk(Run *r, Pos pos, ConstValues args, Va
         // more to come, the list ends with where to resume.
         bool kept_back = o.has_keep_reads && walk_reads_left(r) < walk_sat_add(o.keep_reads, WALK_ENTRY_READS);
         if (considered == r->ctx.budgets.call_entries || kept_back) {
+            Str ended = considered == 0 ? after : last;
             Value more;
-            TRY(walk_more(r, pos, considered == 0 ? after : last, &more));
+            TRY(walk_more(r, pos, ended, &more));
             TRY(run_list_push(r, pos, list, &more));
+            TRY(walk_keep_cursor(r, pos, &p, &o, levels, ended, last_levels));
             break;
         }
         considered++;
@@ -325,6 +449,7 @@ static STATUS_MUST_USE Status builtin_walk(Run *r, Pos pos, ConstValues args, Va
             TRY(builtin_like_text(r, pos, en.name, o.skip, &skipped));
             if (skipped) {
                 TRY(walk_under(r, pos, top_rel, en.name, &last));
+                last_levels = levels.len;
                 continue;
             }
         }
@@ -343,9 +468,10 @@ static STATUS_MUST_USE Status builtin_walk(Run *r, Pos pos, ConstValues args, Va
             next.rel = rel;
             next.full = full;
             next.depth = depth + 1;
-            TRY(builtin_sorted_entries(r, pos, BUILTIN_WALK, full, rel, &next.entries));
+            TRY(walk_list(r, pos, &next));
             if (WalkLevels_push(&levels, next) != OK) return run_values_oom(r, pos);
         }
+        last_levels = levels.len;
     }
     value_table(out, list);
     return OK;
