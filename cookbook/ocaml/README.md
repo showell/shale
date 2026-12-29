@@ -38,8 +38,9 @@ findings.
   that a type admits states its code refuses: runtime guards (guard helpers
   found to a fixpoint), arms whose body is a guard, fragile catch-all arms,
   partial stdlib calls (known by where the typer says they are declared),
-  and fields typed `int`, `bool`, `string` or `option`, each guard arm with
-  the type it is over. It reads the types, and fails only on a file
+  fields typed `int`, `bool`, `string` or `option`, and each id turned back
+  into an int (a function from a type a written-out signature leaves
+  abstract to `int`, by its type), each guard arm with the type it is over. It reads the types, and fails only on a file
   ocaml-ast refuses or a build it can't read.
 
 - [map_constructor_flow.shale](map_constructor_flow.shale): for one variant type,

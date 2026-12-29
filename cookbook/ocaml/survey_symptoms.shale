@@ -21,7 +21,8 @@
 -- (`- `) and the new ones (`+ `), the question after a fix (read before
 -- `save=` writes, so one file can be both); and `group=1`, one line per
 -- group instead, most first: a file's value and its kind, and for a guard
--- arm what its match is over, the worklist of roots; `build=` the dune
+-- arm what its match is over, the worklist of roots (an id_index's group
+-- is its file and its id's module, not its value); `build=` the dune
 -- build folder whose .cmt files hold the files' types (`_build/default`,
 -- the repo's, by default: `dune build` first), and `ocaml_ast=` the
 -- ocaml-ast to read them with, a fresh build's to test it before
@@ -71,13 +72,31 @@
 --   structure's copy counts), nor in a structure sealed by a signature
 --   written out that leaves its type abstract or doesn't name it. A file
 --   sealed by its own .mli counts as unsealed.
+-- - `id_index`: a function from an id to the int inside it, named anywhere,
+--   applied or passed (`Value.index`, and `local_slot`, whose type is
+--   one too): a value whose type at the use, by the typed tree, is `A ->
+--   int`, one parameter (a `~label:` one too; not an optional one, nor
+--   `t -> int -> int`), A exactly an id type with its arguments (not a
+--   tuple holding one): a type a signature written out in the `paths=`
+--   files leaves abstract, at its top or in a module signature inside it
+--   (`module Value : sig type 'k t ... end = struct ... end`; a file's
+--   own .mli doesn't count, as for `bare_field`, nor a module type named,
+--   an `include`'s signature or a functor's body). A value the files
+--   declare must have that type where it is declared too, so a polymorphic
+--   one used at an id (`let size _ = 1`) is none, and one declared outside
+--   the project (`Hashtbl.hash`) is none; one an .mli of the project
+--   declares is taken at its use. The text is the name as written and the
+--   id's module (`Lower.Value`); `group=1` groups these by it. Where a
+--   typed id is turned back into an int, often a table's key; a size or a
+--   small value read out (`Growable.length`, `Small.int`) is one too, and
+--   its name tells it apart.
 -- - `int_key`: a table keyed by `int` (`Map.Make (Int)`, `Hashtbl.Make
 --   (Int)`, a `(int, _) Hashtbl.t` outside a signature), sealed or not,
 --   where a typed id may belong.
 -- An empty match, `match n with _ -> .`, is a proof, not a sign, and a
 -- raise of the program's own exception is its meaning, not a guard.
 --
--- Only `partial` and `guard_arm` read the types; the rest read the syntax
+-- Only `partial`, `guard_arm` and `id_index` read the types; the rest read the syntax
 -- tree, so names are read as written: a helper is known by its last part,
 -- and a constructor by its name. The lines come between
 -- two copies of the counts. `self_test=1` reads
@@ -93,12 +112,13 @@ const SAVE = arg("save", "")
 const BASELINE = arg("baseline", "")
 const GROUP = arg("group", "") == "1"
 const PLANTS = "cookbook:ocaml/plants/survey_symptoms"
+const ROOT = SELF_TEST and PLANTS or "."
 const OCAML_AST_RUN = arg("ocaml_ast", "")
 use("cookbook:findings.shale")
 use("cookbook:ocaml/parsed.shale")
 use("cookbook:ocaml/typed.shale")
 
-const KINDS = {"guard", "guard_arm", "boundary", "bool_match", "partial", "bare_field", "int_key"}
+const KINDS = {"guard", "guard_arm", "boundary", "bool_match", "partial", "bare_field", "int_key", "id_index"}
 -- The partial functions, by their module's .mli and their name, where the
 -- typer says each is declared; a module's Labels twin (`ListLabels`,
 -- `StdLabels.List`, `MoreLabels.Hashtbl`) declares its own.
@@ -154,12 +174,19 @@ const PLANT_TEXTS = {
   ["Bits.of_int guard"] = "invalid_arg \"wide\"",
   ["Id.make boundary"] = "invalid_arg \"negative id\"",
   ["indexed int_key"] = "(int, string) Hashtbl.t",
+  ["via id_index"] = "slot_key (Ids.Slot)",
+  ["typed_key id_index"] = "Typed.index (Ids.Typed)",
+  ["inner_key id_index"] = "Outer.Inner.index (Ids.Outer.Inner)",
+  ["named id_index"] = "Named.index (Ids.Named)",
+  ["inner2 id_index"] = "Outer2.Inner.index (Ids.Outer2.Inner)",
 }
 
 -- Each plant group the self-test holds, with its count.
 const PLANT_GROUPS = {
   ["cookbook:ocaml/plants/survey_symptoms/signs.ml execute <- stack : 'a list: guard_arm"] = 2,
   ["cookbook:ocaml/plants/survey_symptoms/signs.ml side <- function : Signs.shape: guard_arm"] = 1,
+  ["cookbook:ocaml/plants/survey_symptoms/ids.ml Ids.Slot: id_index"] = 7,
+  ["cookbook:ocaml/plants/survey_symptoms/ids.ml Ids.Named: id_index"] = 2,
 }
 
 -- Whether the pattern at `i` names a constructor of the program's own at its
@@ -369,7 +396,116 @@ end
 
 -- The signs in one parsed file, each {line, kind, where, text}; `t` its
 -- types (typed.shale).
-function signs_of(f, helpers, modules, t)
+-- The modules around node `i`, outermost first, joined by `.`.
+function modules_around(nodes, i)
+  local names = {}
+  local p = nodes[i].parent
+  while p > 0 do
+    if nodes[p].kind == "module_binding" then push(names, get(nodes[p], "name", "_")) end
+    p = nodes[p].parent
+  end
+  local parts = {}
+  for k = #names, 1, -1 do push(parts, names[k]) end
+  return join(parts, ".")
+end
+
+-- The abstract types of a signature written out, and of each module
+-- signature inside it (`module Inner : sig type t ... end`), into `got`
+-- by canonical path, each giving its module's path; `prefix` is the
+-- signature's own module's.
+function signature_abstracts(nodes, signature, prefix, got)
+  for name in keys(abstract_types(nodes, signature)) do got[prefix .. "." .. name] = prefix end
+  for item in nodes[signature].kids do
+    if nodes[item].kind == "Psig_module" then
+      for d in nodes[item].kids do
+        if nodes[d].kind == "module_declaration" then
+          for m in nodes[d].kids do
+            if nodes[m].kind == "Pmty_signature" then signature_abstracts(nodes, m, prefix .. "." .. get(nodes[d], "name", "_"), got) end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- The types the files' signatures written out leave abstract, by the
+-- typer's canonical paths (`Lower.Value.t`), each giving its module's
+-- (`Lower.Value`): each module sealed by one (`module Value : sig type 'k
+-- t ... end = struct ... end`), its unit's name and the modules around it
+-- first.
+function sealed_abstract_types(files, typed)
+  local got = {}
+  for f in files do
+    local nodes = f.nodes
+    local unit = typed[f.path].unit
+    for i = 1, #nodes do
+      local n = nodes[i]
+      if n.kind == "Pmod_constraint" and #n.kids >= 2 and nodes[n.kids[1]].kind == "Pmod_structure" and nodes[n.kids[#n.kids]].kind == "Pmty_signature" and nodes[n.parent].kind == "module_binding" then
+        signature_abstracts(nodes, n.kids[#n.kids], unit .. "." .. modules_around(nodes, i), got)
+      end
+    end
+  end
+  return got
+end
+
+-- The id module a function's type `A -> int` turns back into an int, A
+-- (past a `~label:`) one of `ids`' types, given its arguments
+-- (`Vocabulary.integer_valued Lower.Value.t` is `Lower.Value`'s), or "".
+function id_turned_to_int(typed_as, ids)
+  if typed_as == nil then return "" end
+  local parts = arrow_parts(typed_as)
+  if #parts ~= 2 or trim(parts[2]) ~= "int" then return "" end
+  local a = trim(parts[1])
+  local label = re_find(a, "^[a-z_][A-Za-z0-9_']*:(.*)$")
+  if label ~= nil then a = label.group end
+  if #split_outside(a, " * ") > 1 then return "" end
+  local words = split_outside(a, " ")
+  return get(ids, words[#words], "")
+end
+
+-- The id module the name at `i` turns back into an int, or "": its type
+-- at the use (id_turned_to_int), and, for a value the files declare, its
+-- type there too, so a polymorphic function used at an id (`let size _ =
+-- 1`) is none; a value declared outside the project (the stdlib's
+-- `Hashtbl.hash`) is none.
+function id_named(t, nodes, i, ids, declared_types)
+  local id = id_turned_to_int(expr_type(t, nodes, i), ids)
+  if id == "" then return "" end
+  local v = value_declared(t, nodes, i)
+  if v == nil then return "" end
+  local at = v.file .. ":" .. v.line .. " " .. last_part(v.path)
+  if has_key(declared_types, at) then return id_turned_to_int(declared_types[at], ids) end
+  if not exists((ROOT == "." and "" or (ROOT .. "/")) .. v.file) then return "" end
+  return id
+end
+
+-- Each variable pattern's type where the files declare it, by
+-- `file:line name` as the typer names the file (a name declared twice on
+-- a line is left out).
+function declared_types_of(files, typed)
+  local got = {}
+  local twice = {}
+  for f in files do
+    local nodes = f.nodes
+    local file = below_root(ROOT, f.path)
+    for i = 1, #nodes do
+      local n = nodes[i]
+      if n.kind == "Ppat_var" then
+        local key = file .. ":" .. n.line .. " " .. get(n, "name", "")
+        if has_key(got, key) then twice[key] = true end
+        got[key] = pattern_type(typed[f.path], nodes, i) or ""
+      end
+    end
+  end
+  local kept = {}
+  for key in keys(got) do
+    if not has_key(twice, key) then kept[key] = got[key] end
+  end
+  return kept
+end
+
+function signs_of(f, helpers, modules, t, ids, declared_types)
   local nodes = f.nodes
   local source_lines = split(read(f.path), "\n")
   local in_signature = signature_nodes(nodes)
@@ -415,6 +551,9 @@ function signs_of(f, helpers, modules, t)
       push(found, {line = n.line, kind = kind, where = value_of(nodes, source_lines, i), text = source_of(source_lines, n)})
     elseif mli ~= "" then
       push(found, {line = n.line, kind = "partial", where = value_of(nodes, source_lines, i), text = n.name .. " (" .. mli .. ")"})
+    elseif n.kind == "Pexp_ident" and id_named(t, nodes, i, ids, declared_types) ~= "" then
+      local id = id_named(t, nodes, i, ids, declared_types)
+      push(found, {line = n.line, kind = "id_index", where = value_of(nodes, source_lines, i), text = n.name .. " (" .. id .. ")", id = id})
     elseif (n.kind == "constructor_declaration" or n.kind == "label_declaration") and not hidden(nodes, i) then
       for t in field_types(nodes, i) do
         if nodes[t].kind == "Ptyp_constr" and has_key(BARE_TYPES, get(nodes[t], "name", "")) then
@@ -486,6 +625,8 @@ const parsed_paths = {}
 for f in parsed.files do push(parsed_paths, f.path) end
 const typed = SELF_TEST and ocaml_types(parsed_paths, {root = PLANTS, build = build_plants(PLANTS), program = OCAML_AST_RUN}) or ocaml_types(parsed_paths, {build = arg("build", ""), program = OCAML_AST_RUN})
 const helpers = guard_helpers(parsed.files)
+const ids = sealed_abstract_types(parsed.files, typed)
+const declared_types = declared_types_of(parsed.files, typed)
 const modules = module_names(parsed.files)
 local shown = {}
 local keys_now = {}
@@ -496,7 +637,7 @@ const groups = {}
 const counts = {}
 for kind in KINDS do counts[kind] = 0 end
 for f in parsed.files do
-  for x in signs_of(f, helpers, modules, typed[f.path]) do
+  for x in signs_of(f, helpers, modules, typed[f.path], ids, declared_types) do
     counts[x.kind] = counts[x.kind] + 1
     local text = x.text
     if #text > 160 then text = sub(text, 1, 157) .. "..." end
@@ -507,7 +648,7 @@ for f in parsed.files do
     push_at(found_at, f.path .. ":" .. x.line, x.kind)
     push_at(text_of, x.where .. " " .. x.kind, x.text)
     local over = re_find(x.text, " <- (.*)$")
-    local group = f.path .. " " .. x.where .. (x.kind == "guard_arm" and over ~= nil and (" <- " .. over.group) or "") .. ": " .. x.kind
+    local group = f.path .. " " .. (x.kind == "id_index" and x.id or x.where) .. (x.kind == "guard_arm" and over ~= nil and (" <- " .. over.group) or "") .. ": " .. x.kind
     groups[group] = get(groups, group, 0) + 1
   end
 end

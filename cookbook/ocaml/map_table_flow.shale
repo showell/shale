@@ -186,32 +186,6 @@ function padded(n)
   return s
 end
 
--- A function type's parameters and result, split at its arrows outside
--- parentheses, brackets and an object type's `< >`.
-function arrow_parts(s)
-  local parts = {}
-  local depth = 0
-  local start = 1
-  local i = 1
-  while i <= #s do
-    local ch = sub(s, i, i)
-    if sub(s, i, i + 3) == " -> " then
-      if depth == 0 then
-        push(parts, sub(s, start, i - 1))
-        start = i + 4
-      end
-      i = i + 3
-    elseif ch == "(" or ch == "[" or ch == "<" then
-      depth = depth + 1
-    elseif ch == ")" or ch == "]" or ch == ">" then
-      depth = depth - 1
-    end
-    i = i + 1
-  end
-  push(parts, sub(s, start))
-  return parts
-end
-
 -- The module whose `t` an operation's table argument is, by the typer's
 -- canonical path (`Stdlib__Map.Make(Stdlib__Int)`, `Lower.Operands`),
 -- from the operation's type and its table's place; "" when that isn't a

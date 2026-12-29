@@ -9,6 +9,8 @@
 --   expr_type(typed[path], nodes, i)               "int option", or nil
 --   pattern_type(typed[path], nodes, i)            "Lower.local", or nil
 --   pattern_head(typed[path], nodes, i)            "option", or nil
+--   arrow_parts("a -> (b -> c) -> d")              {"a", "(b -> c)", "d"}
+--   split_outside("(a * b) * c", " * ")            {"(a * b)", "c"}
 --   value_declared(typed[path], nodes, i)          {path, file, line}, or nil
 --   typed[path].unit                               the unit's name, "Lower"
 --   local build = build_plants(dir)                a plant folder built by dune
@@ -173,6 +175,39 @@ function units_apart(typed)
     seen[u] = p
   end
   return nil
+end
+
+-- A type's text split at `sep` outside parentheses, brackets and an
+-- object type's `< >` (an arrow's `>` is no bracket).
+function split_outside(s, sep)
+  local parts = {}
+  local depth = 0
+  local start = 1
+  local i = 1
+  while i <= #s do
+    local ch = sub(s, i, i)
+    if sub(s, i, i + 3) == " -> " and sep ~= " -> " then
+      i = i + 3
+    elseif sub(s, i, i + #sep - 1) == sep then
+      if depth == 0 then
+        push(parts, sub(s, start, i - 1))
+        start = i + #sep
+      end
+      i = i + #sep - 1
+    elseif ch == "(" or ch == "[" or ch == "<" then
+      depth = depth + 1
+    elseif ch == ")" or ch == "]" or ch == ">" then
+      depth = depth - 1
+    end
+    i = i + 1
+  end
+  push(parts, sub(s, start))
+  return parts
+end
+
+-- A function type's parameters and result, split at its outermost arrows.
+function arrow_parts(s)
+  return split_outside(s, " -> ")
 end
 
 function span_key(n)
