@@ -6,11 +6,10 @@
 -- `dropped`, `deployed` or `box` line, handoffs included) and the lane's
 -- own started line (it goes with the lane). One function,
 -- `scratch_claims`, reads them, for `delete_scratch`. The rule errs toward keeping. The name must
--- stand alone (the byte before it and the byte after it each no letter,
--- digit, `_` or `-`: `folder_names.shale`'s `stands_alone`, spelled
--- again here, since a library uses no other), so `x-old`, `x_v2` and
--- `xy` never name x; a file's name (`x.txt`) counts, since keeping by
--- mistake costs a flag and deleting by mistake a folder. Then:
+-- stand alone (`folder_names.shale`'s `stands_alone`: the byte before it
+-- and the byte after it each no letter, digit, `_` or `-`), so `x-old`,
+-- `x_v2` and `xy` never name x; a file's name (`x.txt`) counts, since
+-- keeping by mistake costs a flag and deleting by mistake a folder. Then:
 --
 -- - **in the queue**, lines people write about folders, the bare name
 --   counts (`x stays until the card returns`); **in an open started
@@ -62,19 +61,18 @@
 --   use("cookbook:scratch_mentions.shale")
 --   local said = scratch_mentions(name, {scratch = "build:scratch", queues = "build:queue", work_log = LOG, lanes = "build:lanes", memory = "memory:", skip = "", halves = false})
 
+use("./folder_names.shale")
+
 -- `name`, when the allow-list (above) holds it; else a stop.
 function scratch_name(name)
   if re_find(name, "^[a-z0-9][a-z0-9._-]*$") == nil or contains(name, "..") then fail("scratch_mentions: " .. json_write(name) .. " is not a scratch folder's name (a-z, 0-9, . _ -, starting with a letter or digit, no ..)") end
   return name
 end
 
-function namey(ch)
-  return ch == "-" or re_find(ch, "^[A-Za-z0-9_]$") ~= nil
-end
-
 -- Whether the name at `at` ends a path whose normalised form ends in
 -- `scratch/<name>`: back over slashes and `./` parts (one slash at
--- least) to `scratch`, itself standing at a name's start.
+-- least) to `scratch`, itself standing alone (the byte after it is a
+-- slash or a dot).
 function after_scratch(text, at)
   local i = at - 1
   if sub(text, i, i) ~= "/" then return false end
@@ -89,9 +87,7 @@ function after_scratch(text, at)
     end
   end
   if i < 7 or sub(text, i - 6, i) ~= "scratch" then return false end
-  local before = ""
-  if i > 7 then before = sub(text, i - 7, i - 7) end
-  return not namey(before)
+  return stands_alone(text, i - 6, 7)
 end
 
 -- Whether `text` names the scratch folder `name` (the rule above):
@@ -102,10 +98,7 @@ function names_scratch(text, name, bare?)
   while true do
     local at = find(text, name, from)
     if at == nil then return false end
-    local before = ""
-    if at > 1 then before = sub(text, at - 1, at - 1) end
-    local after = sub(text, at + #name, at + #name)
-    if not namey(before) and not namey(after) then
+    if stands_alone(text, at, #name) then
       if bare == true or after_scratch(text, at) then return true end
     end
     from = at + 1
