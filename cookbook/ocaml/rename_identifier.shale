@@ -95,7 +95,6 @@ use("cookbook:findings.shale")
 use("cookbook:ocaml/parsed.shale")
 
 const STRUCTURE_KINDS = {structure = true, signature = true, Pmod_structure = true, Pmty_signature = true}
-const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
 const HEAD_THROUGH = {Ppat_or = true, Ppat_alias = true, Ppat_constraint = true}
 const RECORD_KINDS = {Pexp_record = true, Ppat_record = true}
 const USE_KINDS = {

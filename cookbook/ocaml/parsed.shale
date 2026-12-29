@@ -10,6 +10,7 @@
 --   local held = want_mark_errors(paths, found_at, CHECKS)   {wrong, marks}
 --   value_of(nodes, source_lines, i)   the top-level value node i is in
 --   bare_pattern(nodes, i)   a pattern under any `as` and type constraint
+--   guard_helpers, diverges, is_guard, arms_of   below, "Guards"
 --
 -- A node is ocaml_tree's: `{kind, depth, parent, kids, line, column,
 -- end_line, end_column}` and its scalars (`name`, `value`, `lit`, `rec`,
@@ -152,4 +153,161 @@ function want_mark_errors(paths, found_at, checks)
     if not has_key(fired, c) then push(wrong, "`" .. c .. "` fires on no plant") end
   end
   return {wrong = wrong, marks = marks}
+end
+
+-- Guards: whether an expression always fails at run time, the program's
+-- guard helpers, and a match's arms; survey_symptoms.shale counts them and
+-- map_constructor_flow.shale sorts a constructor's arms by them.
+--   local helpers = guard_helpers(parsed.files)
+--   diverges(nodes, tail_expr(nodes, body), helpers, path)   always fails
+--   is_guard(nodes, i, helpers, path)   fails, or any `assert`
+--   arms_of(nodes, match)   {pattern, body, when} for each arm
+--   scrutinee(nodes, source_lines, match)   what a match is over, cut to 60
+-- A failing call is `invalid_arg`, `failwith`, `assert false`, a `raise`
+-- of Invalid_argument, Failure, Not_found or Assert_failure (applied, or
+-- through `@@` or `|>`), or a guard helper's call. A guard helper is a
+-- function whose body after its parameters always fails, found to a
+-- fixpoint over every file: a top-level one is known by its name in every
+-- file, a local one only in its own file. A raise of the program's own
+-- exception is its meaning, not a guard. The tree has no types, so a helper
+-- is known by its name's last part.
+
+const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
+const GUARD_FUNCTIONS = {invalid_arg = true, failwith = true, ["Stdlib.invalid_arg"] = true, ["Stdlib.failwith"] = true}
+const RAISES = {raise = true, raise_notrace = true, ["Stdlib.raise"] = true, ["Stdlib.raise_notrace"] = true}
+const GUARD_EXCEPTIONS = {Invalid_argument = true, Failure = true, Not_found = true, Assert_failure = true}
+
+function last_part(name)
+  local parts = split(name, ".")
+  return parts[#parts]
+end
+
+-- An expression under any type constraint.
+function bare_expr(nodes, i)
+  local j = i
+  while nodes[j].kind == "Pexp_constraint" do j = nodes[j].kids[1] end
+  return j
+end
+
+-- An expression's tail: what it gives, past `let ... in` and `;`.
+function tail_expr(nodes, i)
+  local j = bare_expr(nodes, i)
+  while nodes[j].kind == "Pexp_let" or nodes[j].kind == "Pexp_sequence" do
+    local kids = nodes[j].kids
+    j = bare_expr(nodes, kids[#kids])
+  end
+  return j
+end
+
+-- A call's function, through `f @@ x` and `x |> f`: {name, args}, the
+-- name "" for no call of a named function, args the argument nodes.
+function call_of(nodes, i)
+  local n = nodes[i]
+  if n.kind ~= "Pexp_apply" or nodes[n.kids[1]].kind ~= "Pexp_ident" then return {name = "", args = {}} end
+  local name = get(nodes[n.kids[1]], "name", "")
+  if (name == "@@" or name == "|>") and #n.kids == 3 then
+    local f = name == "@@" and n.kids[2] or n.kids[3]
+    local x = name == "@@" and n.kids[3] or n.kids[2]
+    if nodes[f].kind ~= "Pexp_ident" then return {name = "", args = {}} end
+    return {name = get(nodes[f], "name", ""), args = {x}}
+  end
+  local args = {}
+  for k = 2, #n.kids do push(args, n.kids[k]) end
+  return {name = name, args = args}
+end
+
+-- Whether node `i` of the file at `path` always fails: `assert false`, a
+-- failing call, or a helper's; `helpers` holds the top-level helpers by
+-- name and the local ones by `path|name`.
+function diverges(nodes, i, helpers, path)
+  local n = nodes[bare_expr(nodes, i)]
+  if n.kind == "Pexp_assert" then return get(nodes[bare_expr(nodes, n.kids[1])], "name", "") == "false" end
+  local call = call_of(nodes, bare_expr(nodes, i))
+  if call.name == "" then return false end
+  if has_key(GUARD_FUNCTIONS, call.name) or has_key(helpers, last_part(call.name)) or has_key(helpers, path .. "|" .. call.name) then return true end
+  if has_key(RAISES, call.name) and #call.args >= 1 then
+    local raised = nodes[bare_expr(nodes, call.args[1])]
+    if raised.kind == "Pexp_construct" and has_key(GUARD_EXCEPTIONS, last_part(get(raised, "name", ""))) then return true end
+  end
+  return false
+end
+
+-- Whether node `i` is a guard: one that always fails, or any `assert`.
+function is_guard(nodes, i, helpers, path)
+  if nodes[bare_expr(nodes, i)].kind == "Pexp_assert" then return true end
+  return diverges(nodes, i, helpers, path)
+end
+
+-- A function's body after its parameters, or 0 for a value that is no
+-- function.
+function function_body(nodes, i)
+  local j = bare_expr(nodes, i)
+  if nodes[j].kind ~= "Pexp_fun" and nodes[j].kind ~= "Pexp_newtype" then return 0 end
+  while nodes[j].kind == "Pexp_fun" or nodes[j].kind == "Pexp_newtype" do
+    local kids = nodes[j].kids
+    j = bare_expr(nodes, kids[#kids])
+  end
+  return j
+end
+
+-- The guard helpers, in every file, to a fixpoint: a top-level one by its
+-- name, a local one by `path|name`.
+function guard_helpers(files)
+  local helpers = {}
+  local grew = true
+  while grew do
+    grew = false
+    for f in files do
+      local nodes = f.nodes
+      for i = 1, #nodes do
+        local n = nodes[i]
+        if n.kind == "value_binding" and #n.kids >= 2 then
+          local p = nodes[bare_pattern(nodes, n.kids[1])]
+          if p.kind == "Ppat_var" then
+            local top = nodes[n.parent].kind == "Pstr_value"
+            local key = top and p.name or (f.path .. "|" .. p.name)
+            if not has_key(helpers, key) then
+              local body = function_body(nodes, n.kids[#n.kids])
+              if body > 0 and diverges(nodes, tail_expr(nodes, body), helpers, f.path) then
+                helpers[key] = true
+                grew = true
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  return helpers
+end
+
+-- A match's arms: each pattern, the last expression before the next
+-- pattern, its body, and the one before that, its `when` (0 for none).
+function arms_of(nodes, i)
+  local arms = {}
+  local pattern = 0
+  local body = 0
+  local when = 0
+  for k in nodes[i].kids do
+    if is_pattern(nodes[k]) then
+      if pattern > 0 then push(arms, {pattern = pattern, body = body, when = when}) end
+      pattern = k
+      body = 0
+      when = 0
+    elseif pattern > 0 then
+      when = body
+      body = k
+    end
+  end
+  if pattern > 0 then push(arms, {pattern = pattern, body = body, when = when}) end
+  return arms
+end
+
+-- What a match is over: a `match`'s or `try`'s first expression, cut to 60
+-- characters, or "function" for a `function`.
+function scrutinee(nodes, source_lines, i)
+  if nodes[i].kind == "Pexp_function" then return "function" end
+  local text = source_of(source_lines, nodes[nodes[i].kids[1]])
+  if #text > 60 then text = sub(text, 1, 57) .. "..." end
+  return text
 end

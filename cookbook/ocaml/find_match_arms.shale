@@ -53,7 +53,6 @@ const ALSO = SELF_TEST and "Draw_line" or arg("also", "")
 use("cookbook:findings.shale")
 use("cookbook:ocaml/parsed.shale")
 
-const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
 const CATCH_ALL_KINDS = {Ppat_any = true, Ppat_var = true}
 
 -- Each plant's arm whose whole pattern the self-test holds, by its value.

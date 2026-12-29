@@ -30,11 +30,19 @@ findings.
   with `also=`, a lint failing on each match that names the constructor
   and not the other.
 
-- [symptoms.shale](symptoms.shale): a census for a type audit, the signs
+- [survey_symptoms.shale](survey_symptoms.shale): a census for a type audit, the signs
   that a type admits states its code refuses: runtime guards (guard helpers
   found to a fixpoint), arms whose body is a guard, fragile catch-all arms,
   partial stdlib calls, and fields typed `int`, `bool`, `string` or
   `option`. It fails only on a file ocaml-ast refuses.
+
+- [map_constructor_flow.shale](map_constructor_flow.shale): for one variant type,
+  how the program makes and takes its constructors: each constructor's
+  builds and comparisons, each consumer's work, passes (kava's lumped
+  `-> None` arms) and guards, the narrower types consumers carve out by
+  refusing the rest, a split into types that refuse each other, and the
+  constructors never built or never matched. `type=all` ranks every
+  variant type by its guard arms: the audit's worklist.
 
 ## Renames
 
@@ -64,6 +72,8 @@ whoever changes a recipe runs its `self_test=1`.
 
 - [parsed.shale](parsed.shale): the files a `paths=` names, their trees and
   the files ocaml-ast refused, a node's source, the top-level value a node
-  is in, and the self-test's reading of the want marks.
+  is in, the self-test's reading of the want marks, and the guards: what
+  always fails at run time, the program's guard helpers, a match's arms
+  and what a match is over.
 - The recipes print with [findings.shale](../findings.shale)'s
   `print_findings`, which the whole cookbook shares.

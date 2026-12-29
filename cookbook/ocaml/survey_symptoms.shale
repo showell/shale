@@ -4,14 +4,14 @@
 -- line to trace to the type that forced it. A census, not a lint: it fails
 -- only on a file ocaml-ast refuses.
 --
---   cd <repo> && shale cookbook:ocaml/symptoms.shale paths=src/lower.ml
---   cd <repo> && shale cookbook:ocaml/symptoms.shale --args-stdin <<'ARGS'
+--   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale paths=src/lower.ml
+--   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale --args-stdin <<'ARGS'
 --   paths=src/**/*.ml
 --   save=_build/symptoms.before
 --   ARGS
---   cd <repo> && shale cookbook:ocaml/symptoms.shale paths=src/lower.ml baseline=_build/symptoms.before
---   cd <repo> && shale cookbook:ocaml/symptoms.shale paths=src/lower.ml group=1
---   shale cookbook:ocaml/symptoms.shale self_test=1
+--   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale paths=src/lower.ml baseline=_build/symptoms.before
+--   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale paths=src/lower.ml group=1
+--   shale cookbook:ocaml/survey_symptoms.shale self_test=1
 --
 -- The arguments: `paths=` the files, comma-separated paths and globs (a
 -- glob with `*` goes on stdin with `--args-stdin`); `save=` a file to
@@ -70,12 +70,12 @@
 -- The tree has no types, so names are read as written: a helper is known
 -- by its last part, and a constructor by its name. The lines come between
 -- two copies of the counts. `self_test=1` reads
--- `cookbook/ocaml/plants/symptoms/`, each line ending `(* want: <kinds> *)`
+-- `cookbook/ocaml/plants/survey_symptoms/`, each line ending `(* want: <kinds> *)`
 -- giving exactly those findings, and a `quiet_*.ml` plant none.
 -- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"
-const PATHS = SELF_TEST and "cookbook:ocaml/plants/symptoms/*.ml" or arg("paths", "")
+const PATHS = SELF_TEST and "cookbook:ocaml/plants/survey_symptoms/*.ml" or arg("paths", "")
 const SAVE = arg("save", "")
 const BASELINE = arg("baseline", "")
 const GROUP = arg("group", "") == "1"
@@ -83,10 +83,6 @@ use("cookbook:findings.shale")
 use("cookbook:ocaml/parsed.shale")
 
 const KINDS = {"guard", "guard_arm", "boundary", "bool_match", "partial", "bare_field", "int_key"}
-const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
-const GUARD_FUNCTIONS = {invalid_arg = true, failwith = true, ["Stdlib.invalid_arg"] = true, ["Stdlib.failwith"] = true}
-const RAISES = {raise = true, raise_notrace = true, ["Stdlib.raise"] = true, ["Stdlib.raise_notrace"] = true}
-const GUARD_EXCEPTIONS = {Invalid_argument = true, Failure = true, Not_found = true, Assert_failure = true}
 const PARTIAL = {["List.hd"] = true, ["List.tl"] = true, ["List.nth"] = true, ["List.assoc"] = true, ["List.find"] = true, ["List.combine"] = true, ["List.map2"] = true, ["List.rev_map2"] = true, ["List.iter2"] = true, ["List.fold_left2"] = true, ["List.fold_right2"] = true, ["List.for_all2"] = true, ["List.exists2"] = true, ["Array.map2"] = true, ["Array.iter2"] = true, ["Array.for_all2"] = true, ["Array.exists2"] = true, ["Option.get"] = true, ["Hashtbl.find"] = true, ["String.sub"] = true, ["String.index"] = true, ["String.rindex"] = true, int_of_string = true, float_of_string = true}
 const PLAIN_CONSTRUCTORS = {Some = true, None = true, ["true"] = true, ["false"] = true, ["()"] = true, ["::"] = true, ["[]"] = true, Ok = true, Error = true}
 const BARE_TYPES = {int = true, bool = true, string = true, option = true}
@@ -113,36 +109,14 @@ const PLANT_TEXTS = {
 
 -- Each plant group the self-test holds, with its count.
 const PLANT_GROUPS = {
-  ["cookbook:ocaml/plants/symptoms/signs.ml execute <- stack: guard_arm"] = 2,
-  ["cookbook:ocaml/plants/symptoms/signs.ml side <- function: guard_arm"] = 1,
+  ["cookbook:ocaml/plants/survey_symptoms/signs.ml execute <- stack: guard_arm"] = 2,
+  ["cookbook:ocaml/plants/survey_symptoms/signs.ml side <- function: guard_arm"] = 1,
 }
 
-function last_part(name)
-  local parts = split(name, ".")
-  return parts[#parts]
-end
-
--- An expression under any type constraint.
-function bare_expr(nodes, i)
-  local j = i
-  while nodes[j].kind == "Pexp_constraint" do j = nodes[j].kids[1] end
-  return j
-end
-
--- An expression's tail: what it gives, past `let ... in` and `;`.
-function tail_expr(nodes, i)
-  local j = bare_expr(nodes, i)
-  while nodes[j].kind == "Pexp_let" or nodes[j].kind == "Pexp_sequence" do
-    local kids = nodes[j].kids
-    j = bare_expr(nodes, kids[#kids])
-  end
-  return j
-end
-
 -- Whether the pattern at `i` names a constructor of the program's own at its
--- top, through or-patterns, `as` and constraints.
--- An or-pattern is a binary tree as deep as it has choices, so this walks
--- it with a list, not by recursion.
+-- top, through or-patterns, `as` and constraints. An or-pattern is a
+-- binary tree as deep as it has choices, so this walks it with a list, not
+-- by recursion.
 function names_own_constructor(nodes, i)
   local pending = {i}
   local at = 1
@@ -155,116 +129,6 @@ function names_own_constructor(nodes, i)
     end
   end
   return false
-end
-
--- A call's function, through `f @@ x` and `x |> f`: {name, args}, the
--- name "" for no call of a named function, args the argument nodes.
-function call_of(nodes, i)
-  local n = nodes[i]
-  if n.kind ~= "Pexp_apply" or nodes[n.kids[1]].kind ~= "Pexp_ident" then return {name = "", args = {}} end
-  local name = get(nodes[n.kids[1]], "name", "")
-  if (name == "@@" or name == "|>") and #n.kids == 3 then
-    local f = name == "@@" and n.kids[2] or n.kids[3]
-    local x = name == "@@" and n.kids[3] or n.kids[2]
-    if nodes[f].kind ~= "Pexp_ident" then return {name = "", args = {}} end
-    return {name = get(nodes[f], "name", ""), args = {x}}
-  end
-  local args = {}
-  for k = 2, #n.kids do push(args, n.kids[k]) end
-  return {name = name, args = args}
-end
-
--- Whether node `i` of the file at `path` always fails: `assert false`, a
--- failing call, or a helper's; `helpers` holds the top-level helpers by
--- name and the local ones by `path|name`.
-function diverges(nodes, i, helpers, path)
-  local n = nodes[bare_expr(nodes, i)]
-  if n.kind == "Pexp_assert" then return get(nodes[bare_expr(nodes, n.kids[1])], "name", "") == "false" end
-  local call = call_of(nodes, bare_expr(nodes, i))
-  if call.name == "" then return false end
-  if has_key(GUARD_FUNCTIONS, call.name) or has_key(helpers, last_part(call.name)) or has_key(helpers, path .. "|" .. call.name) then return true end
-  if has_key(RAISES, call.name) and #call.args >= 1 then
-    local raised = nodes[bare_expr(nodes, call.args[1])]
-    if raised.kind == "Pexp_construct" and has_key(GUARD_EXCEPTIONS, last_part(get(raised, "name", ""))) then return true end
-  end
-  return false
-end
-
--- Whether node `i` is a guard: one that always fails, or any `assert`.
-function is_guard(nodes, i, helpers, path)
-  if nodes[bare_expr(nodes, i)].kind == "Pexp_assert" then return true end
-  return diverges(nodes, i, helpers, path)
-end
-
--- A function's body after its parameters, or 0 for a value that is no
--- function.
-function function_body(nodes, i)
-  local j = bare_expr(nodes, i)
-  if nodes[j].kind ~= "Pexp_fun" and nodes[j].kind ~= "Pexp_newtype" then return 0 end
-  while nodes[j].kind == "Pexp_fun" or nodes[j].kind == "Pexp_newtype" do
-    local kids = nodes[j].kids
-    j = bare_expr(nodes, kids[#kids])
-  end
-  return j
-end
-
--- The guard helpers, in every file, to a fixpoint: a top-level one by its
--- name, a local one by `path|name`.
-function guard_helpers(files)
-  local helpers = {}
-  local grew = true
-  while grew do
-    grew = false
-    for f in files do
-      local nodes = f.nodes
-      for i = 1, #nodes do
-        local n = nodes[i]
-        if n.kind == "value_binding" and #n.kids >= 2 then
-          local p = nodes[bare_pattern(nodes, n.kids[1])]
-          if p.kind == "Ppat_var" then
-            local top = nodes[n.parent].kind == "Pstr_value"
-            local key = top and p.name or (f.path .. "|" .. p.name)
-            if not has_key(helpers, key) then
-              local body = function_body(nodes, n.kids[#n.kids])
-              if body > 0 and diverges(nodes, tail_expr(nodes, body), helpers, f.path) then
-                helpers[key] = true
-                grew = true
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-  return helpers
-end
-
--- A match's arms: each pattern and the last expression before the next
--- pattern, its body (one before it is its `when` guard).
-function arms_of(nodes, i)
-  local arms = {}
-  local pattern = 0
-  local body = 0
-  for k in nodes[i].kids do
-    if is_pattern(nodes[k]) then
-      if pattern > 0 then push(arms, {pattern = pattern, body = body}) end
-      pattern = k
-      body = 0
-    elseif pattern > 0 then
-      body = k
-    end
-  end
-  if pattern > 0 then push(arms, {pattern = pattern, body = body}) end
-  return arms
-end
-
--- What a match is over: a `match`'s or `try`'s first expression, cut to 60
--- characters, or "function" for a `function`.
-function scrutinee(nodes, source_lines, i)
-  if nodes[i].kind == "Pexp_function" then return "function" end
-  local text = source_of(source_lines, nodes[nodes[i].kids[1]])
-  if #text > 60 then text = sub(text, 1, 57) .. "..." end
-  return text
 end
 
 -- The answer a bool arm gives, "true", "false" or "" for neither.
@@ -549,8 +413,8 @@ function changes(before_keys, now_keys)
   return changed
 end
 
-if PATHS == "" then fail("symptoms: paths= names the files, comma-separated paths and globs") end
-const paths = ocaml_paths("symptoms", PATHS)
+if PATHS == "" then fail("survey_symptoms: paths= names the files, comma-separated paths and globs") end
+const paths = ocaml_paths("survey_symptoms", PATHS)
 const parsed = parse_ocaml_files(paths)
 const helpers = guard_helpers(parsed.files)
 const modules = module_names(parsed.files)
@@ -582,7 +446,7 @@ local tally = {}
 for kind in KINDS do push(tally, counts[kind] .. " " .. kind) end
 local helper_names = {}
 for h in sort(keys(helpers)) do push(helper_names, h) end
-local summary = "symptoms (OCaml): " .. #paths .. " files; " .. join(tally, ", ") .. "; guard helpers: " .. join(helper_names, " ")
+local summary = "survey_symptoms (OCaml): " .. #paths .. " files; " .. join(tally, ", ") .. "; guard helpers: " .. join(helper_names, " ")
 local before_keys = BASELINE ~= "" and lines(read(BASELINE)) or {}
 if SAVE ~= "" then
   if exists(SAVE) then remove(SAVE) end
@@ -596,7 +460,7 @@ elseif GROUP then
 else
   print_findings(summary, shown)
 end
-fail_if_ocaml_refused("symptoms", parsed.refused)
+fail_if_ocaml_refused("survey_symptoms", parsed.refused)
 
 if SELF_TEST then
   local held = want_mark_errors(paths, found_at, KINDS)
@@ -618,6 +482,6 @@ if SELF_TEST then
     if got ~= PLANT_TEXTS[key] then push(held.wrong, key .. ": text [" .. got .. "], want [" .. PLANT_TEXTS[key] .. "]") end
   end
   for w in held.wrong do print("FAIL " .. w) end
-  if #held.wrong > 0 then fail("symptoms self_test: " .. #held.wrong .. " wrong") end
-  print("symptoms (OCaml) self_test: PASS (" .. #paths .. " plants, " .. held.marks .. " marked lines: each gives exactly its marks, no other line a finding, every kind fires, " .. count(PLANT_TEXTS) .. " texts, " .. count(PLANT_GROUPS) .. " groups and a baseline's changes exact, no key holding its line)")
+  if #held.wrong > 0 then fail("survey_symptoms self_test: " .. #held.wrong .. " wrong") end
+  print("survey_symptoms (OCaml) self_test: PASS (" .. #paths .. " plants, " .. held.marks .. " marked lines: each gives exactly its marks, no other line a finding, every kind fires, " .. count(PLANT_TEXTS) .. " texts, " .. count(PLANT_GROUPS) .. " groups and a baseline's changes exact, no key holding its line)")
 end

@@ -1,4 +1,4 @@
-(* symptoms.shale's quiet plant: nothing here is a sign. ocaml-ast parses
+(* survey_symptoms.shale's quiet plant: nothing here is a sign. ocaml-ast parses
    this; nothing builds it. *)
 
 type nothing = |

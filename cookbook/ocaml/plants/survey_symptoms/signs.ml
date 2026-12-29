@@ -1,4 +1,4 @@
-(* symptoms.shale's plants: each line that must give a finding ends with a
+(* survey_symptoms.shale's plants: each line that must give a finding ends with a
    mark naming its kinds. ocaml-ast parses these; nothing builds them. *)
 
 type shape = Circle of float | Square of float | Dot

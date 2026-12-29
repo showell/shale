@@ -1,0 +1,772 @@
+-- For one variant type, how the program makes and takes its constructors,
+-- read from OCaml's own parser (ocaml_tree, Shale's tools/ocaml_ast): each
+-- constructor's builds, and each value that takes it, by what that value
+-- does with it, for a type audit. With `type=all`, every variant type in the
+-- files ranked by its guard arms, the audit's worklist. A map, not a lint:
+-- it fails only on a type it can't find or a file ocaml-ast refuses.
+--
+--   cd <repo> && shale cookbook:ocaml/map_constructor_flow.shale type=location paths=src/x86.ml
+--   cd <repo> && shale cookbook:ocaml/map_constructor_flow.shale --args-stdin <<'ARGS'
+--   paths=src/**/*.ml
+--   type=instr
+--   in=src/x86.ml
+--   ARGS
+--   shale cookbook:ocaml/map_constructor_flow.shale self_test=1
+--
+-- The arguments: `paths=` the files, comma-separated paths and globs (a
+-- glob with `*` goes on stdin with `--args-stdin`); `type=` the type's
+-- name as declared, or `all`; `in=` the file that declares it, when
+-- several do.
+--
+-- What a site is:
+-- - built: an expression naming the constructor; compared, when it stands
+--   in a `when` or as an argument of `=`, `<>`, `==`, `!=` or
+--   `List.mem`, itself or in a list literal.
+-- - taken: an arm of a `match`, `function` or `try` whose pattern names it
+--   anywhere, or a parameter's or `let`'s pattern (`let f (Define x) =`).
+--   An arm guards when its body always fails (parsed.shale's "Guards") and
+--   it has no `when` (with one, it refuses only some of a constructor, and
+--   takes nothing); passes when it names two or more constructors and gives
+--   a constant, a bare constructor or a name its pattern doesn't bind
+--   (kava's `| A _ | B _ -> None`, its exhaustive stand-in for `_`; `true`
+--   and `false` are a classifier's answers, not passes); works
+--   otherwise. A parameter's or `let`'s pattern works on what it names (a
+--   refutable one on a type of several constructors also refuses the rest,
+--   which this map doesn't count). An or-pattern naming every constructor
+--   works on each, as a wildcard would, and is never a guard's or a pass's.
+--   A site's consumer is its top-level value, then the innermost named
+--   binding around it (`placed.reloaded`).
+--
+-- The lines, sorted by kind:
+-- - `path:line: C: built 2 (place, x86:spill); compared 1 (is_free); works 3; passes 1; guards 2`
+--   at each constructor's declaration, a site's value named by `value_of`,
+--   prefixed with its file's name when that is not the declaring file's.
+-- - `never built`, at a constructor taken and never built: a dead arm, or
+--   one the program doesn't need; `never matched`, at one built and never
+--   taken (`(only compared)` when compared).
+-- - `ambiguous: also declared at path:line, ...`, every other declaration.
+-- - `path:line: consumer v: works A B; passes C; guards D`, each value that
+--   takes a constructor, at its first site, its constructors in declaration
+--   order.
+-- - `path:line: C: guard arm in v: <pattern> <- <what the match is over>`:
+--   the type admits C where its code says C can't be.
+-- - `refines {A B} in v, w`, at the type, for each set of constructors a
+--   consumer works on while guarding all the rest: a narrower type the
+--   program already carves out of this one.
+-- - `groups: {A B} {C}`, at the type, when it stands for more than one:
+--   consumers that work on part of it link what they work on; the
+--   constructors some such consumer works on fall into groups, claimed when
+--   there are two or more and each has a consumer working only inside it
+--   that guards some of another group. A builder links nothing, and a pass
+--   is a query's answer, not a refusal, so two queries are no split.
+--
+-- Names: a bare `C` counts in the declaring file; in another file, unless
+-- that file declares a `C` of its own at its top level, or opens or
+-- includes at its top level a module (M, a file's module) that declares one
+-- at its top level. An open counts for the whole file, wherever it stands. A `Q.C` counts when Q is the declaring
+-- file's module or a module around the declaration. The tree has no types,
+-- so names are read as written.
+--
+-- `type=all` gives one line per variant type of two or more constructors
+-- with a sign,
+--   path:line: T: 3 guard arms, split, 2 refined, 1 never built, 1 never matched (1 only compared), 2 queries
+-- (`split` when it stands for more than one, `refined` the narrower types
+-- carved out; queries are the consumers that pass), most guard arms first,
+-- then a split, then most refined, never built, never matched and queries. Its counts line says how
+-- many types have no sign, and how many guard arms are over types the files
+-- don't declare (an option's, a list's), which only the census sees. The lines come between two copies of the counts. `self_test=1`
+-- reads `cookbook/ocaml/plants/map_constructor_flow/`, each line ending
+-- `(* want: <tags> *)` giving exactly those findings, and holds the plants'
+-- constructor, consumer and group texts and the ranking exactly.
+-- budget: steps=800000000 arena_bytes=2000000000 output_bytes=4000000
+
+const SELF_TEST = arg("self_test", "") == "1"
+const PLANTS = "cookbook:ocaml/plants/map_constructor_flow/"
+use("cookbook:findings.shale")
+use("cookbook:ocaml/parsed.shale")
+
+const CHECKS = {"constructor", "guard_site", "never_built", "never_matched", "ambiguous", "groups", "refines"}
+const COMPARISONS = {["="] = true, ["<>"] = true, ["=="] = true, ["!="] = true, ["List.mem"] = true, ["List.memq"] = true}
+
+-- The plants' texts the self-test holds: constructor lines by `type.C`,
+-- consumer lines by `type value`, group lines by type, an ambiguity's
+-- files (each cited line read for the name), and the ranking.
+const PLANT_LINES = {
+  ["location.Register"] = "built 2 (place, opener:elsewhere); compared 1 (is_moving); works 2; passes 1; guards 2",
+  ["location.Spilled"] = "built 2 (place, nests:spilled_here); compared 1 (is_moving); works 3; passes 0; guards 2",
+  ["location.Remade"] = "built 2 (remake, opens:remade_again); compared 0; works 4; passes 1; guards 2",
+  ["location.Lost"] = "built 0; compared 0; works 0; passes 1; guards 3",
+  ["location.Fresh"] = "built 1 (fresh); compared 2 (is_fresh, picked); works 0; passes 0; guards 0",
+  ["slot refines Stack Rebuilt"] = "offset, nudged",
+  ["event.Tick"] = "built 1 (tick); compared 0; works 2; passes 0; guards 2",
+}
+const PLANT_CONSUMERS = {
+  ["location spill_slot"] = "works Spilled; passes Register Remade Lost",
+  ["location moved"] = "guards Remade",
+  ["wrapped unwrap"] = "works Wrapped",
+  ["location placed.reloaded"] = "works Spilled Remade; guards Register",
+  ["location placed.kept"] = "works Register; guards Spilled Remade",
+  ["mark any_mark"] = "works Top Bottom Middle",
+  ["figure size"] = "works Circle Square; passes Triangle Hexagon",
+  ["slot on_stack"] = "works Reg Stack Rebuilt",
+  ["slot offset"] = "works Stack Rebuilt; guards Reg",
+  ["location opener:guarded"] = "guards Lost",
+  ["signal edge"] = "works Rise Fall; passes Hold Release",
+  ["value constant_given"] = "works Int Float; passes Name Pair",
+}
+const PLANT_GROUPS = {event = "{Key Click} {Tick Frame} {Quit}", signal = "", figure = "", slot = ""}
+const PLANT_AMBIGUOUS = {["location.Spilled"] = "groups.ml, opener.ml"}
+const PLANT_RANKING = "location: 7 guard arms, 1 never built, 1 never matched (1 only compared), 1 queries / event: 3 guard arms, split, 0 never built, 0 never matched, 0 queries / slot: 2 guard arms, 1 refined, 0 never built, 0 never matched, 0 queries / spare: 1 guard arms, 0 never built, 0 never matched, 0 queries / held: 0 guard arms, 0 never built, 1 never matched, 0 queries / quiet 4 / outside 1"
+
+function stem_of(path)
+  local base = basename(path)
+  return sub(base, 1, #base - #(re_find(base, "\\.mli?$").text))
+end
+
+function module_of(path)
+  local stem = stem_of(path)
+  return upper(sub(stem, 1, 1)) .. sub(stem, 2)
+end
+
+function padded(n)
+  local s = "" .. n
+  while #s < 7 do s = "0" .. s end
+  return s
+end
+
+-- The nodes of the subtree at `i`: `i` and the indexes after it, up to
+-- this one, exclusive.
+function subtree_end(nodes, i)
+  local j = i + 1
+  while j <= #nodes and nodes[j].depth > nodes[i].depth do j = j + 1 end
+  return j
+end
+
+-- Every variant type declared in a structure, each {file, node, name, names,
+-- line_of, top}, its constructors in order, `top` when it is declared at
+-- its file's top level.
+function variant_declarations(files)
+  local got = {}
+  for f in files do
+    local in_signature = {}
+    for i = 1, #f.nodes do
+      local n = f.nodes[i]
+      local p = n.parent
+      if n.kind == "Pmty_signature" or n.kind == "signature" or (p > 0 and has_key(in_signature, "" .. p)) then in_signature["" .. i] = true end
+      if n.kind == "type_declaration" and not has_key(in_signature, "" .. i) then
+        local names = {}
+        local line_of = {}
+        for k in n.kids do
+          if f.nodes[k].kind == "constructor_declaration" then
+            push(names, get(f.nodes[k], "name", ""))
+            line_of[get(f.nodes[k], "name", "")] = f.nodes[k].line
+          end
+        end
+        local top = n.parent > 0 and f.nodes[n.parent].kind == "Pstr_type" and f.nodes[n.parent].parent == 1
+        if #names > 0 then push(got, {file = f, node = i, name = get(n, "name", ""), names = names, line_of = line_of, top = top}) end
+      end
+    end
+  end
+  return got
+end
+
+-- The one declaration of `type_name` (in `in_path`, when given).
+function resolve(declarations, type_name, in_path)
+  local chosen = {}
+  for d in declarations do
+    if d.name == type_name and (in_path == "" or d.file.path == in_path) then push(chosen, d) end
+  end
+  if #chosen == 0 then fail("map_constructor_flow: no variant type " .. type_name .. (in_path ~= "" and (" in " .. in_path) or "") .. " in the files") end
+  if #chosen > 1 then
+    local where = {}
+    for d in chosen do push(where, d.file.path .. ":" .. d.file.nodes[d.node].line) end
+    fail("map_constructor_flow: type " .. type_name .. " is declared at " .. join(where, ", ") .. ": in= names the one")
+  end
+  return chosen[1]
+end
+
+-- How the declaration's names are read: {modules, blocked, others}. A
+-- qualifier in `modules` is the declaration's; `blocked[path]` holds the
+-- names a bare word means another type's in that file; `others[c]` every
+-- other declaration of c.
+function scope_of(files, declarations, decl)
+  local modules = {}
+  modules[module_of(decl.file.path)] = true
+  local p = decl.file.nodes[decl.node].parent
+  while p > 0 do
+    if decl.file.nodes[p].kind == "module_binding" then modules[get(decl.file.nodes[p], "name", "")] = true end
+    p = decl.file.nodes[p].parent
+  end
+  local declared_by_module = {}
+  local others = {}
+  for d in declarations do
+    if not (d.file.path == decl.file.path and d.node == decl.node) then
+      local m = module_of(d.file.path)
+      if not has_key(declared_by_module, m) then declared_by_module[m] = {} end
+      for c in d.names do
+        if d.top then declared_by_module[m][c] = true end
+        if has_key(decl.line_of, c) then push_at(others, c, d.file.path .. ":" .. d.line_of[c]) end
+      end
+    end
+  end
+  local blocked = {}
+  for f in files do
+    local here = {}
+    if f.path ~= decl.file.path then
+      for c in keys(get(declared_by_module, module_of(f.path), {})) do here[c] = true end
+      for n in f.nodes do
+        if (n.kind == "Pstr_open" or n.kind == "Pstr_include") and n.parent == 1 and #n.kids > 0 then
+          local opened = split(get(f.nodes[n.kids[1]], "name", ""), ".")
+          local m = opened[#opened]
+          if not has_key(modules, m) then
+            for c in keys(get(declared_by_module, m, {})) do here[c] = true end
+          end
+        end
+      end
+    end
+    blocked[f.path] = here
+  end
+  return {modules = modules, blocked = blocked, others = others}
+end
+
+-- Whether `written` names constructor `c` of the declaration, in a file
+-- whose bare words `blocked` gives to other types.
+function refers(written, c, modules, blocked)
+  local parts = split(written, ".")
+  if parts[#parts] ~= c then return false end
+  if #parts == 1 then return not has_key(blocked, c) end
+  return has_key(modules, parts[#parts - 1])
+end
+
+-- The declaration's constructors a pattern names, {named, wild}, each to
+-- its line: `wild` those named only by an or-pattern that names every one
+-- of them, which takes each as a wildcard does, never as a guard's or a
+-- pass's.
+function pattern_names(nodes, i, decl, scope, blocked)
+  local got = {}
+  local wild = {}
+  local j = i
+  local stop = subtree_end(nodes, i)
+  while j < stop do
+    local n = nodes[j]
+    if n.kind == "Ppat_or" and nodes[n.parent].kind ~= "Ppat_or" then
+      local named = {}
+      local pending = {j}
+      local at = 1
+      while at <= #pending do
+        local alt = nodes[bare_pattern(nodes, pending[at])]
+        at = at + 1
+        if alt.kind == "Ppat_or" then
+          for k in alt.kids do push(pending, k) end
+        elseif alt.kind == "Ppat_construct" then
+          for c in decl.names do
+            if refers(get(alt, "name", ""), c, scope.modules, blocked) then named[c] = true end
+          end
+        end
+      end
+      if count(named) == #decl.names then
+        for c in keys(named) do wild[c] = n.line end
+        j = subtree_end(nodes, j)
+      else
+        j = j + 1
+      end
+    else
+      if n.kind == "Ppat_construct" then
+        for c in decl.names do
+          if refers(get(n, "name", ""), c, scope.modules, blocked) then got[c] = n.line end
+        end
+      end
+      j = j + 1
+    end
+  end
+  local only_wild = {}
+  for c in keys(wild) do
+    if not has_key(got, c) then only_wild[c] = wild[c] end
+  end
+  return {named = got, wild = only_wild}
+end
+
+-- The variables a pattern binds, by name.
+function bound_names(nodes, i)
+  local got = {}
+  for k = i, subtree_end(nodes, i) - 1 do
+    if nodes[k].kind == "Ppat_var" or nodes[k].kind == "Ppat_alias" then got[get(nodes[k], "name", "")] = true end
+  end
+  return got
+end
+
+-- Whether an arm's body is a constant, a bare constructor or a name its
+-- pattern doesn't bind (an input passed on, not what the arm took); `true`
+-- and `false` are a classifier's answers, its work.
+function passes_through(nodes, pattern, i)
+  local n = nodes[tail_expr(nodes, i)]
+  if n.kind == "Pexp_ident" then return not has_key(bound_names(nodes, pattern), get(n, "name", "")) end
+  if n.kind == "Pexp_construct" and #n.kids == 0 then
+    local name = get(n, "name", "")
+    return name ~= "true" and name ~= "false"
+  end
+  return n.kind == "Pexp_constant"
+end
+
+-- The value a site is in: its top-level value (`value_of`), then the
+-- innermost named binding around it when that is another
+-- (`placed.reloaded`), so two matches in one function stay two consumers.
+function consumer_of(nodes, source_lines, i)
+  local top = value_of(nodes, source_lines, i)
+  local p = nodes[i].parent
+  while p > 0 do
+    local n = nodes[p]
+    if n.kind == "value_binding" then
+      if nodes[n.parent].kind == "Pstr_value" then return top end
+      local bound = nodes[bare_pattern(nodes, n.kids[1])]
+      if bound.kind == "Ppat_var" then return top .. "." .. get(bound, "name", "") end
+    end
+    p = n.parent
+  end
+  return top
+end
+
+-- Each file read once for every type: {f, source_lines, built, taken,
+-- arms}. `built[name]` lists the expressions naming a constructor by its
+-- last part, each {node, compared}; `taken[name]` the patterns outside any
+-- arm; `arms[name]` the arms whose pattern names it, each {match, arm}.
+function index_files(files)
+  local got = {}
+  for f in files do
+    local nodes = f.nodes
+    local in_arm = {}
+    local in_when = {}
+    local arms = {}
+    local all_arms = {}
+    for i = 1, #nodes do
+      if has_key(MATCH_KINDS, nodes[i].kind) then
+        for arm in arms_of(nodes, i) do
+          local named = {}
+          for k = arm.pattern, subtree_end(nodes, arm.pattern) - 1 do
+            in_arm["" .. k] = true
+            if nodes[k].kind == "Ppat_construct" then named[last_part(get(nodes[k], "name", ""))] = true end
+          end
+          for name in keys(named) do push_at(arms, name, {match = i, arm = arm}) end
+          push(all_arms, {arm = arm, names = named})
+          if arm.when > 0 then
+            for k = arm.when, subtree_end(nodes, arm.when) - 1 do in_when["" .. k] = true end
+          end
+        end
+      end
+    end
+    local built = {}
+    local taken = {}
+    for i = 1, #nodes do
+      local n = nodes[i]
+      if n.kind == "Pexp_construct" then
+        local up = n.parent
+        while (nodes[up].kind == "Pexp_construct" and get(nodes[up], "name", "") == "::") or (nodes[up].kind == "Pexp_tuple" and nodes[nodes[up].parent].kind == "Pexp_construct" and get(nodes[nodes[up].parent], "name", "") == "::") do up = nodes[up].parent end
+        local compared = has_key(in_when, "" .. i) or (nodes[up].kind == "Pexp_apply" and has_key(COMPARISONS, call_of(nodes, up).name))
+        push_at(built, last_part(get(n, "name", "")), {node = i, compared = compared})
+      elseif n.kind == "Ppat_construct" and not has_key(in_arm, "" .. i) then
+        push_at(taken, last_part(get(n, "name", "")), i)
+      end
+    end
+    push(got, {f = f, source_lines = split(read(f.path), "\n"), built = built, taken = taken, arms = arms, all_arms = all_arms})
+  end
+  return got
+end
+
+-- Every site of the declaration's constructors in the indexed files:
+-- {sites, consumers, consumer_order, guard_lines}. `sites[c .. " " ..
+-- bucket]` lists values; `consumers[value]` is {path, line, works, passes,
+-- guards}.
+function scan(indexed, helpers, decl, scope)
+  local sites = {}
+  local consumers = {}
+  local consumer_order = {}
+  local guard_lines = {}
+  local guard_arms = {}
+  local home = stem_of(decl.file.path)
+  for x in indexed do
+    local f = x.f
+    local nodes = f.nodes
+    local source_lines = x.source_lines
+    local prefix = stem_of(f.path) == home and "" or (stem_of(f.path) .. ":")
+    local blocked = scope.blocked[f.path]
+    for c in decl.names do
+      for b in get(x.built, c, {}) do
+        if refers(get(nodes[b.node], "name", ""), c, scope.modules, blocked) then push_at(sites, c .. (b.compared and " compared" or " built"), prefix .. value_of(nodes, source_lines, b.node)) end
+      end
+    end
+    local by_place = {}
+    local places = {}
+    for c in decl.names do
+      for a in get(x.arms, c, {}) do
+        local key = padded(a.match) .. padded(a.arm.pattern)
+        if not has_key(by_place, key) then
+          by_place[key] = a
+          push(places, key)
+        end
+      end
+    end
+    for key in sort(places) do
+      local i = by_place[key].match
+      local arm = by_place[key].arm
+      local found = pattern_names(nodes, arm.pattern, decl, scope, blocked)
+      local named = found.named
+      if count(named) + count(found.wild) > 0 then
+        local bucket = "works"
+        if arm.body > 0 and diverges(nodes, tail_expr(nodes, arm.body), helpers, f.path) then
+          bucket = arm.when > 0 and "" or "guards"
+        elseif count(named) >= 2 and arm.body > 0 and passes_through(nodes, arm.pattern, arm.body) then
+          bucket = "passes"
+        end
+        local value = prefix .. consumer_of(nodes, source_lines, i)
+        local taken = {}
+        if bucket ~= "" then
+          for c in keys(named) do taken[c] = named[c] end
+        end
+        if bucket == "works" then
+          for c in keys(found.wild) do taken[c] = found.wild[c] end
+        end
+        if bucket == "guards" then push(guard_arms, f.path .. ":" .. arm.pattern) end
+        for c in decl.names do
+          if has_key(taken, c) then
+            push_at(sites, c .. " " .. bucket, value)
+            if not has_key(consumers, value) then
+              consumers[value] = {path = f.path, line = taken[c], works = {}, passes = {}, guards = {}}
+              push(consumer_order, value)
+            end
+            consumers[value][bucket][c] = true
+            if bucket == "guards" then push(guard_lines, {path = f.path, line = taken[c], c = c, value = value, text = source_of(source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, source_lines, i)}) end
+          end
+        end
+      end
+    end
+    for c in decl.names do
+      for i in get(x.taken, c, {}) do
+        if refers(get(nodes[i], "name", ""), c, scope.modules, blocked) then
+          local value = prefix .. consumer_of(nodes, source_lines, i)
+          push_at(sites, c .. " works", value)
+          if not has_key(consumers, value) then
+            consumers[value] = {path = f.path, line = nodes[i].line, works = {}, passes = {}, guards = {}}
+            push(consumer_order, value)
+          end
+          consumers[value].works[c] = true
+        end
+      end
+    end
+  end
+  return {sites = sites, consumers = consumers, consumer_order = consumer_order, guard_lines = guard_lines, guard_arms = #guard_arms}
+end
+
+-- The groups the type stands for, or {} when it stands for one: consumers
+-- that work on part of it link what they work on, and the constructors some
+-- such consumer works on fall into groups, claimed when there are two or
+-- more and each has a consumer working only inside it that guards some of
+-- another. A pass is a query's answer (`-> None`), no refusal.
+function claimed_groups(decl, consumers)
+  local group_of = {}
+  for k = 1, #decl.names do group_of[decl.names[k]] = k end
+  for v in keys(consumers) do
+    local works = consumers[v].works
+    if count(works) < #decl.names then
+      local members = keys(works)
+      for c in members do
+        local from = group_of[c]
+        local to = group_of[members[1]]
+        if from ~= to then
+          for d in decl.names do
+            if group_of[d] == from then group_of[d] = to end
+          end
+        end
+      end
+    end
+  end
+  local partial_works = {}
+  for v in keys(consumers) do
+    if count(consumers[v].works) < #decl.names then
+      for c in keys(consumers[v].works) do partial_works[c] = true end
+    end
+  end
+  local order = {}
+  local groups = {}
+  for c in decl.names do
+    local g = "" .. group_of[c]
+    if has_key(partial_works, c) then
+      if not has_key(groups, g) then
+        groups[g] = {}
+        push(order, g)
+      end
+      push(groups[g], c)
+    end
+  end
+  if #order < 2 then return {} end
+  for g in order do
+    local evidenced = false
+    for v in keys(consumers) do
+      local con = consumers[v]
+      local inside = count(con.works) > 0
+      for c in keys(con.works) do
+        if "" .. group_of[c] ~= g then inside = false end
+      end
+      if inside then
+        for c in keys(con.guards) do
+          if "" .. group_of[c] ~= g and has_key(groups, "" .. group_of[c]) then evidenced = true end
+        end
+      end
+    end
+    if not evidenced then return {} end
+  end
+  local got = {}
+  for g in order do push(got, groups[g]) end
+  return got
+end
+
+-- The values a list names, each once, in order: ` (a, b)`, or "" for none.
+function values_text(list)
+  if #list == 0 then return "" end
+  local seen = {}
+  local got = {}
+  for v in list do
+    if not has_key(seen, v) then
+      seen[v] = true
+      push(got, v)
+    end
+  end
+  return " (" .. join(got, ", ") .. ")"
+end
+
+-- The narrower types the consumers carve out: each consumer that works on
+-- part of the type and guards all the rest, as {set, consumers}, each set
+-- once, in the order first found.
+function refinements(decl, consumers, consumer_order)
+  local got = {}
+  local by_set = {}
+  for v in consumer_order do
+    local con = consumers[v]
+    local worked = {}
+    local exact = count(con.works) > 0 and count(con.works) < #decl.names
+    for c in decl.names do
+      if has_key(con.works, c) then
+        push(worked, c)
+      elseif not has_key(con.guards, c) then
+        exact = false
+      end
+    end
+    if exact then
+      local key = join(worked, " ")
+      if not has_key(by_set, key) then
+        by_set[key] = {set = key, consumers = {}}
+        push(got, by_set[key])
+      end
+      push(by_set[key].consumers, v)
+    end
+  end
+  return got
+end
+
+-- A consumer's line: its buckets that hold any, each in declaration order.
+function consumer_text(decl, con)
+  local parts = {}
+  for bucket in {"works", "passes", "guards"} do
+    local named = {}
+    for c in decl.names do
+      if has_key(con[bucket], c) then push(named, c) end
+    end
+    if #named > 0 then push(parts, bucket .. " " .. join(named, " ")) end
+  end
+  return join(parts, "; ")
+end
+
+-- What every type's flow reads: the files, indexed once, their guard
+-- helpers and their variant declarations.
+function context_of(files)
+  return {files = files, indexed = index_files(files), helpers = guard_helpers(files), declarations = variant_declarations(files)}
+end
+
+-- One type's flow: {lines, found_at, texts, consumer_texts, groups_text,
+-- rank, at, summary, sort_key, signs}.
+function flow(ctx, decl)
+  local files = ctx.files
+  local scope = scope_of(files, ctx.declarations, decl)
+  local scanned = scan(ctx.indexed, ctx.helpers, decl, scope)
+  local sites = scanned.sites
+  local path = decl.file.path
+  local lines_out = {}
+  local found_at = {}
+  local texts = {}
+  local never_built = 0
+  local never_matched = 0
+  local only_compared = 0
+  local passes = 0
+  for c in decl.names do
+    local at = path .. ":" .. decl.line_of[c]
+    local built = get(sites, c .. " built", {})
+    local compared = get(sites, c .. " compared", {})
+    local taken = #get(sites, c .. " works", {}) + #get(sites, c .. " passes", {}) + #get(sites, c .. " guards", {})
+    passes = passes + #get(sites, c .. " passes", {})
+    local text = "built " .. #built .. values_text(built) .. "; compared " .. #compared .. values_text(compared) .. "; works " .. #get(sites, c .. " works", {}) .. "; passes " .. #get(sites, c .. " passes", {}) .. "; guards " .. #get(sites, c .. " guards", {})
+    texts[decl.name .. "." .. c] = text
+    push(lines_out, at .. ": " .. c .. ": " .. text)
+    push_at(found_at, at, "constructor")
+    if #built == 0 and taken > 0 then
+      never_built = never_built + 1
+      push(lines_out, at .. ": " .. c .. ": never built")
+      push_at(found_at, at, "never_built")
+    end
+    if #built > 0 and taken == 0 then
+      never_matched = never_matched + 1
+      if #compared > 0 then only_compared = only_compared + 1 end
+      push(lines_out, at .. ": " .. c .. ": never matched" .. (#compared > 0 and " (only compared)" or ""))
+      push_at(found_at, at, "never_matched")
+    end
+    if has_key(scope.others, c) then
+      texts[decl.name .. "." .. c .. " ambiguous"] = join(scope.others[c], ", ")
+      push(lines_out, at .. ": " .. c .. ": ambiguous: also declared at " .. join(scope.others[c], ", "))
+      push_at(found_at, at, "ambiguous")
+    end
+  end
+  local consumer_texts = {}
+  for v in scanned.consumer_order do
+    local con = scanned.consumers[v]
+    local text = consumer_text(decl, con)
+    consumer_texts[decl.name .. " " .. v] = text
+    push(lines_out, con.path .. ":" .. con.line .. ": consumer " .. v .. ": " .. text)
+  end
+  for g in scanned.guard_lines do
+    push(lines_out, g.path .. ":" .. g.line .. ": " .. g.c .. ": guard arm in " .. g.value .. ": " .. g.text)
+    push_at(found_at, g.path .. ":" .. g.line, "guard_site")
+  end
+  local refined = refinements(decl, scanned.consumers, scanned.consumer_order)
+  for r in refined do
+    local at = path .. ":" .. decl.file.nodes[decl.node].line
+    texts[decl.name .. " refines " .. r.set] = join(r.consumers, ", ")
+    push(lines_out, at .. ": " .. decl.name .. ": refines {" .. r.set .. "} in " .. join(r.consumers, ", "))
+    push_at(found_at, at, "refines")
+  end
+  local groups = claimed_groups(decl, scanned.consumers)
+  local groups_text = ""
+  if #groups > 0 then
+    local parts = {}
+    for g in groups do push(parts, "{" .. join(g, " ") .. "}") end
+    groups_text = join(parts, " ")
+    local at = path .. ":" .. decl.file.nodes[decl.node].line
+    push(lines_out, at .. ": " .. decl.name .. ": groups: " .. groups_text)
+    push_at(found_at, at, "groups")
+  end
+  local queries = 0
+  for v in scanned.consumer_order do
+    if count(scanned.consumers[v].passes) > 0 then queries = queries + 1 end
+  end
+  local rank = decl.name .. ": " .. scanned.guard_arms .. " guard arms" .. (#groups > 0 and ", split" or "") .. (#refined > 0 and (", " .. #refined .. " refined") or "") .. ", " .. never_built .. " never built, " .. never_matched .. " never matched" .. (only_compared > 0 and (" (" .. only_compared .. " only compared)") or "") .. ", " .. queries .. " queries"
+  local summary = "map_constructor_flow (OCaml): type " .. decl.name .. " at " .. path .. ":" .. decl.file.nodes[decl.node].line .. ", " .. #decl.names .. " constructors, " .. #files .. " files; " .. scanned.guard_arms .. " guard arms; " .. queries .. " queries; " .. (#groups > 0 and ("stands for " .. #groups) or "stands for one") .. (never_matched > 0 and "; a never-matched constructor's consumer may be outside the files" or "")
+  local signs = scanned.guard_arms + (#groups > 0 and 1 or 0) + never_built + never_matched
+  return {lines = lines_out, found_at = found_at, texts = texts, consumer_texts = consumer_texts, groups_text = groups_text, rank = rank, at = path .. ":" .. decl.file.nodes[decl.node].line, summary = summary, sort_key = padded(9999999 - scanned.guard_arms) .. (#groups > 0 and "0" or "1") .. padded(9999999 - #refined) .. padded(9999999 - never_built) .. padded(9999999 - never_matched) .. padded(9999999 - queries), signs = signs}
+end
+
+-- Every variant type of two or more constructors with a sign, ranked:
+-- {lines, ranks, quiet, outside}. Most guard arms first, then a split, then
+-- most never built, never matched and queries, then by place; `quiet` the
+-- types with no sign; `outside` the guard arms whose pattern names no
+-- constructor of a type the files declare (an option's, a list's), which
+-- only the census (survey_symptoms.shale) sees.
+function ranking(ctx)
+  local keyed = {}
+  local by_key = {}
+  local quiet = 0
+  local declared = {}
+  for d in ctx.declarations do
+    for c in d.names do declared[c] = true end
+    if #d.names >= 2 then
+      local r = flow(ctx, d)
+      if r.signs > 0 then
+        local key = r.sort_key .. r.at
+        by_key[key] = r
+        push(keyed, key)
+      else
+        quiet = quiet + 1
+      end
+    end
+  end
+  local outside = 0
+  for x in ctx.indexed do
+    for a in x.all_arms do
+      local ours = false
+      for name in keys(a.names) do
+        if has_key(declared, name) then ours = true end
+      end
+      if not ours and a.arm.when == 0 and a.arm.body > 0 and diverges(x.f.nodes, tail_expr(x.f.nodes, a.arm.body), ctx.helpers, x.f.path) then outside = outside + 1 end
+    end
+  end
+  local lines_out = {}
+  local ranks = {}
+  for key in sort(keyed) do
+    push(lines_out, by_key[key].at .. ": " .. by_key[key].rank)
+    push(ranks, by_key[key].rank)
+  end
+  return {lines = lines_out, ranks = ranks, quiet = quiet, outside = outside}
+end
+
+if SELF_TEST then
+  local paths = ocaml_paths("map_constructor_flow", PLANTS .. "*.ml")
+  local parsed = parse_ocaml_files(paths)
+  local ctx = context_of(parsed.files)
+  local found_at = {}
+  local texts = {}
+  local consumer_texts = {}
+  local groups_texts = {}
+  for case in {{type = "location", in_path = PLANTS .. "flow.ml"}, {type = "event", in_path = ""}, {type = "signal", in_path = ""}, {type = "mark", in_path = ""}, {type = "value", in_path = ""}, {type = "figure", in_path = ""}, {type = "wrapped", in_path = ""}, {type = "slot", in_path = ""}} do
+    local r = flow(ctx, resolve(ctx.declarations, case.type, case.in_path))
+    print_findings("map_constructor_flow (OCaml) self_test: type " .. case.type, r.lines)
+    for key in keys(r.found_at) do
+      for tag in r.found_at[key] do push_at(found_at, key, tag) end
+    end
+    for k in keys(r.texts) do texts[k] = r.texts[k] end
+    for k in keys(r.consumer_texts) do consumer_texts[k] = r.consumer_texts[k] end
+    groups_texts[case.type] = r.groups_text
+  end
+  fail_if_ocaml_refused("map_constructor_flow", parsed.refused)
+  local held = want_mark_errors(paths, found_at, CHECKS)
+  for k in keys(PLANT_LINES) do
+    if get(texts, k, "") ~= PLANT_LINES[k] then push(held.wrong, k .. ": [" .. get(texts, k, "") .. "], want [" .. PLANT_LINES[k] .. "]") end
+  end
+  for k in keys(PLANT_CONSUMERS) do
+    if get(consumer_texts, k, "") ~= PLANT_CONSUMERS[k] then push(held.wrong, "consumer " .. k .. ": [" .. get(consumer_texts, k, "") .. "], want [" .. PLANT_CONSUMERS[k] .. "]") end
+  end
+  for k in keys(PLANT_AMBIGUOUS) do
+    local files_cited = {}
+    local c = split(k, ".")[2]
+    for place in split(get(texts, k .. " ambiguous", ""), ", ") do
+      local at = re_find(place, "^(.*):([0-9]+)$")
+      if at == nil then
+        push(held.wrong, "ambiguous " .. k .. ": [" .. place .. "] is no path:line")
+      else
+        push(files_cited, basename(at.groups[1]))
+        if find(lines(read(at.groups[1]))[parse_int(at.groups[2])], c) == nil then push(held.wrong, "ambiguous " .. k .. ": " .. place .. " doesn't declare " .. c) end
+      end
+    end
+    if join(files_cited, ", ") ~= PLANT_AMBIGUOUS[k] then push(held.wrong, "ambiguous " .. k .. ": [" .. join(files_cited, ", ") .. "], want [" .. PLANT_AMBIGUOUS[k] .. "]") end
+  end
+  for k in keys(PLANT_GROUPS) do
+    if get(groups_texts, k, "") ~= PLANT_GROUPS[k] then push(held.wrong, "groups " .. k .. ": [" .. get(groups_texts, k, "") .. "], want [" .. PLANT_GROUPS[k] .. "]") end
+  end
+  local ranked_all = ranking(ctx)
+  local ranked = join(ranked_all.ranks, " / ") .. " / quiet " .. ranked_all.quiet .. " / outside " .. ranked_all.outside
+  if ranked ~= PLANT_RANKING then push(held.wrong, "ranking: [" .. ranked .. "], want [" .. PLANT_RANKING .. "]") end
+  for w in held.wrong do print("FAIL " .. w) end
+  if #held.wrong > 0 then fail("map_constructor_flow self_test: " .. #held.wrong .. " wrong") end
+  print("map_constructor_flow (OCaml) self_test: PASS (" .. #paths .. " plants, " .. held.marks .. " marked lines: each gives exactly its marks, no other line a finding, every check fires; " .. count(PLANT_LINES) .. " constructor, " .. count(PLANT_CONSUMERS) .. " consumer and " .. count(PLANT_GROUPS) .. " group and " .. count(PLANT_AMBIGUOUS) .. " ambiguity texts and the ranking exact)")
+else
+  local type_name = arg("type", "")
+  if type_name == "" then fail("map_constructor_flow: type= names the variant type, or all") end
+  local spec = arg("paths", "")
+  if spec == "" then fail("map_constructor_flow: paths= names the files, comma-separated paths and globs") end
+  local paths = ocaml_paths("map_constructor_flow", spec)
+  local parsed = parse_ocaml_files(paths)
+  local ctx = context_of(parsed.files)
+  if type_name == "all" then
+    local r = ranking(ctx)
+    print_findings("map_constructor_flow (OCaml): " .. #r.lines .. " variant types of two or more constructors with a sign, most guard arms first; " .. r.quiet .. " with none; " .. #paths .. " files; " .. r.outside .. " guard arms over types the files don't declare (an option's, a list's): see survey_symptoms.shale", r.lines)
+  else
+    local r = flow(ctx, resolve(ctx.declarations, type_name, arg("in", "")))
+    print_findings(r.summary, r.lines)
+  end
+  fail_if_ocaml_refused("map_constructor_flow", parsed.refused)
+end
