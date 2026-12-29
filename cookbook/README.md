@@ -200,8 +200,11 @@ A door launched at the top level is the one that reads its secret: a nested
   (`build:queue/<project>.txt`, named by `queue=<project>`; there is no
   default queue), and answers "what next?" by value over expense,
   weighed by whether the maintainer is engaged or sleeping: `add`, `owe` (an
-  owed ack, first in `next` while engaged), `update`, `link`, `done`, `list`,
-  `next`, `show` and `mode`, one launch each. An item's `priority=high`
+  owed ack, first in `next` while engaged, after the order), `update`, `link`,
+  `done`, `order`, `list`, `next`, `show` and `mode`, one launch each. The
+  maintainer's order comes before everything: `first=1` on an add or update
+  puts the item first, `after=q7` right behind q7, and every write prints the
+  order and what `next` now hands out. An item's `priority=high`
   ranks it above the score; its `holder=` (`me`, `maintainer` or
   `agent:<lane>`) says whom it waits on, and `next` skips items held
   elsewhere; `blocked_by=` may end in a condition, `when:<text>`, which

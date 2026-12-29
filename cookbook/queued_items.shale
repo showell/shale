@@ -51,7 +51,7 @@ const ITEM_FIELDS = {
 }
 
 -- The columns of `list` that are no field's: their ranks.
-const LIST_COMPUTED_COLUMNS = {id = 10, score = 30, flags = 70, title = 90}
+const LIST_COMPUTED_COLUMNS = {id = 10, order = 15, score = 30, flags = 70, title = 90}
 
 -- The kinds an item can be.
 function kind_words()
@@ -183,11 +183,28 @@ function is_blocked(it)
   return #it.blocked_by > 0 or it.condition ~= ""
 end
 
+-- The header's `order=q5,q2`: ids, none twice (that each is an open item
+-- is check_links').
+function parse_order(file, s)
+  local out = {}
+  for w in split(s, ",") do
+    if not is_id(w) then q_fail(file, 1, "order `" .. s .. "`: `" .. w .. "` is no id like q12 (ids parted by commas)") end
+    if has_item(out, w) then q_fail(file, 1, "order `" .. s .. "` names " .. w .. " twice") end
+    push(out, w)
+  end
+  return out
+end
+
 function parse_header(file, line)
   local w = split(line, " ")
+  local order = {}
+  if #w == 6 and starts_with(w[6], "order=") and #w[6] > 6 then
+    order = parse_order(file, sub(w[6], 7))
+    w = take(w, 5)
+  end
   local ok = #w == 5 and w[1] == "#" and w[2] == "queue" and starts_with(w[3], "next=") and starts_with(w[4], "mode=") and starts_with(w[5], "until=")
-  if not ok then q_fail(file, 1, "the header is `" .. line .. "`, not `# queue next=<N> mode=<engaged|sleeping> until=<time|none>`") end
-  local q = {next = parse_bounded(file, 1, sub(w[3], 6), 1, MAX_NEXT, "next"), mode = sub(w[4], 6), sleep_until = 0, items = {}}
+  if not ok then q_fail(file, 1, "the header is `" .. line .. "`, not `# queue next=<N> mode=<engaged|sleeping> until=<time|none>` and perhaps ` order=<ids>`") end
+  local q = {next = parse_bounded(file, 1, sub(w[3], 6), 1, MAX_NEXT, "next"), mode = sub(w[4], 6), sleep_until = 0, items = {}, order = order}
   if q.mode ~= "engaged" and q.mode ~= "sleeping" then q_fail(file, 1, "mode is `" .. q.mode .. "`, not engaged or sleeping") end
   local u = sub(w[5], 7)
   if q.mode == "engaged" and u ~= "none" then q_fail(file, 1, "an engaged mode has `until=none`") end
@@ -342,6 +359,9 @@ end
 -- itself, no chain loops, ids below `next`.
 function check_links(file, q)
   local by_id = index_items(q)
+  for o in q.order do
+    if not has_key(by_id, o) then q_fail(file, 1, "the order names " .. o .. ", no open item") end
+  end
   for it in q.items do
     if id_number(it.id) >= q.next then q_fail(file, it.line, it.id .. " is not below the header's next=" .. q.next) end
     if it.parent ~= "" then
@@ -379,7 +399,7 @@ function parse_queue(file, text)
 end
 
 function empty_queue()
-  return {next = 1, mode = "engaged", sleep_until = 0, items = {}}
+  return {next = 1, mode = "engaged", sleep_until = 0, items = {}, order = {}}
 end
 
 function load_queue(file)
@@ -418,7 +438,9 @@ function item_lines(it)
 end
 
 function render_queue(q)
-  local out = {"# queue next=" .. q.next .. " mode=" .. q.mode .. " until=" .. time_text(q.sleep_until)}
+  local head = "# queue next=" .. q.next .. " mode=" .. q.mode .. " until=" .. time_text(q.sleep_until)
+  if #q.order > 0 then head = head .. " order=" .. join(q.order, ",") end
+  local out = {head}
   for it in q.items do
     push(out, "")
     for l in item_lines(it) do push(out, l) end
@@ -481,14 +503,26 @@ function band_of(q, it, t)
   return b
 end
 
--- Every item with its score, best first: by band, then score, then id.
+-- The item's place in the maintainer's order, 1 first; 0 when unordered.
+function order_place(q, id)
+  for i = 1, #q.order do
+    if q.order[i] == id then return i end
+  end
+  return 0
+end
+
+-- Every item with its score, best first: the ordered items in their order,
+-- then by band, then score, then id.
 function ranked(q, t)
   local rows = {}
+  local unordered = #q.order + 1
   for it in q.items do
     local s = score_of(q, it, t)
-    push(rows, {item = it, score = s, band = band_of(q, it, t), neg = 0 - s, n = id_number(it.id)})
+    local p = order_place(q, it.id)
+    if p == 0 then p = unordered end
+    push(rows, {item = it, score = s, place = p, band = band_of(q, it, t), neg = 0 - s, n = id_number(it.id)})
   end
-  sort(rows, {"band", "neg", "n"})
+  sort(rows, {"place", "band", "neg", "n"})
   return rows
 end
 
@@ -560,6 +594,13 @@ function field_cell(row, it)
   return it[row.name]
 end
 
+-- An item's `order` cell: `#1` for the first in the order, blank when unordered.
+function order_cell(q, id)
+  local p = order_place(q, id)
+  if p == 0 then return "" end
+  return "#" .. p
+end
+
 -- The ranked table; `mine` hides the items waiting on the maintainer.
 function print_list(q, t, mine)
   local rows = {}
@@ -572,7 +613,7 @@ function print_list(q, t, mine)
       hidden = hidden + 1
       continue
     end
-    local cells = {id = it.id, score = score_text(r.score), flags = flags(it, t), title = it.title}
+    local cells = {id = it.id, order = order_cell(q, it.id), score = score_text(r.score), flags = flags(it, t), title = it.title}
     for row in ITEM_FIELDS do
       if has_key(row, "column") then cells[row.column] = field_cell(row, it) end
     end
@@ -592,6 +633,8 @@ function print_item(q, it, t)
   if f ~= "" then extra = "  " .. f end
   local d = dependents(q, it.id)
   if #d > 0 then extra = extra .. "  dependents: " .. join(d, " ") end
+  local p = order_cell(q, it.id)
+  if p ~= "" then extra = extra .. "  order: " .. p .. " of " .. #q.order end
   print("score: " .. score_text(score_of(q, it, t)) .. " (" .. effective_mode(q, t) .. ")" .. extra)
 end
 
@@ -793,6 +836,68 @@ function apply_phase(q, A, t, it, phase, adding)
   end
 end
 
+-- The order without `id`.
+function order_without(q, id)
+  local out = {}
+  for o in q.order do
+    if o ~= id then push(out, o) end
+  end
+  return out
+end
+
+function join_or_none(l)
+  if #l == 0 then return "empty" end
+  return join(l, " ")
+end
+
+-- `first=1` or `after=<id>` puts item `id` first in the maintainer's
+-- order, or right after an ordered item; neither given changes nothing.
+function place_in_order(q, A, id)
+  local first = has_key(A, "first")
+  local after = has_key(A, "after")
+  if not first and not after then return nil end
+  if first and after then fail("queue: first= and after= both place " .. id .. ": give one") end
+  local rest = order_without(q, id)
+  if first then
+    if A["first"] ~= "1" then fail("queue: first=" .. A["first"] .. ": give first=1 (" .. id .. " first in the order), or leave it out") end
+    local out = {id}
+    for o in rest do push(out, o) end
+    q.order = out
+    return nil
+  end
+  local a = A["after"]
+  if a == id then fail("queue: after=" .. a .. ": " .. id .. " can't come after itself") end
+  if not has_item(rest, a) then
+    local why = "no open item"
+    if has_key(index_items(q), a) then why = "in no order" end
+    fail("queue: after=" .. a .. ": " .. a .. " is " .. why .. " (the order is " .. join_or_none(q.order) .. "): place it first, first=1 or after=")
+  end
+  local out = {}
+  for o in rest do
+    push(out, o)
+    if o == a then push(out, id) end
+  end
+  q.order = out
+end
+
+-- `do=order ids=q5,q2` sets the whole order; `ids=none` clears it.
+function set_order(q, A)
+  local s = get(A, "ids", "")
+  if s == "" then fail("queue: order needs ids= (ids parted by commas, first first; none clears the order)") end
+  local by_id = index_items(q)
+  local out = {}
+  if s ~= "none" then
+    for w in split(s, ",") do
+      if not is_id(w) then fail("queue: ids=" .. s .. ": `" .. w .. "` is no id like q12 (ids parted by commas; none clears the order)") end
+      if not has_key(by_id, w) then fail("queue: ids=" .. s .. ": " .. w .. " is no open item") end
+      if has_item(out, w) then fail("queue: ids=" .. s .. ": " .. w .. " is there twice") end
+      push(out, w)
+    end
+  end
+  q.order = out
+  return "order " .. join_or_none(out)
+end
+
 -- The new item's id; stops past the cap with the remedies.
 function add_item(q, A, t)
   for row in ITEM_FIELDS do
@@ -815,6 +920,7 @@ function add_item(q, A, t)
   for phase in {1, 3, 2} do apply_phase(q, A, t, it, phase, true) end
   push(q.items, it)
   q.next = q.next + 1
+  place_in_order(q, A, id)
   return id
 end
 
@@ -831,6 +937,7 @@ function update_item(file, q, A, t)
   local it = find_item(q, get(A, "id", ""))
   local changed = {}
   for phase in {1, 2, 3} do apply_phase(q, A, t, it, phase, false) end
+  place_in_order(q, A, it.id)
   for k in keys(A) do
     if k ~= "id" and k ~= "do" and k ~= "file" then push(changed, k) end
   end
@@ -889,6 +996,10 @@ function done_item(q, A)
     if o.id ~= id then push(left, o) end
   end
   q.items = left
+  if order_place(q, id) > 0 then
+    q.order = order_without(q, id)
+    said = said .. " (leaves the order)"
+  end
   return said
 end
 

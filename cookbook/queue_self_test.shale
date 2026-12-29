@@ -469,6 +469,74 @@ function test_fields(T, t)
   print("queue self_test: fields: an old file writes back byte for byte; priority=high is written, shown HIGH and first, and cleared; priority=urgent and HIGH are refused; holder= is written, listed, skipped by next unless me, and cleared; a name, agent: and agent:Upper are refused; a when: condition blocks, is listed, kept by link, and cleared by blocked_by=none; one not last, empty, or a second by link is refused")
 end
 
+-- The order: the maintainer's word beats every band and score, holds in the
+-- file, and every write says what next now hands out.
+function test_order(T, t)
+  local q = empty_queue()
+  add_item(q, item_args("Plain", "housekeeping", 3, 1, 1, 1, "none"), t)
+  local hi = item_args("An ack, high", "owed", 5, 0, 0, 0, "none")
+  hi.priority = "high"
+  add_item(q, hi, t)
+  add_item(q, item_args("Dear", "housekeeping", 1, 5, 5, 5, "none"), t)
+  check("unordered, the high ack leads", ranked(q, t)[1].item.id == "q2")
+  place_in_order(q, {first = "1"}, "q3")
+  check("first=1 puts the dear item above the high ack", ranked(q, t)[1].item.id == "q3" and next_row(q, t).item.id == "q3")
+  place_in_order(q, {after = "q3"}, "q1")
+  local r = ranked(q, t)
+  check("after=q3 puts q1 right behind it, the ack third", r[1].item.id == "q3" and r[2].item.id == "q1" and r[3].item.id == "q2")
+  place_in_order(q, {first = "1"}, "q1")
+  check("first=1 on an ordered item moves it", join(q.order, " ") == "q1 q3")
+  q.mode = "sleeping"
+  q.sleep_until = t + 6 * 3600
+  check("sleeping, the order still leads", ranked(q, t)[1].item.id == "q1")
+  q.mode = "engaged"
+  q.sleep_until = 0
+  q.items[1].blocked_by = {"q2"}
+  check("next skips a blocked ordered item for the next in order", next_row(q, t).item.id == "q3")
+  q.items[1].blocked_by = {}
+  local text = render_queue(q)
+  check("the order is written in the header", starts_with(text, "# queue next=4 mode=engaged until=none order=q1,q3\n"))
+  check("a queue with an order round-trips", render_queue(parse_queue("o.txt", text)) == text)
+  stops_with("an order naming no open item", "bad.txt", substitute(text, "order=q1,q3", "order=q1,q9"), "bad.txt:1: the order names q9")
+  stops_with("an order naming an item twice", "bad.txt", substitute(text, "order=q1,q3", "order=q1,q1"), "bad.txt:1: order `q1,q1` names q1 twice")
+  stops_with("an empty order", "bad.txt", substitute(text, "order=q1,q3", "order="), "bad.txt:1:")
+  local f = path_under(T, "order.txt")
+  local base = {"file=" .. f, "kind=housekeeping", "attention=1", "tokens=1", "box=1", "deadline_hours=none"}
+  local a1 = {"do=add", "title=Cheap", "value=5"}
+  for x in base do push(a1, x) end
+  check("a write says next", contains(child_ok("add q1", a1), "queue: next: q1 Cheap"))
+  local a2 = {"do=add", "title=Steve says first", "value=1", "first=1"}
+  for x in base do push(a2, x) end
+  local out = child_ok("add q2 first=1", a2)
+  check("add first=1 says the order and that next is it", contains(out, "queue: order: q2\n") and contains(out, "queue: next: q2 Steve says first"))
+  local a3 = {"do=add", "title=Right behind q2", "value=1", "after=q2"}
+  for x in base do push(a3, x) end
+  out = child_ok("add q3 after=q2", a3)
+  check("add after=q2 says the order, next still q2", contains(out, "queue: order: q2 q3\n") and contains(out, "queue: next: q2 "))
+  check("the file's header holds the order", contains(read(f), " order=q2,q3\n"))
+  local listed = child_ok("list with an order", {"do=list", "file=" .. f})
+  check("list shows the places, in order, the cheap item last", re_find(listed, "\nq2 +#1 ") ~= nil and re_find(listed, "\nq3 +#2 ") ~= nil and find(listed, "\nq3 ") < find(listed, "\nq1 "))
+  check("show says the place", contains(child_ok("show q3", {"do=show", "file=" .. f, "id=q3"}), "order: #2 of 2"))
+  child_refused("after= itself", {"do=update", "file=" .. f, "id=q1", "after=q1"}, {"after=q1: q1 can't come after itself"})
+  child_refused("after= an item in no order", {"do=update", "file=" .. f, "id=q3", "after=q1"}, {"after=q1: q1 is in no order", "the order is q2 q3"})
+  child_refused("after= no open item", {"do=update", "file=" .. f, "id=q1", "after=q9"}, {"after=q9: q9 is no open item"})
+  child_refused("first= and after= together", {"do=update", "file=" .. f, "id=q1", "first=1", "after=q2"}, {"first= and after= both place q1"})
+  child_refused("first=2", {"do=update", "file=" .. f, "id=q1", "first=2"}, {"first=2: give first=1"})
+  out = child_ok("update q3 first=1", {"do=update", "file=" .. f, "id=q3", "first=1"})
+  check("update first=1 moves q3 ahead of q2", contains(out, "queue: order: q3 q2\n") and contains(out, "queue: next: q3 "))
+  check("first=1 again changes nothing", contains(child_ok("update q3 first=1 again", {"do=update", "file=" .. f, "id=q3", "first=1"}), "nothing changed"))
+  out = child_ok("done q3", {"do=done", "file=" .. f, "id=q3"})
+  check("done drops the item from the order, next is q2", contains(out, "(leaves the order)") and contains(out, "queue: order: q2\n") and contains(out, "queue: next: q2 "))
+  out = child_ok("order ids=q1,q2", {"do=order", "file=" .. f, "ids=q1,q2"})
+  check("do=order sets the whole order", contains(out, "queue: order: q1 q2\n") and contains(read(f), " order=q1,q2\n"))
+  child_refused("order naming no open item", {"do=order", "file=" .. f, "ids=q1,q3"}, {"ids=q1,q3: q3 is no open item"})
+  child_refused("order naming one twice", {"do=order", "file=" .. f, "ids=q1,q1"}, {"q1 is there twice"})
+  child_refused("order with no ids", {"do=order", "file=" .. f}, {"order needs ids="})
+  out = child_ok("order ids=none", {"do=order", "file=" .. f, "ids=none"})
+  check("ids=none clears the order from the header", not contains(read(f), "order=") and not contains(out, "queue: order:") and contains(out, "queue: next: q1 "))
+  print("queue self_test: order: first=1 and after= beat bands, scores and sleep, round-trip in the header, move an ordered item, and stop at a bad header; every write says the order and next; list, show and done follow it; do=order sets and clears it; bad placements are refused")
+end
+
 function self_test(t)
   if not exists(SELF) then fail("queue self_test: run it from Shale's root, where " .. SELF .. " is") end
   test_format(t)
@@ -486,6 +554,7 @@ function self_test(t)
   end
   test_commands(T, t)
   test_fields(T, t)
+  test_order(T, t)
   test_small(T)
   test_contention(T)
   remove_tree(T)

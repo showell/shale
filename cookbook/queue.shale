@@ -19,6 +19,7 @@
 --       parent=q3                  (optional)
 --       blocked_by=q7,q9           (optional; a condition last: q7,when:the lane merges)
 --       priority=high             (optional: high or normal, the default)
+--       first=1                   (optional: first in the order; or after=q7, right after it)
 --       holder=agent:i64-items     (optional: me, maintainer, agent:<lane>, none)
 --       body=What, where, what done means.\nA second line.
 --   shale cookbook:queue.shale --args-stdin      (an owed ack, one step)
@@ -26,6 +27,9 @@
 --       do=owe
 --       what=Ack: the latest benchmark numbers
 --   shale cookbook:queue.shale queue=kava do=update id=q12 value=4 deadline_hours=none
+--   shale cookbook:queue.shale queue=kava do=update id=q12 first=1       (top of the order)
+--   shale cookbook:queue.shale queue=kava do=update id=q12 after=q7      (right behind q7)
+--   shale cookbook:queue.shale queue=kava do=order ids=q7,q12,q3        (the whole order; ids=none clears it)
 --   shale cookbook:queue.shale queue=kava do=link id=q12 blocked_by=q7,q9
 --   shale cookbook:queue.shale queue=kava do=done id=q12          (force=1 past open children)
 --   shale cookbook:queue.shale queue=kava do=mode mode=sleeping hours=6
@@ -54,7 +58,7 @@
 --
 -- **The format**, parsed strictly: a stop names the file and line.
 --
---   # queue next=13 mode=sleeping until=2026-12-07T13:40:00Z
+--   # queue next=13 mode=sleeping until=2026-12-07T13:40:00Z order=q12,q3
 --
 --   ## q12 Rebase the feature branch onto main
 --   kind: housekeeping
@@ -69,8 +73,9 @@
 --   What, where (paths, branches), what done means: body lines to the
 --   next blank line.
 --
--- The header holds the next id (ids are `q` and a counter, never reused) and
--- the mode (`until=none` with `engaged`). Each item: its fields in that
+-- The header holds the next id (ids are `q` and a counter, never reused),
+-- the mode (`until=none` with `engaged`) and, written only when there is
+-- one, the order (`order=`, open ids, none twice). Each item: its fields in that
 -- order, each present (`deadline: none`, `parent: none`, `blocked-by:
 -- none`), except the optional ones, written only away from their default
 -- and refused at it, so a file older than them reads and writes back byte
@@ -111,8 +116,20 @@
 -- OWE_VALUE, expense attention=1 tokens=0 box=0, a deadline OWE_HOURS
 -- away, the title `what`.
 --
--- **Ranking** (`list`, `next`): while engaged, owed items come first, so
--- an ack is answered before other work; within each, `priority=high` items
+-- **The order** is the maintainer's word on what comes first, kept in the
+-- queue so it holds after the agent's context is gone (Steve 12-29: "I
+-- asked you to make something top priority, and then it no longer was top
+-- priority after compaction"). `first=1` on add or update puts the item
+-- first; `after=q7` puts it right after q7, which must be in the order; on
+-- an item already in the order, either moves it. `do=order ids=` sets the
+-- whole order, `ids=none` clears it, and `done` drops the item from it.
+-- `list` shows each item's place (`#1`), `show` and `next` say it, and
+-- every write prints the order and what `next` now hands out, so a change
+-- is seen to rank where it was meant to.
+--
+-- **Ranking** (`list`, `next`): the ordered items come first, in their
+-- order (`next` still skips a blocked or held one). Then, while engaged,
+-- owed items come first, so an ack is answered before other work; within each, `priority=high` items
 -- come first, a priority the maintainer set beating the score (`list`
 -- shows them HIGH); within that, by score.
 -- Score = value / weighted expense, weighted
@@ -182,10 +199,15 @@ function command_args()
     next = {},
     show = {"id"},
     mode = {"mode", "hours"},
+    order = {"ids"},
   }
   m["add"] = field_args("add")
   m["update"] = {"id"}
   for a in field_args("update") do push(m["update"], a) end
+  for cmd in {"add", "update"} do
+    push(m[cmd], "first")
+    push(m[cmd], "after")
+  end
   return m
 end
 
@@ -216,6 +238,18 @@ function write_queue(file, q, msg)
   git_commit(dirname(file), commit_label(file) .. ": " .. msg, {add = {basename(file)}})
 end
 
+-- What the queue now hands out, said after every write so a change is seen
+-- to rank where it was meant to: the order, when there is one, and `next`.
+function print_after_write(q, t)
+  if #q.order > 0 then print("queue: order: " .. join(q.order, " ")) end
+  local r = next_row(q, t)
+  if r == nil then
+    print("queue: next: nothing unblocked and not held elsewhere")
+  else
+    print("queue: next: " .. r.item.id .. " " .. r.item.title)
+  end
+end
+
 -- One changing command, under the lock: what it says.
 function change(file, cmd, A, t, held)
   local before = read_or(file, "")
@@ -233,6 +267,8 @@ function change(file, cmd, A, t, held)
     msg = "link " .. link_item(file, q, A)
   elseif cmd == "done" then
     msg = done_item(q, A)
+  elseif cmd == "order" then
+    msg = set_order(q, A)
   else
     msg = set_mode(q, A, t)
   end
@@ -243,6 +279,7 @@ function change(file, cmd, A, t, held)
   lock_check(held)
   write_queue(file, q, msg)
   print("queue: " .. msg)
+  print_after_write(q, t)
   warn_if_full(q)
   return msg
 end
@@ -289,7 +326,7 @@ end
 function queue_command(file, A, t)
   local cmd = get(A, "do", "")
   local takes = command_args()
-  if not has_key(takes, cmd) then fail("queue: do=" .. cmd .. ": give one of add, owe, update, done, link, list, next, show, mode") end
+  if not has_key(takes, cmd) then fail("queue: do=" .. cmd .. ": give one of add, owe, update, done, link, order, list, next, show, mode") end
   for k in keys(A) do
     if k ~= "do" and k ~= "file" and k ~= "queue" and not has_item(takes[cmd], k) then
       fail("queue: do=" .. cmd .. " takes " .. join(takes[cmd], "=, ") .. "=; not " .. k .. "=")
@@ -316,16 +353,17 @@ function queue_command(file, A, t)
   return change_locked(file, cmd, A, t)
 end
 
--- The launch's values that were given, by name: the table's, and the
--- commands' own.
+-- The launch's values that were given, by name: any a command takes.
 function launch_args()
-  local names = {"file", "queue"}
-  for row in ITEM_FIELDS do
-    if has_key(row, "args") then
-      for a in row.args do push(names, a) end
+  local names = {"file", "queue", "do"}
+  local takes = command_args()
+  local cmds = keys(takes)
+  sort(cmds)
+  for cmd in cmds do
+    for a in takes[cmd] do
+      if not has_item(names, a) then push(names, a) end
     end
   end
-  for n in {"id", "force", "mode", "hours", "what", "mine", "do"} do push(names, n) end
   local all = {}
   for n in names do all[n] = arg(n, "") end
   local A = {}
