@@ -27,6 +27,12 @@ static inline STATUS_MUST_USE Status parse_throwaway(Parser *p, size_t k, Parser
         TRY(parse_slots(p->arena, at(p->extra, e).loaded.len, &at(extras, e).loaded));
     }
     q->extra = extras;
+    // The `const`s bound so far, so a library's functions see those of the
+    // libraries it `use`s, as they will in the real parse.
+    for (size_t i = 0; i < p->consts.len; i++) {
+        TRY(ParseStrVec_push(&q->consts, at(p->consts, i)));
+        TRY(ParseOwnerVec_push(&q->const_owner, at(p->const_owner, i)));
+    }
     return OK;
 }
 
@@ -103,15 +109,87 @@ static inline bool parse_literal(const Expr *e) {
     }
 }
 
-// A library's source from its start: functions and `const`s to its end.
+// Whether a `use`'s path names its library through a mount, `name:path`.
+static inline bool parse_use_path_ok(Str path) {
+    // An empty path may hold NULL, and memchr of NULL is undefined even for
+    // a length of 0; it names no mount either way.
+    if (path.len == 0) return false;
+    const char *colon_at = mem_find_byte(path.ptr, ':', path.len);
+    size_t colon = colon_at != NULL ? (size_t)(colon_at - path.ptr) : 0;
+    if (colon == 0) return false;
+    for (size_t i = 0; i < colon; i++) {
+        uint8_t c = str_byte(path, i);
+        if (!(lex_is_alpha(c) || lex_is_digit(c) || c == '_' || c == '-')) return false;
+    }
+    return colon + 1 < path.len && str_byte(path, colon + 1) != '/';
+}
+
+// Whether a `use`'s path is one beside the script's own file, `./` and then
+// parts that are each a name: none empty, none `.` or `..`, no `:`. The host
+// resolves it against the script's folder, so a recipe and its library load
+// together wherever the recipe's file is.
+static inline bool parse_use_beside_ok(Str path) {
+    if (path.len <= 2 || !str_starts_with(path, S("./"))) return false;
+    Str rest = str_sub(path, 2, path.len);
+    size_t start = 0;
+    for (size_t i = 0; i <= rest.len; i++) {
+        if (i < rest.len && str_byte(rest, i) == ':') return false;
+        if (i < rest.len && str_byte(rest, i) != '/') continue;
+        Str part = str_sub(rest, start, i);
+        if (part.len == 0 || str_eq(part, S(".")) || str_eq(part, S(".."))) return false;
+        start = i + 1;
+    }
+    return true;
+}
+
+// Whether a `use`'s path is one a library may be named by: through a mount,
+// `name:path`, or beside its user's file, `./` and then names.
+static inline bool parse_use_path_named(Str path) {
+    if (str_starts_with(path, S("./")) || str_starts_with(path, S("../"))) return parse_use_beside_ok(path);
+    return parse_use_path_ok(path);
+}
+
+// The refusal of a `use`'s path that names no library the way a library is
+// named, its text by the path's kind.
+static inline STATUS_MUST_USE Status parse_use_path_refused(Parser *p, Pos pos, Str path) {
+    if (str_starts_with(path, S("./")) || str_starts_with(path, S("../")))
+        return parse_fail_cat(p, pos, CLASS_ARGUMENT, 3, S("`use(\""), path, S("\")`: a path beside the script's file is `./` and then names (`./items.shale`, `./sub/x.shale`), never `..`: a library outside the script's folder is named through a mount (`cookbook:c/items.shale`)"));
+    return parse_fail_cat(p, pos, CLASS_ARGUMENT, 3, S("`use(\""), path, S("\")`: a library is named through a mount, `name:path` (`cookbook:roc/pinned.shale`), or beside the script's own file, `./name.shale`; never by an absolute path or the root's: a script runs from other repositories' roots"));
+}
+
+// A library's `use("path")` from the `use` on, `*path` its path; a path that
+// names no library is refused.
+static inline STATUS_MUST_USE Status parse_library_use(Parser *q, Str *path) {
+    Pos pos = parse_here(q);
+    TRY(parse_advance(q));
+    Token t = {0};
+    TRY(parse_expect(q, TAG_LPAREN, S("`(` after `use`: `use(\"cookbook:c/items.shale\")`"), &t));
+    if (q->tok.tag != TAG_STRING) return parse_fail(q, parse_here(q), CLASS_SYNTAX, S("`use` takes one string literal, a library's path through a mount: `use(\"cookbook:roc/pinned.shale\")`"));
+    *path = q->tok.text;
+    TRY(parse_advance(q));
+    TRY(parse_expect(q, TAG_RPAREN, S("`)` after the library's path: `use` takes one"), &t));
+    if (!parse_use_path_named(*path)) return parse_use_path_refused(q, pos, *path);
+    return OK;
+}
+
+// A library's source from its start: its `use`s, then functions and
+// `const`s to its end.
 static inline STATUS_MUST_USE Status parse_library_source(Parser *q, size_t k) {
     const ParseExtra *x = &at(q->extra, k - 1);
     size_t functions = 0;
     size_t consts = 0;
+    bool past_uses = false;
     TRY(parse_advance(q));
     while (q->tok.tag != TAG_EOF) {
         Pos pos = parse_here(q);
-        if (q->tok.tag == TAG_NAME && str_eq(q->tok.text, S("use"))) return parse_fail(q, pos, CLASS_REFUSED, S("a library uses no other library: its user `use`s each one it needs"));
+        if (q->tok.tag == TAG_NAME && str_eq(q->tok.text, S("use"))) {
+            if (past_uses) return parse_fail(q, pos, CLASS_SYNTAX, S("a library's `use`s come first, before its functions and `const`s, so its own see what they bring"));
+            if (pos.column != 1) return parse_fail(q, pos, CLASS_SYNTAX, S("a library's `use`s each begin at the start of a line"));
+            Str path = {0};
+            TRY(parse_library_use(q, &path));
+            continue;
+        }
+        past_uses = true;
         if (q->tok.tag != TAG_KW_FUNCTION && q->tok.tag != TAG_KW_CONST) return parse_fail_cat(q, pos, CLASS_SYNTAX, 2, S("a library holds only functions and `const`s, found "), parse_describe(q, q->tok));
         if (pos.column != 1) return parse_fail(q, pos, CLASS_SYNTAX, S("a library's functions and `const`s each begin at the start of a line"));
         if (q->tok.tag == TAG_KW_FUNCTION) {
@@ -157,8 +235,10 @@ static inline STATUS_MUST_USE Status parse_check_library(Parser *p, size_t k, Po
 
 // What a name of a library's already is here, or "" when it is nothing yet:
 // a builtin, the language's own, a prelude's function, another library's, the
-// script's function or local, or the library's own twice.
-static inline STATUS_MUST_USE Status parse_library_name_was(Parser *p, Str path, PreludeFunctions functions, PreludeFunctions consts, bool is_const, size_t i, Str *was) {
+// script's function or local, or the library's own twice. `self` is the
+// library's own place among the preludes when it is in already (one a
+// library brought, which the script now `use`s), else 0.
+static inline STATUS_MUST_USE Status parse_library_name_was(Parser *p, Str path, size_t self, PreludeFunctions functions, PreludeFunctions consts, bool is_const, size_t i, Str *was) {
     Str name = is_const ? at(consts, i).name : at(functions, i).name;
     Builtin b = {0};
     *was = S("");
@@ -178,6 +258,7 @@ static inline STATUS_MUST_USE Status parse_library_name_was(Parser *p, Str path,
     message_init(&m, p->arena);
     for (size_t k = 0; k < p->extra.len; k++) {
         const ParseExtra *e = &at(p->extra, k);
+        if (k + 1 == self) continue; // skip: the library's own names
         if (parse_index_at(e->index, name) < 0 && !(e->is_library && parse_index_at(e->library.consts, name) >= 0)) continue;
         message_str(&m, e->prelude.name);
         message_str(&m, S("'s"));
@@ -212,13 +293,14 @@ static inline STATUS_MUST_USE Status parse_library_name_was(Parser *p, Str path,
 }
 
 // Refuses a library's name that is already something here, naming both places:
-// the `use` by its `path` as written, the library's line by its `name`.
-static inline STATUS_MUST_USE Status parse_library_names(Parser *p, Pos pos, Str path, Str name, PreludeFunctions functions, PreludeFunctions consts) {
+// the `use` by its `path` as written, the library's line by its `name`;
+// `self` as parse_library_name_was takes it.
+static inline STATUS_MUST_USE Status parse_library_names(Parser *p, Pos pos, Str path, Str name, size_t self, PreludeFunctions functions, PreludeFunctions consts) {
     for (int kind = 0; kind < 2; kind++) {
         PreludeFunctions list = kind == 0 ? functions : consts;
         for (size_t i = 0; i < list.len; i++) {
             Str was = {0};
-            TRY(parse_library_name_was(p, name, functions, consts, kind == 1, i, &was));
+            TRY(parse_library_name_was(p, name, self, functions, consts, kind == 1, i, &was));
             if (was.len == 0) continue;
             bool refused = false;
             Str line = parse_num(p, at(list, i).line, &refused);
@@ -229,42 +311,10 @@ static inline STATUS_MUST_USE Status parse_library_names(Parser *p, Pos pos, Str
     return OK;
 }
 
-// Whether a `use`'s path names its library through a mount, `name:path`.
-static inline bool parse_use_path_ok(Str path) {
-    // An empty path may hold NULL, and memchr of NULL is undefined even for
-    // a length of 0; it names no mount either way.
-    if (path.len == 0) return false;
-    const char *colon_at = mem_find_byte(path.ptr, ':', path.len);
-    size_t colon = colon_at != NULL ? (size_t)(colon_at - path.ptr) : 0;
-    if (colon == 0) return false;
-    for (size_t i = 0; i < colon; i++) {
-        uint8_t c = str_byte(path, i);
-        if (!(lex_is_alpha(c) || lex_is_digit(c) || c == '_' || c == '-')) return false;
-    }
-    return colon + 1 < path.len && str_byte(path, colon + 1) != '/';
-}
-
-// Whether a `use`'s path is one beside the script's own file, `./` and then
-// parts that are each a name: none empty, none `.` or `..`, no `:`. The host
-// resolves it against the script's folder, so a recipe and its library load
-// together wherever the recipe's file is.
-static inline bool parse_use_beside_ok(Str path) {
-    if (path.len <= 2 || !str_starts_with(path, S("./"))) return false;
-    Str rest = str_sub(path, 2, path.len);
-    size_t start = 0;
-    for (size_t i = 0; i <= rest.len; i++) {
-        if (i < rest.len && str_byte(rest, i) == ':') return false;
-        if (i < rest.len && str_byte(rest, i) != '/') continue;
-        Str part = str_sub(rest, start, i);
-        if (part.len == 0 || str_eq(part, S(".")) || str_eq(part, S(".."))) return false;
-        start = i + 1;
-    }
-    return true;
-}
-
 // Binds each of library `k`'s `const`s on the `use`'s line: its literal parsed
-// from the library, its name the script's from here on.
-static inline STATUS_MUST_USE Status parse_library_consts(Parser *p, size_t k, Pos pos) {
+// from the library, its name the script's from here on when `visible`, else
+// one no script can write, so only the libraries that `use` it see it.
+static inline STATUS_MUST_USE Status parse_library_consts(Parser *p, size_t k, Pos pos, bool visible) {
     const ParseExtra *x = &at(p->extra, k - 1);
     for (size_t i = 0; i < x->library.consts.len; i++) {
         PreludeFunction c = at(x->library.consts, i);
@@ -290,7 +340,16 @@ static inline STATUS_MUST_USE Status parse_library_consts(Parser *p, size_t k, P
         p->has_ahead = saved_has_ahead;
         p->ahead = saved_ahead;
         TRY(read);
-        TRY(parse_declare(p, c.name, pos, &s.as.constant.slot));
+        Str local = c.name;
+        if (!visible) {
+            Message m;
+            message_init(&m, p->arena);
+            message_str(&m, c.name);
+            message_str(&m, S(" (a library's, which the script does not `use`)"));
+            if (m.s != OK) return STOP;
+            local = buf_view(&m.b);
+        }
+        TRY(parse_declare(p, local, pos, &s.as.constant.slot));
         at(p->frame.locals, p->frame.locals.len - 1).constant = true;
         if (p->consts.len == UINT16_MAX) return parse_fail(p, pos, CLASS_SYNTAX, S("too many constants"));
         s.as.constant.index = (uint16_t)p->consts.len;
@@ -301,10 +360,150 @@ static inline STATUS_MUST_USE Status parse_library_consts(Parser *p, size_t k, P
     return OK;
 }
 
+// The library already loaded that is the file `f` (by its device and inode
+// when the host says them, else by its name), its place among the preludes,
+// or 0.
+static inline size_t parse_library_loaded(const Parser *p, const ParseLibraryFile *f) {
+    for (size_t k = 1; k <= p->extra.len; k++) {
+        const ParseExtra *x = &at(p->extra, k - 1);
+        if (!x->is_library) continue; // skip: a prelude is no library
+        bool known = f->device != 0 || f->inode != 0;
+        if (known && x->library.device == f->device && x->library.inode == f->inode) return k;
+        if (str_eq(x->prelude.name, f->name)) return k;
+    }
+    return 0;
+}
+
+// The libraries on their way in, each `use`d by the one before it: the
+// loop a `use` would close is refused, naming them.
+VEC_DEFINE(ParseBringing, ParseLibraryFile)
+
+// The paths library `source` `use`s, from its first lines; a line that is
+// no `use` ends them. Read in a parse of their own, thrown away after: what
+// is wrong with them is the library's check's to say.
+static inline STATUS_MUST_USE Status parse_library_uses(Parser *p, Str source, ParseStrVec *out) {
+    *out = ParseStrVec_make(p->arena);
+    Parser q;
+    parse_init(&q, p->arena, source, p->max_nesting);
+    if (parse_advance(&q) != OK) return q.stopped ? OK : STOP;
+    while (q.tok.tag == TAG_NAME && str_eq(q.tok.text, S("use"))) {
+        Str path = {0};
+        if (parse_library_use(&q, &path) != OK) return q.stopped ? OK : STOP;
+        TRY(ParseStrVec_push(out, path));
+    }
+    return OK;
+}
+
+static inline STATUS_MUST_USE Status parse_bring(Parser *p, Pos pos, Str from, Str path, bool for_script, ParseBringing *on_way, size_t *k_out);
+
+// Library `k` and each library it `use`s, which come in first (`*uses`
+// their places), `on_way` the libraries already on their way in.
+static inline STATUS_MUST_USE Status parse_bring_uses(Parser *p, Pos pos, const ParseLibraryFile *f, ParseBringing *on_way, ParseUses *uses) {
+    ParseStrVec paths;
+    TRY(parse_library_uses(p, f->source, &paths));
+    size_t *places = ARENA_ARRAY(p->arena, size_t, paths.len);
+    if (paths.len > 0 && places == NULL) return STOP;
+    ParseUses got = {places, paths.len};
+    if (on_way->len == PARSE_LIBRARIES_MAX) return parse_fail(p, pos, CLASS_ARGUMENT, S("`use`: libraries `use`d by libraries more than 16 deep"));
+    TRY(ParseBringing_push(on_way, *f));
+    for (size_t i = 0; i < paths.len; i++) TRY(parse_bring(p, pos, f->name, at(paths, i), false, on_way, &at(got, i)));
+    on_way->len--;
+    *uses = got;
+    return OK;
+}
+
+// The refusal of a `use` of `f`, which is on its way in already: the
+// loop, each library named.
+static inline STATUS_MUST_USE Status parse_bring_loop(Parser *p, Pos pos, const ParseBringing *on_way, size_t from, const ParseLibraryFile *f) {
+    Message m;
+    message_init(&m, p->arena);
+    message_str(&m, S("`use`: libraries that `use` each other in a loop: "));
+    for (size_t i = from; i < on_way->len; i++) {
+        message_str(&m, at(*on_way, i).name);
+        message_str(&m, S(" uses "));
+    }
+    message_str(&m, f->name);
+    if (m.s != OK) return STOP;
+    return parse_fail(p, pos, CLASS_REFUSED, buf_view(&m.b));
+}
+
+// Brings the library `path` names, `use`d by the library `from` (by its
+// name) or by the script (""), into the parse, its `const`s bound at the
+// script's `use` on `pos`'s line, and gives its place. One already in is
+// not read in again: the script's own `use` of one only a library brought
+// makes its names the script's here, and the script's second `use` of one
+// is refused.
+static inline STATUS_MUST_USE Status parse_bring(Parser *p, Pos pos, Str from, Str path, bool for_script, ParseBringing *on_way, size_t *k_out) {
+    Str why = S("");
+    ParseLibraryFile f;
+    memset(&f, 0, sizeof f);
+    bool got = false;
+    TRY(p->loader.load(p->loader.ctx, p->arena, from, path, &why, &f, &got));
+    if (!got) return parse_fail_cat(p, pos, CLASS_FILE_SYSTEM, 4, S("`use(\""), path, S("\")`: "), why);
+    if (f.name.len == 0) f.name = path;
+    bool known = f.device != 0 || f.inode != 0;
+    for (size_t i = 0; i < on_way->len; i++) {
+        const ParseLibraryFile *w = &at(*on_way, i);
+        bool same = known ? w->device == f.device && w->inode == f.inode : str_eq(w->name, f.name);
+        if (same) return parse_bring_loop(p, pos, on_way, i, &f);
+    }
+    size_t have = parse_library_loaded(p, &f);
+    if (have > 0) {
+        *k_out = have;
+        ParseExtra *x = &at(p->extra, have - 1);
+        if (!for_script) return OK;
+        if (x->library.script_used) {
+            bool refused = false;
+            Str line = parse_num(p, x->library.use_line, &refused);
+            if (refused) return STOP;
+            return parse_fail_cat(p, pos, CLASS_NAME, 4, S("`use(\""), path, S("\")` again: it is used at line "), line);
+        }
+        TRY(parse_library_names(p, pos, path, x->prelude.name, have, x->index, x->library.consts));
+        x->library.script_used = true;
+        x->library.use_line = pos.line;
+        return parse_library_consts(p, have, pos, true);
+    }
+    ParseUses uses = {NULL, 0};
+    TRY(parse_bring_uses(p, pos, &f, on_way, &uses));
+    if (p->extra.len == p->extra_cap) {
+        bool refused = false;
+        Str most = parse_num(p, PARSE_LIBRARIES_MAX, &refused);
+        if (refused) return STOP;
+        return parse_fail_cat(p, pos, CLASS_ARGUMENT, 4, S("`use(\""), path, S("\")`: more than "), most, S(" libraries"));
+    }
+    // Indexed as a prelude is: each `function` and `const` from the start of
+    // its line.
+    PreludeFunctions functions;
+    PreludeFunctions consts;
+    TRY(parse_index(p->arena, f.source, parse_next_function, &functions));
+    TRY(parse_index(p->arena, f.source, parse_next_const, &consts));
+    TRY(parse_library_names(p, pos, path, f.name, 0, functions, consts));
+    ParseExtra x = {0};
+    memset(&x, 0, sizeof x);
+    x.prelude.name = f.name;
+    x.prelude.source = f.source;
+    x.index = functions;
+    TRY(parse_slots(p->arena, functions.len, &x.loaded));
+    x.is_library = true;
+    x.library.use_line = pos.line;
+    x.library.consts = consts;
+    x.library.uses = uses;
+    x.library.script_used = for_script;
+    x.library.device = f.device;
+    x.library.inode = f.inode;
+    size_t k = p->extra.len + 1;
+    p->extra.len = k;
+    at(p->extra, k - 1) = x;
+    TRY(parse_check_library(p, k, pos, path));
+    *k_out = k;
+    return parse_library_consts(p, k, pos, for_script);
+}
+
 // `use("mount:path.shale")` or `use("./path.shale")`, beside the script's
-// file: reads the library through the host's `ParseLoader`, checks it, and
-// adds it after the preludes, so its functions load at their first call as a
-// prelude's do. Its `const`s are bound here.
+// file: reads the library through the host's `ParseLoader`, and the
+// libraries it `use`s before it, checks each, and adds each after the
+// preludes, so its functions load at their first call as a prelude's do.
+// Their `const`s are bound here.
 static inline STATUS_MUST_USE Status parse_use_statement(Parser *p, Pos pos, Stmt *out) {
     if (p->in_function || p->frame.depth > 1) return parse_fail(p, pos, CLASS_REFUSED, S("`use` is a top-level statement only: a library's names are the whole script's, from its line on"));
     TRY(parse_advance(p));
@@ -315,66 +514,13 @@ static inline STATUS_MUST_USE Status parse_use_statement(Parser *p, Pos pos, Stm
     Token t = {0};
     TRY(parse_expect(p, TAG_RPAREN, S("`)` after the library's path: `use` takes one"), &t));
     if (p->loader.load == NULL) return parse_fail(p, pos, CLASS_HOST, S("`use`: this host loads no library"));
-    bool beside = str_starts_with(path, S("./")) || str_starts_with(path, S("../"));
-    if (beside && !parse_use_beside_ok(path))
-        return parse_fail_cat(p, pos, CLASS_ARGUMENT, 3, S("`use(\""), path, S("\")`: a path beside the script's file is `./` and then names (`./items.shale`, `./sub/x.shale`), never `..`: a library outside the script's folder is named through a mount (`cookbook:c/items.shale`)"));
-    if (!beside && !parse_use_path_ok(path))
-        return parse_fail_cat(p, pos, CLASS_ARGUMENT, 3, S("`use(\""), path, S("\")`: a library is named through a mount, `name:path` (`cookbook:roc/pinned.shale`), or beside the script's own file, `./name.shale`; never by an absolute path or the root's: a script runs from other repositories' roots"));
-    for (size_t k = 0; k < p->extra.len; k++) {
-        const ParseExtra *x = &at(p->extra, k);
-        if (!x->is_library || !str_eq(x->prelude.name, path)) continue;
-        bool refused = false;
-        Str line = parse_num(p, x->library.use_line, &refused);
-        if (refused) return STOP;
-        return parse_fail_cat(p, pos, CLASS_NAME, 4, S("`use(\""), path, S("\")` again: it is used at line "), line);
-    }
-    if (p->extra.len == p->extra_cap) {
-        bool refused = false;
-        Str most = parse_num(p, PARSE_LIBRARIES_MAX, &refused);
-        if (refused) return STOP;
-        return parse_fail_cat(p, pos, CLASS_ARGUMENT, 4, S("`use(\""), path, S("\")`: more than "), most, S(" libraries"));
-    }
-    Str why = S("");
-    Str source = S("");
-    Str name = S("");
-    bool got = false;
-    TRY(p->loader.load(p->loader.ctx, p->arena, path, &why, &source, &name, &got));
-    if (!got) return parse_fail_cat(p, pos, CLASS_FILE_SYSTEM, 4, S("`use(\""), path, S("\")`: "), why);
-    if (name.len == 0) name = path;
-    // A `./` path and a mount's may name one file: the file read is the one
-    // used again.
-    for (size_t k = 0; k < p->extra.len; k++) {
-        const ParseExtra *x = &at(p->extra, k);
-        if (!x->is_library || !str_eq(x->prelude.name, name)) continue;
-        bool refused = false;
-        Str line = parse_num(p, x->library.use_line, &refused);
-        if (refused) return STOP;
-        return parse_fail_cat(p, pos, CLASS_NAME, 4, S("`use(\""), path, S("\")` again: it is used at line "), line);
-    }
-    // Indexed as a prelude is: each `function` and `const` from the start of
-    // its line.
-    PreludeFunctions functions;
-    PreludeFunctions consts;
-    TRY(parse_index(p->arena, source, parse_next_function, &functions));
-    TRY(parse_index(p->arena, source, parse_next_const, &consts));
-    TRY(parse_library_names(p, pos, path, name, functions, consts));
-    ParseExtra x = {0};
-    memset(&x, 0, sizeof x);
-    x.prelude.name = name;
-    x.prelude.source = source;
-    x.index = functions;
-    TRY(parse_slots(p->arena, functions.len, &x.loaded));
-    x.is_library = true;
-    x.library.use_line = pos.line;
-    x.library.consts = consts;
-    size_t k = p->extra.len + 1;
-    p->extra.len = k;
-    at(p->extra, k - 1) = x;
-    TRY(parse_check_library(p, k, pos, path));
+    if (!parse_use_path_named(path)) return parse_use_path_refused(p, pos, path);
     size_t from = p->stmts.len;
     Stmt s;
     parse_stmt_init(&s, pos, STMT_DO);
-    Status bound = parse_library_consts(p, k, pos);
+    ParseBringing on_way = ParseBringing_make(p->arena);
+    size_t k = 0;
+    Status bound = parse_bring(p, pos, S(""), path, true, &on_way, &k);
     if (bound == OK) bound = parse_take_stmts(p, from, &s.as.do_);
     // The statements' stack, put back on every way out.
     p->stmts.len = from;

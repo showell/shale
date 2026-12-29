@@ -350,11 +350,12 @@ static uint64_t sat_sub(uint64_t a, uint64_t b) {
 // A library loaded over the Linux host's mounts: the path resolved as a
 // script's path to a mount is, the file read and charged as a `read` of it
 // is.
-static STATUS_MUST_USE Status load_library(void *ctx, Arena *into, Str path, Str *why, Str *out, Str *name_out, bool *got) {
+static STATUS_MUST_USE Status load_library(void *ctx, Arena *into, Str from, Str path, Str *why, ParseLibraryFile *out, bool *got) {
     LibraryReader *r = ctx;
     Arena *a = r->arena;
     *got = false;
-    *name_out = S("");
+    memset(out, 0, sizeof *out);
+    Str *name_out = &out->name;
     // `pathArg` charges a step a byte of the path.
     if (path.len > sat_sub(r->budgets.steps, r->used.steps)) {
         TRY(steps_ran_out(r, why));
@@ -362,9 +363,24 @@ static STATUS_MUST_USE Status load_library(void *ctx, Arena *into, Str path, Str
     }
     r->used.steps += path.len;
     // A `./` path is the script folder's: in a mount it is read as that
-    // mount's path, under the root as the root's.
+    // mount's path, under the root as the root's. A library's own `use` of
+    // one is its folder's, from the name it was read by: `name:dir/` in a
+    // mount, `dir/` under the root.
     bool under_root = false;
-    if (str_starts_with(path, S("./"))) {
+    if (str_starts_with(path, S("./")) && from.len > 0) {
+        size_t cut = 0;
+        for (size_t i = 0; i < from.len; i++) {
+            uint8_t c = str_byte(from, i);
+            if (c == '/' || c == ':') cut = i + 1;
+        }
+        Str dir = str_sub(from, 0, cut);
+        under_root = mem_find_byte(dir.ptr, ':', dir.len) == NULL;
+        Buf full = buf_make(a);
+        TRY(buf_str(&full, dir));
+        TRY(buf_str(&full, str_sub(path, 2, path.len)));
+        path = buf_view(&full);
+        *name_out = path;
+    } else if (str_starts_with(path, S("./"))) {
         Str below = str_sub(path, 2, path.len);
         switch (r->beside.kind) {
         case BESIDE_STDIN: return reader_why(why, got, 1, a, S("a `./` path is beside the script's own file, and a script on stdin has none: name the library through a mount (`cookbook:c/items.shale`)"));
@@ -472,7 +488,9 @@ static STATUS_MUST_USE Status load_library(void *ctx, Arena *into, Str path, Str
         return OK;
     }
     r->used.steps += charge;
-    *out = text;
+    out->source = text;
+    out->device = (uint64_t)st.st_dev;
+    out->inode = (uint64_t)st.st_ino;
     *got = true;
     return OK;
 }

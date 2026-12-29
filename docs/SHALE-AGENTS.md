@@ -809,10 +809,12 @@ library load together wherever they live, lanes included, so a lane's
 box's. A `./` path is names only (no `..`), and a
 script on stdin or `-e` has no file to be beside, so it names its library
 through a mount. Either way the file is a read of the run's (no link, no
-secrets folder). It holds functions and literal `const`s only, each from
-the start of its line, and uses no other library; a name it shares with a
-builtin, a prelude, another library or the script's own function or local
-is refused at the `use`, naming both places. A stop inside it names its
+secrets folder). It holds functions and literal `const`s, each from the
+start of its line, after the `use`s of the libraries it needs, whose
+functions and `const`s its own then see (the script sees only what it
+`use`s itself); a name it shares with a builtin, a prelude, another
+library or the script's own function or local is refused at the `use`,
+naming both places. A stop inside it names its
 file and line. SHALE.md, "Libraries: `use`", has the rules.
 
 Every block of Shale below ran as a test of Zig Shale's

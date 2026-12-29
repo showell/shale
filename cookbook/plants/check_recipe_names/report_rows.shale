@@ -1,5 +1,5 @@
--- Reports the rows: only functions besides its `use`, and a library can't
--- `use`, so it runs.
-use("cookbook:findings.shale")
-
+-- Reports the rows: a `use` below its first function, which no library holds
+-- (a library's `use`s come first), so it runs.
 function rows() return {} end
+
+use("cookbook:findings.shale")

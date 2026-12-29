@@ -15,11 +15,20 @@
 #include "lex.h"
 #include "prelude_index.h"
 
-// What a library has beyond a prelude: the line of its `use`, and its
-// `const`s, each from the start of its line.
+SLICE_TYPE(ParseUses, size_t);
+
+// What a library has beyond a prelude: the line of the script's `use` that
+// brought it, its `const`s, each from the start of its line, the libraries
+// it `use`s itself (their places among the preludes, 1 on), whether the
+// script `use`s it too, so its names are the script's, and which file it is
+// (its device and inode, 0 and 0 when the host can't say).
 typedef struct {
     uint32_t use_line;
     PreludeFunctions consts;
+    ParseUses uses;
+    bool script_used;
+    uint64_t device;
+    uint64_t inode;
 } ParseLibrary;
 
 SLICE_TYPE(ParseLoadedSlots, uint32_t);
@@ -37,14 +46,25 @@ typedef struct {
 
 SLICE_TYPE(ParseExtras, ParseExtra);
 
+// What the host's reader gives for a `use`d library: the source; the name a
+// stop inside it calls it, the path it was read by, which for a `./` path is
+// the mount's or the root's path of the file beside its user ("" leaves it
+// the path as written); and which file it is, its device and inode (0 and 0
+// when the host can't say), so one file named two ways is one library.
+typedef struct {
+    Str source;
+    Str name;
+    uint64_t device;
+    uint64_t inode;
+} ParseLibraryFile;
+
 // The host's reader of a `use`d library: on OK, `*got` says whether `*out`
-// holds the source; when it doesn't, `*why` says why. `*name` is what a stop
-// inside the library calls it: the path it was read by, which for a `./` path
-// is the mount's or the root's path of the file beside the script ("" leaves
-// it the path as written). STOP only when the arena refuses.
+// holds the file; when it doesn't, `*why` says why. `from` is the name of
+// the library whose `use` it is, which a `./` path is beside, or "" for the
+// script's own. STOP only when the arena refuses.
 typedef struct {
     void *ctx;
-    STATUS_MUST_USE Status (*load)(void *ctx, Arena *into, Str path, Str *why, Str *out, Str *name, bool *got);
+    STATUS_MUST_USE Status (*load)(void *ctx, Arena *into, Str from, Str path, Str *why, ParseLibraryFile *out, bool *got);
 } ParseLoader;
 
 typedef struct {
@@ -132,7 +152,8 @@ typedef struct {
     size_t extra_cap;
     // Which prelude is being parsed (0 for the core's, then `extra`'s), or
     // PARSE_SCRIPT. A prelude calls only its own functions, earlier preludes'
-    // and the builtins, never the script's or a later prelude's.
+    // and the builtins, never the script's or a later prelude's; a library,
+    // also the libraries it `use`s.
     size_t in_prelude;
     // The top-level `const`s declared so far, and who declared each:
     // PARSE_SCRIPT, or a library's place among the preludes.
@@ -439,11 +460,35 @@ static inline STATUS_MUST_USE Status parse_declare(Parser *p, Str name, Pos pos,
     return ParseLocalVec_push(&p->frame.locals, l);
 }
 
-// A top-level `const` by name, among those declared so far, or -1.
+// Whether prelude or library `k` sees the names of `owner` (PARSE_SCRIPT,
+// or a place among the preludes): its own, and a library's, those of the
+// libraries it `use`s.
+static inline bool parse_sees(const Parser *p, size_t k, size_t owner) {
+    if (owner == k) return true;
+    if (k == 0 || k == PARSE_SCRIPT || !at(p->extra, k - 1).is_library) return false;
+    ParseUses uses = at(p->extra, k - 1).library.uses;
+    for (size_t i = 0; i < uses.len; i++) {
+        if (at(uses, i) == owner) return true;
+    }
+    return false;
+}
+
+// Whether the script sees the names of `owner`: its own, and those of the
+// libraries it `use`s itself, not one only a library `use`s.
+static inline bool parse_script_sees(const Parser *p, size_t owner) {
+    if (owner == PARSE_SCRIPT) return true;
+    const ParseExtra *x = &at(p->extra, owner - 1);
+    return !x->is_library || x->library.script_used;
+}
+
+// A top-level `const` by name, among those declared so far that the code
+// being parsed sees, or -1.
 static inline int32_t parse_constant(const Parser *p, Str name) {
     for (size_t i = 0; i < p->consts.len; i++) {
         if (!str_eq(at(p->consts, i), name)) continue;
-        if (p->in_prelude != PARSE_SCRIPT && at(p->const_owner, i) != p->in_prelude) continue;
+        size_t owner = at(p->const_owner, i);
+        bool sees = p->in_prelude == PARSE_SCRIPT ? parse_script_sees(p, owner) : parse_sees(p, p->in_prelude, owner);
+        if (!sees) continue;
         return (int32_t)i;
     }
     return -1;

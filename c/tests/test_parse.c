@@ -31,19 +31,70 @@ typedef struct {
 
 // A library at `f->path`, which a `./` path names as `f->name` when that is
 // set, as the Linux host names one by the mount's path it was read by.
-static STATUS_MUST_USE Status fake_load(void *ctx, Arena *into, Str path, Str *why, Str *out, Str *name, bool *got) {
+static STATUS_MUST_USE Status fake_load(void *ctx, Arena *into, Str from, Str path, Str *why, ParseLibraryFile *out, bool *got) {
     (void)into;
+    (void)from;
     FakeLibrary *f = ctx;
     f->loads++;
     *got = str_eq(path, f->path);
-    *name = S("");
+    memset(out, 0, sizeof *out);
     if (*got) {
-        *out = f->source;
-        if (str_starts_with(path, S("./"))) *name = f->name;
+        out->source = f->source;
+        if (str_starts_with(path, S("./"))) out->name = f->name;
     } else {
         *why = S("not found");
     }
     return OK;
+}
+
+// A shelf of libraries, each found by its path (a library's `./` path is
+// beside the library that `use`s it, as the Linux host reads one), named by
+// that path, and known by its inode, so two paths may name one file.
+typedef struct {
+    Str path;
+    Str source;
+    uint64_t inode;
+    int loads;
+} FakeShelved;
+
+SLICE_TYPE(FakeShelf, FakeShelved);
+
+static STATUS_MUST_USE Status shelf_load(void *ctx, Arena *into, Str from, Str path, Str *why, ParseLibraryFile *out, bool *got) {
+    FakeShelf *shelf = ctx;
+    memset(out, 0, sizeof *out);
+    Str wanted = path;
+    if (from.len > 0 && str_starts_with(path, S("./"))) {
+        size_t cut = 0;
+        for (size_t i = 0; i < from.len; i++) {
+            if (str_byte(from, i) == '/' || str_byte(from, i) == ':') cut = i + 1;
+        }
+        Buf b = buf_make(into);
+        if (buf_str(&b, str_sub(from, 0, cut)) != OK || buf_str(&b, str_sub(path, 2, path.len)) != OK) return STOP;
+        wanted = buf_view(&b);
+    }
+    *got = false;
+    for (size_t i = 0; i < shelf->len; i++) {
+        FakeShelved *s = &at(*shelf, i);
+        if (!str_eq(s->path, wanted)) continue; // skip: another library's path
+        s->loads++;
+        out->source = s->source;
+        out->name = wanted;
+        out->device = 1;
+        out->inode = s->inode;
+        *got = true;
+        return OK;
+    }
+    *why = S("not found");
+    return OK;
+}
+
+static void parse_shelved(Parsed *r, Str source, FakeShelf *shelf) {
+    r->refused = false;
+    arena_init(&r->arena, 1 << 24, &r->refused);
+    parse_init(&r->p, &r->arena, source, 200);
+    Preludes none = {NULL, 0};
+    ParseLoader loader = {shelf, shelf_load};
+    r->status = parse_program(&r->p, core(), none, loader, &r->prog);
 }
 
 static void parse_with(Parsed *r, Str source, Preludes extra, FakeLibrary *lib) {
@@ -370,6 +421,91 @@ TEST(a_use_binds_its_consts_on_its_line_and_its_functions_load_at_their_call) {
     arena_deinit(&r.arena);
 }
 
+// q507 (Steve 12-29, "Let's just fix shale here"): a library may `use` the
+// libraries it needs, so a value one holds is never copied into another.
+TEST(a_library_uses_the_libraries_it_needs_and_the_script_sees_only_its_own) {
+    FakeShelved books[] = {
+        {S("cookbook:a.shale"), S("const A_PATH = \"p\"\n\nfunction a_fn()\n  return \"f\"\nend\n"), 1, 0},
+        {S("cookbook:b.shale"), S("use(\"cookbook:a.shale\")\n\nfunction b_get()\n  return A_PATH .. a_fn()\nend\n"), 2, 0},
+        {S("./lib/a.shale"), S("const A_PATH = \"p\"\n\nfunction a_fn()\n  return \"f\"\nend\n"), 1, 0},
+        {S("cookbook:loop_a.shale"), S("use(\"cookbook:loop_b.shale\")\n"), 3, 0},
+        {S("cookbook:loop_b.shale"), S("use(\"cookbook:loop_a.shale\")\n"), 4, 0},
+        {S("cookbook:late.shale"), S("function c()\n  return 1\nend\nuse(\"cookbook:a.shale\")\n"), 5, 0},
+        {S("cookbook:tools/near.shale"), S("use(\"./beside.shale\")\n\nfunction near()\n  return beside()\nend\n"), 6, 0},
+        {S("cookbook:tools/beside.shale"), S("function beside()\n  return 2\nend\n"), 7, 0},
+        {S("cookbook:c.shale"), S("use(\"cookbook:b.shale\")\n\nfunction c_get()\n  return A_PATH\nend\n"), 8, 0},
+        {S("cookbook:self.shale"), S("use(\"cookbook:self.shale\")\n"), 9, 0},
+    };
+    FakeShelf shelf = {books, sizeof books / sizeof *books};
+    Parsed r;
+    // A library's functions see what the libraries it `use`s hold.
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nprint(b_get())\n"), &shelf);
+    EXPECT(r.status == OK);
+    EXPECT_EQ(r.p.extra.len, 2);
+    arena_deinit(&r.arena);
+    // The script sees only what it `use`s itself.
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nprint(A_PATH)\n"), &shelf);
+    expect_stop(&r, 2, 7, CLASS_NAME, S("no local `A_PATH`: declare it with `local A_PATH = ...` (there are no globals; Shale's builtins and preludes: `shale --help`)"));
+    arena_deinit(&r.arena);
+    // A script function between b's `use` and a's sees none of a's names.
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nfunction g()\n  return A_PATH\nend\nuse(\"cookbook:a.shale\")\n"), &shelf);
+    expect_stop(&r, 3, 10, CLASS_NAME, S("no local `A_PATH` here: a function sees only its own parameters and locals, and the script's `const`s declared above it (Shale's builtins and preludes: `shale --help`)"));
+    arena_deinit(&r.arena);
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nprint(a_fn())\n"), &shelf);
+    expect_stop(&r, 2, 7, CLASS_NAME, S("no function `a_fn` above this line: a function is called only after it is declared"));
+    arena_deinit(&r.arena);
+    // A script function by a library's name is refused, a `const`'s too,
+    // and one only a library brought says so.
+    parse_shelved(&r, S("use(\"cookbook:a.shale\")\nfunction A_PATH()\n  return 1\nend\n"), &shelf);
+    expect_stop(&r, 2, 1, CLASS_NAME, S("a function `A_PATH` is already `use`d: cookbook:a.shale's (its line 1), by the `use` at line 1"));
+    arena_deinit(&r.arena);
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nfunction a_fn()\n  return 1\nend\n"), &shelf);
+    expect_stop(&r, 2, 1, CLASS_NAME, S("a function `a_fn` is already `use`d: cookbook:a.shale's (its line 3), which a library the script's `use` at line 1 brought"));
+    arena_deinit(&r.arena);
+    // The script's own `use` of a library a library brought is held to the
+    // script's names above it, as any `use` is.
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nlocal a_fn = 1\nuse(\"cookbook:a.shale\")\n"), &shelf);
+    expect_stop(&r, 3, 1, CLASS_NAME, S("`use(\"cookbook:a.shale\")`: its function `a_fn` (cookbook:a.shale:3) is a local or `const` of the script above this line already"));
+    arena_deinit(&r.arena);
+    // The script's own `use` of a library a library brought makes its names
+    // the script's there, and either order loads it once.
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nuse(\"cookbook:a.shale\")\nprint(A_PATH, a_fn())\nfunction g()\n  return A_PATH\nend\n"), &shelf);
+    EXPECT(r.status == OK);
+    EXPECT_EQ(r.p.extra.len, 2);
+    arena_deinit(&r.arena);
+    parse_shelved(&r, S("use(\"cookbook:a.shale\")\nuse(\"cookbook:b.shale\")\nprint(A_PATH, b_get())\n"), &shelf);
+    EXPECT(r.status == OK);
+    EXPECT_EQ(r.p.extra.len, 2);
+    arena_deinit(&r.arena);
+    parse_shelved(&r, S("use(\"cookbook:b.shale\")\nuse(\"cookbook:a.shale\")\nuse(\"cookbook:a.shale\")\n"), &shelf);
+    expect_stop(&r, 3, 1, CLASS_NAME, S("`use(\"cookbook:a.shale\")` again: it is used at line 2"));
+    arena_deinit(&r.arena);
+    // One file named two ways is one library.
+    parse_shelved(&r, S("use(\"./lib/a.shale\")\nuse(\"cookbook:b.shale\")\nprint(A_PATH, b_get())\n"), &shelf);
+    EXPECT(r.status == OK);
+    EXPECT_EQ(r.p.extra.len, 2);
+    arena_deinit(&r.arena);
+    // A loop is refused, naming it.
+    parse_shelved(&r, S("use(\"cookbook:loop_a.shale\")\n"), &shelf);
+    expect_stop(&r, 1, 1, CLASS_REFUSED, S("`use`: libraries that `use` each other in a loop: cookbook:loop_a.shale uses cookbook:loop_b.shale uses cookbook:loop_a.shale"));
+    arena_deinit(&r.arena);
+    parse_shelved(&r, S("use(\"cookbook:self.shale\")\n"), &shelf);
+    expect_stop(&r, 1, 1, CLASS_REFUSED, S("`use`: libraries that `use` each other in a loop: cookbook:self.shale uses cookbook:self.shale"));
+    arena_deinit(&r.arena);
+    // A library's `use`s come first.
+    parse_shelved(&r, S("use(\"cookbook:late.shale\")\n"), &shelf);
+    expect_stop(&r, 1, 1, CLASS_SYNTAX, S("`use(\"cookbook:late.shale\")`: cookbook:late.shale:4:1: a library's `use`s come first, before its functions and `const`s, so its own see what they bring"));
+    arena_deinit(&r.arena);
+    // A library's `./` path is beside the library.
+    parse_shelved(&r, S("use(\"cookbook:tools/near.shale\")\nprint(near())\n"), &shelf);
+    EXPECT(r.status == OK);
+    arena_deinit(&r.arena);
+    // A library sees what it `use`s, not what those `use`.
+    parse_shelved(&r, S("use(\"cookbook:c.shale\")\n"), &shelf);
+    expect_stop(&r, 1, 1, CLASS_NAME, S("`use(\"cookbook:c.shale\")`: cookbook:c.shale:4:10: no local `A_PATH` here: a function sees only its own parameters and locals, and the script's `const`s declared above it (Shale's builtins and preludes: `shale --help`)"));
+    arena_deinit(&r.arena);
+}
+
 TEST(statements_hold_their_own_rules) {
     Parsed r;
     parse_plain(&r, S("while true do\n  break\nend\nbreak\n"));
@@ -557,6 +693,7 @@ TEST_MAIN(TEST_CASE(a_script_parses_to_its_tree_each_name_a_slot),
           TEST_CASE(arg_names_read_by_literal_are_kept_once_and_one_by_value_says_so),
           TEST_CASE(a_later_prelude_is_checked_whole_before_the_script),
           TEST_CASE(a_use_binds_its_consts_on_its_line_and_its_functions_load_at_their_call),
+          TEST_CASE(a_library_uses_the_libraries_it_needs_and_the_script_sees_only_its_own),
           TEST_CASE(statements_hold_their_own_rules),
           TEST_CASE(a_stop_partway_leaves_the_parsers_state_as_it_was),
           TEST_CASE(the_command_line_and_the_header_set_budgets_the_command_line_winning),

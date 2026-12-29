@@ -11,9 +11,9 @@
 -- skipped: its files are a self-test's, named to break the rules.
 --
 -- A recipe is one of two kinds, told from its code. A library is a file whose
--- top level holds only `const` and `function` declarations, the language's
--- own rule for what `use` loads (SHALE.md, "Libraries: `use`"); every other
--- file runs. The rules:
+-- top level holds only `const` and `function` declarations, after any
+-- `use`s of the libraries it needs, the language's own rule for what `use`
+-- loads (SHALE.md, "Libraries: `use`"); every other file runs. The rules:
 --
 --   not_snake_case              the name is lower-case words joined by `_`;
 --   runnable_without_verb       a recipe that runs starts with a verb of the table;
@@ -52,6 +52,7 @@ const PLANT_VERDICTS = {
   {"find_negatives.shale", "runnable", "", ""},
   {"merge_conflicts.shale", "library", "", ""},
   {"report_rows.shale", "runnable", "", ""},
+  {"rows_table.shale", "library", "", ""},
   {"check_findings.shale", "library", "library_named_like_command", "findings_check.shale"},
   {"disk_space.shale", "runnable", "runnable_without_verb", "find_disk_space.shale"},
   {"name_hunt.shale", "runnable", "runnable_without_verb", "hunt_name.shale"},
@@ -79,7 +80,8 @@ function verb_table(path)
 end
 
 -- `library` when every line that starts a statement at the top level starts
--- with `const` or `function`, else `runnable`. A token opens a level when it
+-- with `const` or `function`, or, above the first of those, `use`, else
+-- `runnable`. A token opens a level when it
 -- is `function`, `if` or `do` (closed by `end`) or a bracket.
 function recipe_kind(path)
   local opens = set_of({"kw_function", "kw_if", "kw_do", "lbrace", "lparen", "lbracket"})
@@ -88,11 +90,17 @@ function recipe_kind(path)
   local last_line = 0
   local starts = 0
   local declarations = 0
+  local declared = false
   for t in shale_tokens(path) do
     if t.tag ~= "comment" then
       if depth == 0 and t.line ~= last_line then
         starts = starts + 1
-        if t.tag == "kw_const" or t.tag == "kw_function" then declarations = declarations + 1 end
+        if t.tag == "kw_const" or t.tag == "kw_function" then
+          declarations = declarations + 1
+          declared = true
+        elseif t.tag == "name" and t.text == "use" and not declared then
+          declarations = declarations + 1
+        end
       end
       last_line = t.line
       if has_key(opens, t.tag) then depth = depth + 1 end

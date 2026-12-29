@@ -1,0 +1,5 @@
+-- The rows as a table: a `use` of the library it needs, then only functions,
+-- so it is a library.
+use("cookbook:findings.shale")
+
+function rows_table() return {} end

@@ -22,6 +22,18 @@ const PARSE_PLANTS = {
   {name = "a `break` outside a loop words its stop its own way",
    aim = "statements_hold_their_own_rules", dir = "script", file = "parse_stmt.h", caught_by = "test_parse",
    old = [=[S("`break` outside a loop")]=], new = [=[S("`break` is outside a loop")]=]},
+  {name = "the script sees a library only a library uses",
+   aim = "a_library_uses_the_libraries_it_needs_and_the_script_sees_only_its_own", dir = "script", file = "parse_state.h", caught_by = "test_parse",
+   old = [=[return !x->is_library || x->library.script_used;]=], new = [=[return !x->is_library || x->library.script_used || 1;]=]},
+  {name = "a library sees none of the libraries it uses",
+   aim = "a_library_uses_the_libraries_it_needs_and_the_script_sees_only_its_own", dir = "script", file = "parse_state.h", caught_by = "test_parse",
+   old = [=[if (at(uses, i) == owner) return true;]=], new = [=[if (at(uses, i) == owner) return false;]=]},
+  {name = "one file named two ways is two libraries",
+   aim = "a_library_uses_the_libraries_it_needs_and_the_script_sees_only_its_own", dir = "script", file = "parse_library.h", caught_by = "test_parse",
+   old = [=[if (known && x->library.device == f->device && x->library.inode == f->inode) return k;]=], new = [=[if (known && 0) return k;]=]},
+  {name = "libraries that use each other in a loop go on in",
+   aim = "a_library_uses_the_libraries_it_needs_and_the_script_sees_only_its_own", dir = "script", file = "parse_library.h", caught_by = "test_parse",
+   old = [=[if (same) return parse_bring_loop(p, pos, on_way, i, &f);]=], new = [=[(void)same;]=]},
 }
 
 -- The C `shale` under each of `t.builds`, at c/out/<build>/shale (under
@@ -74,6 +86,34 @@ function check_command(t, build)
   local o = run_in(t, "command " .. build, {bin, "--check", big}, {timeout_ms = 20000, tail = 10, env = env, want = WANT})
   local over = "── stopped at " .. big .. ":1:1: budget source: the source is larger than the source budget (0 steps)\n── used: 0 of 5000000 steps, 0 of 10000 reads, 0 of 67108864 read bytes, 0 of 65536 output bytes"
   if o.code ~= 1 or trim(o.out) ~= over then fail("`" .. build .. "`'s shale --check of a script past the source budget said:\n" .. o.out) end
+  return nil
+end
+
+-- The C `shale` under `build` loading libraries that `use` libraries, each
+-- `./` path beside the file that holds it (main.shale's beside it, b.shale's
+-- in sub/ beside b, c.shale's beside c), under the root and through a mount
+-- (mounted.shale); one file named two ways (c's `./a.shale`, main's
+-- `libs:sub/a.shale`) loaded once, known by its device and inode; and a
+-- script that `use`s only b sees none of a's names (q507).
+function check_library_uses(t, build)
+  local bin = real(OUT .. "/" .. build .. "/shale")
+  local dir = OUT .. "/command/libraries"
+  if exists(dir) then remove_tree(dir) end
+  mkdir(dir .. "/sub")
+  create(dir .. "/sub/a.shale", "const A_PATH = \"from-a\"\n\nfunction a_fn()\n  return \"a_fn\"\nend\n")
+  create(dir .. "/sub/c.shale", "use(\"./a.shale\")\n\nfunction c_get()\n  return A_PATH .. \"+\" .. a_fn()\nend\n")
+  create(dir .. "/b.shale", "use(\"./sub/c.shale\")\n\nfunction b_get()\n  return \"b:\" .. c_get()\nend\n")
+  create(dir .. "/main.shale", "use(\"./b.shale\")\nprint(b_get())\nuse(\"libs:sub/a.shale\")\nprint(A_PATH, a_fn())\n")
+  create(dir .. "/mounted.shale", "use(\"libs:b.shale\")\nprint(b_get())\n")
+  create(dir .. "/hidden.shale", "use(\"./b.shale\")\nprint(A_PATH)\n")
+  create(dir .. "/libs.mounts", "libs = " .. real(dir) .. "\n")
+  local env = {SHALE_PRELUDE = "", SHALE_MOUNTS = real(dir .. "/libs.mounts")}
+  local m = run_in(t, "command " .. build, {bin, "main.shale"}, {timeout_ms = 20000, whole = 10000, cwd = dir, env = env, want = WANT})
+  if m.code ~= 0 or m.out ~= "b:from-a+a_fn\nfrom-a\ta_fn\n" then fail("`" .. build .. "`'s shale, libraries that use libraries, said:\n" .. m.out) end
+  local o = run_in(t, "command " .. build, {bin, "mounted.shale"}, {timeout_ms = 20000, whole = 10000, cwd = dir, env = env, want = WANT})
+  if o.code ~= 0 or o.out ~= "b:from-a+a_fn\n" then fail("`" .. build .. "`'s shale, libraries through a mount that use libraries beside them, said:\n" .. o.out) end
+  local h = run_in(t, "command " .. build, {bin, "hidden.shale"}, {timeout_ms = 20000, whole = 10000, cwd = dir, env = env, want = WANT})
+  if h.code ~= 1 or not contains(h.out, "hidden.shale:2:7: name: no local `A_PATH`") then fail("`" .. build .. "`'s shale, a script that sees a library it does not use, said:\n" .. h.out) end
   return nil
 end
 
@@ -219,10 +259,11 @@ function command_block(t)
   if t.stage == "plan" then return nil end
   for b in t.builds do
     check_command(t, b)
+    check_library_uses(t, b)
     local helps = check_help(t, b)
     local failed = check_stdout_failed(t, b)
     local streamed = check_streaming(t, b)
-    print("command " .. b .. ": c/out/" .. b .. "/shale built; its --check holds a script that parses, one that stops and one past the source budget; " .. helps .. " --help runs held to their expected text, --version to its mode and --secrets off a terminal to its refusal; " .. failed .. " runs whose stdout refuses its writes exit 1 and say so; " .. streamed .. " run's printed line is in its log while it runs")
+    print("command " .. b .. ": c/out/" .. b .. "/shale built; its --check holds a script that parses, one that stops and one past the source budget; libraries that use libraries load beside each other, once each, and a script sees only its own; " .. helps .. " --help runs held to their expected text, --version to its mode and --secrets off a terminal to its refusal; " .. failed .. " runs whose stdout refuses its writes exit 1 and say so; " .. streamed .. " run's printed line is in its log while it runs")
   end
   if not t.full then return nil end
   run_plants(t, "parse plants", PARSE_PLANTS)

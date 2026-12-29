@@ -358,8 +358,11 @@ static inline STATUS_MUST_USE Status parse_function_named(Parser *p, Str name, u
     for (size_t k = 1; k <= last; k++) {
         int32_t j = parse_index_at(at(p->extra, k - 1).index, name);
         if (j < 0) continue; // skip: not in this prelude, the next is asked
-        // A library calls the preludes and itself, never another library.
-        if (at(p->extra, k - 1).is_library && p->in_prelude != PARSE_SCRIPT && p->in_prelude != k) continue;
+        // A library calls the preludes, itself and the libraries it `use`s;
+        // the script, the libraries it `use`s itself.
+        bool library = at(p->extra, k - 1).is_library;
+        if (library && p->in_prelude == PARSE_SCRIPT && !parse_script_sees(p, k)) continue;
+        if (library && p->in_prelude != PARSE_SCRIPT && !parse_sees(p, p->in_prelude, k)) continue;
         if (at(at(p->extra, k - 1).loaded, (size_t)j) == PARSE_UNLOADED) TRY(parse_load_prelude(p, k, (size_t)j));
         *index = at(at(p->extra, k - 1).loaded, (size_t)j);
         *found = true;
@@ -464,11 +467,16 @@ static inline STATUS_MUST_USE Status parse_function(Parser *p, Pos pos) {
     if (p->in_prelude == PARSE_SCRIPT) {
         const ParseExtra *x = parse_library_having(p, name);
         if (x != NULL) {
+            // The name is a function's of the library's, or a `const`'s.
+            int32_t fi = parse_index_at(x->index, name);
+            uint32_t at_line = fi >= 0 ? at(x->index, (size_t)fi).line : at(x->library.consts, parse_index_sure(x->library.consts, name)).line;
             bool refused = false;
-            Str line = parse_num(p, at(x->index, parse_index_sure(x->index, name)).line, &refused);
+            Str line = parse_num(p, at_line, &refused);
             Str use_line = parse_num(p, x->library.use_line, &refused);
             if (refused) return STOP;
-            return parse_fail_cat(p, pos, CLASS_NAME, 9, S("a function `"), name, S("` is already `use`d: "), x->prelude.name, S("'s (its line "), line, S("), by the `use` at line "), use_line, S(""));
+            Str by = x->library.script_used ? S("), by the `use` at line ") : S("), which a library the script's `use` at line ");
+            Str brought = x->library.script_used ? S("") : S(" brought");
+            return parse_fail_cat(p, pos, CLASS_NAME, 9, S("a function `"), name, S("` is already `use`d: "), x->prelude.name, S("'s (its line "), line, by, use_line, brought);
         }
     }
     if (parse_lua_name(name).len > 0) return parse_fail_cat(p, pos, CLASS_NAME, 3, S("`"), name, S("` is a name of Lua's library, kept to say what to write instead: name the function otherwise"));

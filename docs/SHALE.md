@@ -1013,12 +1013,24 @@ print(TIMES_KEPT)                    -- and its const
   (no link, no secrets folder), and is one of the run's reads, its bytes
   among its read bytes, under the source budget. A file that cannot be
   read stops the script, named.
-- **It holds functions and `const`s only**, each from the start of its
-  line, as a prelude holds functions. A `const` is a literal: a string, a
-  number, a boolean, or a list or map of them, so a library runs nothing
-  and reads no launch value where it is used. A statement, a `local`, a
-  `const` with a call or a name in it, and a `use` are refused, naming the
-  library's line: a library's own needs are its user's to `use`.
+- **It holds functions and `const`s**, each from the start of its line, as
+  a prelude holds functions, **after the `use`s of the libraries it
+  needs**. A `const` is a literal: a string, a number, a boolean, or a list
+  or map of them, so a library runs nothing and reads no launch value where
+  it is used. A statement, a `local`, a `const` with a call or a name in
+  it, and a `use` below its first function or `const` are refused, naming
+  the library's line.
+- **A library's `use`s bring what it needs**, so a value one library
+  holds is never copied into another. Each is a line at its top, as a
+  script's is, and a `./` path there is beside the library's own file. Its
+  functions see those libraries' functions and `const`s, and not what
+  those in turn `use`. A library loads once, however many `use` it and by
+  whichever path names its file (each `use` is a read of it, which says
+  what file it is); libraries that `use` each other in a loop
+  are refused, naming the loop. **The script sees only the libraries it
+  `use`s itself:** one only a library `use`s keeps its names to that
+  library, and the script's own `use` of it makes them the script's from
+  that line.
 - **Its names are checked at the `use`:** a name that a builtin, the
   language (`attempt`, `use`, Lua's library), a prelude's function,
   another library, the script's function or the script's local above
@@ -1028,10 +1040,12 @@ print(TIMES_KEPT)                    -- and its const
   one is `no function above this line`. So a builtin added to the language
   still never changes what a script does.
 - **Its functions load as a prelude's do**, at their first call, and call
-  builtins, the preludes and the library's own (in any order), never the
-  script's or another library's. They see the library's `const`s, which
-  are bound on the `use` line as if the script declared them there, so the
-  script's top level below and its functions declared after see them too.
+  builtins, the preludes, the library's own (in any order) and those of the
+  libraries it `use`s, never the script's or any other library's. They see
+  the library's `const`s, and those of the libraries it `use`s, which are
+  bound on the script's `use` line as if the script declared them there,
+  so the script's top level below and its functions declared after see a
+  library's own when the script `use`s it.
 - **A stop inside one names the library**, its file and line
   (`stopped at cookbook:times.shale:<line>:<column>`), in the
   function shown as `cookbook:times.shale's timed_run`, then the
