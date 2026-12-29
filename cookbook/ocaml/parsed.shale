@@ -8,6 +8,8 @@
 --   ...the recipe's findings...
 --   fail_if_ocaml_refused("find_match_arms", parsed.refused)
 --   local held = want_mark_errors(paths, found_at, CHECKS)   {wrong, marks}
+--   value_of(nodes, source_lines, i)   the top-level value node i is in
+--   bare_pattern(nodes, i)   a pattern under any `as` and type constraint
 --
 -- A node is ocaml_tree's: `{kind, depth, parent, kids, line, column,
 -- end_line, end_column}` and its scalars (`name`, `value`, `lit`, `rec`,
@@ -61,6 +63,13 @@ function is_pattern(n)
   return starts_with(n.kind, "Ppat_")
 end
 
+-- A pattern under any `as` and type constraint.
+function bare_pattern(nodes, i)
+  local j = i
+  while nodes[j].kind == "Ppat_alias" or nodes[j].kind == "Ppat_constraint" do j = nodes[j].kids[1] end
+  return j
+end
+
 -- A node's source text, its lines trimmed and joined by spaces.
 function source_of(source_lines, n)
   if n.line == n.end_line then return sub(source_lines[n.line], n.column, n.end_column - 1) end
@@ -68,6 +77,43 @@ function source_of(source_lines, n)
   for l = n.line + 1, n.end_line - 1 do push(parts, trim(source_lines[l])) end
   push(parts, trim(sub(source_lines[n.end_line], 1, n.end_column - 1)))
   return join(parts, " ")
+end
+
+const TOP_LEVEL_KINDS = {structure = true, Pmod_structure = true}
+
+-- A binding's name: its pattern's variable, else the pattern's text (`()`).
+function binding_name(nodes, source_lines, i)
+  for k in nodes[i].kids do
+    local p = nodes[k]
+    if is_pattern(p) then
+      local bare = nodes[bare_pattern(nodes, k)]
+      if bare.kind == "Ppat_var" then return bare.name end
+      return source_of(source_lines, p)
+    end
+  end
+  return "-"
+end
+
+-- The top-level value that node `i` is in, with the modules around it
+-- (`Walk.step`), or `-` outside any.
+function value_of(nodes, source_lines, i)
+  local value = "-"
+  local modules = {}
+  local p = nodes[i].parent
+  while p > 0 do
+    local n = nodes[p]
+    if n.kind == "value_binding" and nodes[n.parent].kind == "Pstr_value" and has_key(TOP_LEVEL_KINDS, nodes[nodes[n.parent].parent].kind) then
+      value = binding_name(nodes, source_lines, p)
+      modules = {}
+    elseif n.kind == "module_binding" and value ~= "-" then
+      push(modules, get(n, "name", "_"))
+    end
+    p = n.parent
+  end
+  local parts = {}
+  for k = #modules, 1, -1 do push(parts, modules[k]) end
+  push(parts, value)
+  return join(parts, ".")
 end
 
 -- The self-test's reading of the plants. A plant line ending

@@ -55,7 +55,6 @@ use("cookbook:ocaml/parsed.shale")
 
 const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
 const CATCH_ALL_KINDS = {Ppat_any = true, Ppat_var = true}
-const STRUCTURE_KINDS = {structure = true, Pmod_structure = true}
 
 -- Each plant's arm whose whole pattern the self-test holds, by its value.
 const PLANT_PATTERNS = {
@@ -87,41 +86,6 @@ function line_naming(nodes, i, wanted)
     j = j + 1
   end
   return 0
-end
-
--- A binding's name: its pattern's variable, else the pattern's text (`()`).
-function binding_name(nodes, source_lines, i)
-  for k in nodes[i].kids do
-    local p = nodes[k]
-    if is_pattern(p) then
-      if p.kind == "Ppat_constraint" and #p.kids > 0 and nodes[p.kids[1]].kind == "Ppat_var" then return nodes[p.kids[1]].name end
-      if p.kind == "Ppat_var" then return p.name end
-      return source_of(source_lines, p)
-    end
-  end
-  return "-"
-end
-
--- The top-level value that node `i` is in, with the modules around it
--- (`Walk.step`), or `-` outside any.
-function value_of(nodes, source_lines, i)
-  local value = "-"
-  local modules = {}
-  local p = nodes[i].parent
-  while p > 0 do
-    local n = nodes[p]
-    if n.kind == "value_binding" and nodes[n.parent].kind == "Pstr_value" and has_key(STRUCTURE_KINDS, nodes[nodes[n.parent].parent].kind) then
-      value = binding_name(nodes, source_lines, p)
-      modules = {}
-    elseif n.kind == "module_binding" and value ~= "-" then
-      push(modules, get(n, "name", "_"))
-    end
-    p = n.parent
-  end
-  local parts = {}
-  for k = #modules, 1, -1 do push(parts, modules[k]) end
-  push(parts, value)
-  return join(parts, ".")
 end
 
 const wanted = split(CONSTRUCTOR, ".")

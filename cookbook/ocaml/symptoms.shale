@@ -1,0 +1,623 @@
+-- The signs that an OCaml type admits states its code must refuse, read
+-- from OCaml's own parser (ocaml_tree, Shale's tools/ocaml_ast), so a
+-- comment or a string never counts: a census for a type audit, each sign a
+-- line to trace to the type that forced it. A census, not a lint: it fails
+-- only on a file ocaml-ast refuses.
+--
+--   cd <repo> && shale cookbook:ocaml/symptoms.shale paths=src/lower.ml
+--   cd <repo> && shale cookbook:ocaml/symptoms.shale --args-stdin <<'ARGS'
+--   paths=src/**/*.ml
+--   save=_build/symptoms.before
+--   ARGS
+--   cd <repo> && shale cookbook:ocaml/symptoms.shale paths=src/lower.ml baseline=_build/symptoms.before
+--   cd <repo> && shale cookbook:ocaml/symptoms.shale paths=src/lower.ml group=1
+--   shale cookbook:ocaml/symptoms.shale self_test=1
+--
+-- The arguments: `paths=` the files, comma-separated paths and globs (a
+-- glob with `*` goes on stdin with `--args-stdin`); `save=` a file to
+-- write the run's signs to, each by its key, with no line number,
+-- replacing what it held; and
+-- `baseline=` such a file, so the run prints only the signs gone since it
+-- (`- `) and the new ones (`+ `), the question after a fix (read before
+-- `save=` writes, so one file can be both); and `group=1`, one line per
+-- group instead, most first: a file's value and its kind, and for a guard
+-- arm what its match is over, the worklist of roots.
+--
+-- Each sign is a line `path:line: kind: where: text`, sorted by path and
+-- line, `where` the top-level value (`Walk.step` inside `module Walk`)
+-- or the type and its constructor or field. Its key is the line without
+-- its line number. The kinds:
+-- - `guard`: a call that fails at run time on a state its code calls
+--   impossible: `invalid_arg`, `failwith`, any `assert`, a `raise` of
+--   Invalid_argument, Failure, Not_found or Assert_failure (applied, or
+--   through `@@` or `|>`), or a guard helper's call. A guard helper is a
+--   function whose body after its parameters always fails (a failing call,
+--   a helper's, or `assert false`; `assert n > 0` may pass), found to a
+--   fixpoint: a top-level one is known by its name in every file, a local
+--   one only in its own file. The text is the call.
+-- - `guard_arm`: an arm whose body ends in one that always fails (through `let ... in`
+--   and `;`), at the guard's line; the text is the arm's pattern, then
+--   ` <- ` and what the match is over, the states its type admits and the
+--   code refuses. Its guard is no `guard` line of its own.
+-- - `boundary`: a guard in a smart constructor, a value of a module sealed
+--   by a signature written out that gives it a type ending in one of that
+--   signature's abstract types (`type t`, `type 'k t`), with no total
+--   constructor beside it (one ending in that type's option): the one
+--   function that holds an invariant a type can't say. It is the design,
+--   not a sign; its callers are where to look. With a total constructor
+--   beside it, it makes its callers partial, and is a `guard`.
+-- - `bool_match`: a match whose every arm answers `true` or `false` and
+--   some arm names a constructor of the program's own (not an option, list,
+--   bool, unit or result's), at least one answering true; a `try` is no
+--   classification. A classification its type could make; the text is the
+--   arms that answer true.
+-- - `partial`: a stdlib function that raises on part of its input (List.hd,
+--   List.map2 and the other twos, Option.get, Hashtbl.find, String.sub, ...),
+--   named anywhere, applied or passed.
+-- - `bare_field`: a constructor argument or record field typed `int`,
+--   `bool`, `string` or `option`, directly or in a tuple, where a closed
+--   type or a variant may belong; an `int` named like a module the files
+--   define, ignoring case, gets `(id of Global)`. Not in a signature (its
+--   structure's copy counts), nor in a structure sealed by a signature
+--   written out that leaves its type abstract or doesn't name it. A file
+--   sealed by its own .mli counts as unsealed.
+-- - `int_key`: a table keyed by `int` (`Map.Make (Int)`, `Hashtbl.Make
+--   (Int)`, a `(int, _) Hashtbl.t` outside a signature), sealed or not,
+--   where a typed id may belong.
+-- An empty match, `match n with _ -> .`, is a proof, not a sign, and a
+-- raise of the program's own exception is its meaning, not a guard.
+--
+-- The tree has no types, so names are read as written: a helper is known
+-- by its last part, and a constructor by its name. The lines come between
+-- two copies of the counts. `self_test=1` reads
+-- `cookbook/ocaml/plants/symptoms/`, each line ending `(* want: <kinds> *)`
+-- giving exactly those findings, and a `quiet_*.ml` plant none.
+-- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
+
+const SELF_TEST = arg("self_test", "") == "1"
+const PATHS = SELF_TEST and "cookbook:ocaml/plants/symptoms/*.ml" or arg("paths", "")
+const SAVE = arg("save", "")
+const BASELINE = arg("baseline", "")
+const GROUP = arg("group", "") == "1"
+use("cookbook:findings.shale")
+use("cookbook:ocaml/parsed.shale")
+
+const KINDS = {"guard", "guard_arm", "boundary", "bool_match", "partial", "bare_field", "int_key"}
+const MATCH_KINDS = {Pexp_match = true, Pexp_function = true, Pexp_try = true}
+const GUARD_FUNCTIONS = {invalid_arg = true, failwith = true, ["Stdlib.invalid_arg"] = true, ["Stdlib.failwith"] = true}
+const RAISES = {raise = true, raise_notrace = true, ["Stdlib.raise"] = true, ["Stdlib.raise_notrace"] = true}
+const GUARD_EXCEPTIONS = {Invalid_argument = true, Failure = true, Not_found = true, Assert_failure = true}
+const PARTIAL = {["List.hd"] = true, ["List.tl"] = true, ["List.nth"] = true, ["List.assoc"] = true, ["List.find"] = true, ["List.combine"] = true, ["List.map2"] = true, ["List.rev_map2"] = true, ["List.iter2"] = true, ["List.fold_left2"] = true, ["List.fold_right2"] = true, ["List.for_all2"] = true, ["List.exists2"] = true, ["Array.map2"] = true, ["Array.iter2"] = true, ["Array.for_all2"] = true, ["Array.exists2"] = true, ["Option.get"] = true, ["Hashtbl.find"] = true, ["String.sub"] = true, ["String.index"] = true, ["String.rindex"] = true, int_of_string = true, float_of_string = true}
+const PLAIN_CONSTRUCTORS = {Some = true, None = true, ["true"] = true, ["false"] = true, ["()"] = true, ["::"] = true, ["[]"] = true, Ok = true, Error = true}
+const BARE_TYPES = {int = true, bool = true, string = true, option = true}
+const INT_TABLE_MAKERS = {["Map.Make"] = true, ["Hashtbl.Make"] = true, ["Hashtbl.MakeSeeded"] = true}
+
+-- Each plant sign whose whole text the self-test holds, by `where kind`.
+const PLANT_TEXTS = {
+  ["lookup guard_arm"] = "None <- Hashtbl.find_opt tbl k",
+  ["execute guard_arm"] = "_ :: _ :: _ <- stack / [] <- stack",
+  ["pair guard_arm"] = "_, _ <- a, b",
+  ["round bool_match"] = "true for Circle _",
+  ["fed guard"] = "\"fed\" |> failwith",
+  ["Small.make boundary"] = "invalid_arg \"negative\"",
+  ["Table.width guard_arm"] = "None <- List.assoc_opt \"width\" t",
+  ["request.label bare_field"] = "string option",
+  ["Slots int_key"] = "Map.Make (Int)",
+  ["registers.held int_key"] = "(int, shape) Hashtbl.t",
+  ["global_read.global bare_field"] = "int (id of Global)",
+  ["global_read.count bare_field"] = "int",
+  ["Bits.of_int guard"] = "invalid_arg \"wide\"",
+  ["Id.make boundary"] = "invalid_arg \"negative id\"",
+  ["indexed int_key"] = "(int, string) Hashtbl.t",
+}
+
+-- Each plant group the self-test holds, with its count.
+const PLANT_GROUPS = {
+  ["cookbook:ocaml/plants/symptoms/signs.ml execute <- stack: guard_arm"] = 2,
+  ["cookbook:ocaml/plants/symptoms/signs.ml side <- function: guard_arm"] = 1,
+}
+
+function last_part(name)
+  local parts = split(name, ".")
+  return parts[#parts]
+end
+
+-- An expression under any type constraint.
+function bare_expr(nodes, i)
+  local j = i
+  while nodes[j].kind == "Pexp_constraint" do j = nodes[j].kids[1] end
+  return j
+end
+
+-- An expression's tail: what it gives, past `let ... in` and `;`.
+function tail_expr(nodes, i)
+  local j = bare_expr(nodes, i)
+  while nodes[j].kind == "Pexp_let" or nodes[j].kind == "Pexp_sequence" do
+    local kids = nodes[j].kids
+    j = bare_expr(nodes, kids[#kids])
+  end
+  return j
+end
+
+-- Whether the pattern at `i` names a constructor of the program's own at its
+-- top, through or-patterns, `as` and constraints.
+-- An or-pattern is a binary tree as deep as it has choices, so this walks
+-- it with a list, not by recursion.
+function names_own_constructor(nodes, i)
+  local pending = {i}
+  local at = 1
+  while at <= #pending do
+    local n = nodes[bare_pattern(nodes, pending[at])]
+    at = at + 1
+    if n.kind == "Ppat_construct" and not has_key(PLAIN_CONSTRUCTORS, last_part(get(n, "name", ""))) then return true end
+    if n.kind == "Ppat_or" then
+      for k in n.kids do push(pending, k) end
+    end
+  end
+  return false
+end
+
+-- A call's function, through `f @@ x` and `x |> f`: {name, args}, the
+-- name "" for no call of a named function, args the argument nodes.
+function call_of(nodes, i)
+  local n = nodes[i]
+  if n.kind ~= "Pexp_apply" or nodes[n.kids[1]].kind ~= "Pexp_ident" then return {name = "", args = {}} end
+  local name = get(nodes[n.kids[1]], "name", "")
+  if (name == "@@" or name == "|>") and #n.kids == 3 then
+    local f = name == "@@" and n.kids[2] or n.kids[3]
+    local x = name == "@@" and n.kids[3] or n.kids[2]
+    if nodes[f].kind ~= "Pexp_ident" then return {name = "", args = {}} end
+    return {name = get(nodes[f], "name", ""), args = {x}}
+  end
+  local args = {}
+  for k = 2, #n.kids do push(args, n.kids[k]) end
+  return {name = name, args = args}
+end
+
+-- Whether node `i` of the file at `path` always fails: `assert false`, a
+-- failing call, or a helper's; `helpers` holds the top-level helpers by
+-- name and the local ones by `path|name`.
+function diverges(nodes, i, helpers, path)
+  local n = nodes[bare_expr(nodes, i)]
+  if n.kind == "Pexp_assert" then return get(nodes[bare_expr(nodes, n.kids[1])], "name", "") == "false" end
+  local call = call_of(nodes, bare_expr(nodes, i))
+  if call.name == "" then return false end
+  if has_key(GUARD_FUNCTIONS, call.name) or has_key(helpers, last_part(call.name)) or has_key(helpers, path .. "|" .. call.name) then return true end
+  if has_key(RAISES, call.name) and #call.args >= 1 then
+    local raised = nodes[bare_expr(nodes, call.args[1])]
+    if raised.kind == "Pexp_construct" and has_key(GUARD_EXCEPTIONS, last_part(get(raised, "name", ""))) then return true end
+  end
+  return false
+end
+
+-- Whether node `i` is a guard: one that always fails, or any `assert`.
+function is_guard(nodes, i, helpers, path)
+  if nodes[bare_expr(nodes, i)].kind == "Pexp_assert" then return true end
+  return diverges(nodes, i, helpers, path)
+end
+
+-- A function's body after its parameters, or 0 for a value that is no
+-- function.
+function function_body(nodes, i)
+  local j = bare_expr(nodes, i)
+  if nodes[j].kind ~= "Pexp_fun" and nodes[j].kind ~= "Pexp_newtype" then return 0 end
+  while nodes[j].kind == "Pexp_fun" or nodes[j].kind == "Pexp_newtype" do
+    local kids = nodes[j].kids
+    j = bare_expr(nodes, kids[#kids])
+  end
+  return j
+end
+
+-- The guard helpers, in every file, to a fixpoint: a top-level one by its
+-- name, a local one by `path|name`.
+function guard_helpers(files)
+  local helpers = {}
+  local grew = true
+  while grew do
+    grew = false
+    for f in files do
+      local nodes = f.nodes
+      for i = 1, #nodes do
+        local n = nodes[i]
+        if n.kind == "value_binding" and #n.kids >= 2 then
+          local p = nodes[bare_pattern(nodes, n.kids[1])]
+          if p.kind == "Ppat_var" then
+            local top = nodes[n.parent].kind == "Pstr_value"
+            local key = top and p.name or (f.path .. "|" .. p.name)
+            if not has_key(helpers, key) then
+              local body = function_body(nodes, n.kids[#n.kids])
+              if body > 0 and diverges(nodes, tail_expr(nodes, body), helpers, f.path) then
+                helpers[key] = true
+                grew = true
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  return helpers
+end
+
+-- A match's arms: each pattern and the last expression before the next
+-- pattern, its body (one before it is its `when` guard).
+function arms_of(nodes, i)
+  local arms = {}
+  local pattern = 0
+  local body = 0
+  for k in nodes[i].kids do
+    if is_pattern(nodes[k]) then
+      if pattern > 0 then push(arms, {pattern = pattern, body = body}) end
+      pattern = k
+      body = 0
+    elseif pattern > 0 then
+      body = k
+    end
+  end
+  if pattern > 0 then push(arms, {pattern = pattern, body = body}) end
+  return arms
+end
+
+-- What a match is over: a `match`'s or `try`'s first expression, cut to 60
+-- characters, or "function" for a `function`.
+function scrutinee(nodes, source_lines, i)
+  if nodes[i].kind == "Pexp_function" then return "function" end
+  local text = source_of(source_lines, nodes[nodes[i].kids[1]])
+  if #text > 60 then text = sub(text, 1, 57) .. "..." end
+  return text
+end
+
+-- The answer a bool arm gives, "true", "false" or "" for neither.
+function bool_answer(nodes, i)
+  local n = nodes[tail_expr(nodes, i)]
+  if n.kind ~= "Pexp_construct" then return "" end
+  local name = get(n, "name", "")
+  if name == "true" or name == "false" then return name end
+  return ""
+end
+
+-- Whether a type declaration is abstract: its children only its parameters
+-- and attributes, no manifest and no constructors or fields.
+function is_abstract(nodes, d)
+  for k in nodes[d].kids do
+    local kind = nodes[k].kind
+    if kind ~= "Ptyp_var" and kind ~= "Ptyp_any" and kind ~= "attribute" then return false end
+  end
+  return true
+end
+
+-- A value description's result: its type past every arrow.
+function result_type(nodes, d)
+  local t = nodes[d].kids[1]
+  while nodes[t].kind == "Ptyp_arrow" do t = nodes[t].kids[#nodes[t].kids] end
+  return t
+end
+
+-- The abstract types a signature declares (`type t`, `type 'k t`), by name.
+function abstract_types(nodes, signature)
+  local got = {}
+  for item in nodes[signature].kids do
+    if nodes[item].kind == "Psig_type" then
+      for d in nodes[item].kids do
+        if nodes[d].kind == "type_declaration" and is_abstract(nodes, d) then got[get(nodes[d], "name", "")] = true end
+      end
+    end
+  end
+  return got
+end
+
+-- Whether node `i` is in a smart constructor: a value of a module sealed by
+-- a signature written out, which that signature gives a type ending in one
+-- of its abstract types, so its guard holds the type's invariant. Not when
+-- the signature also has a total constructor, one ending in that type's
+-- option: then the raising one makes its callers partial.
+function in_smart_constructor(nodes, i)
+  local value = 0
+  local below = i
+  local p = nodes[i].parent
+  while p > 0 do
+    local n = nodes[p]
+    if n.kind == "value_binding" and nodes[n.parent].kind == "Pstr_value" then value = p end
+    if n.kind == "Pmod_constraint" and nodes[below].kind == "Pmod_structure" then
+      local signature = n.kids[#n.kids]
+      if value == 0 or nodes[signature].kind ~= "Pmty_signature" then return false end
+      if nodes[nodes[value].parent].parent ~= below then return false end
+      local named = get(nodes[bare_pattern(nodes, nodes[value].kids[1])], "name", "")
+      local abstract = abstract_types(nodes, signature)
+      local made = ""
+      local totals = {}
+      for item in nodes[signature].kids do
+        if nodes[item].kind == "Psig_value" then
+          for d in nodes[item].kids do
+            if nodes[d].kind == "value_description" then
+              local t = nodes[result_type(nodes, d)]
+              local name = get(t, "name", "")
+              if get(nodes[d], "name", "") == named and t.kind == "Ptyp_constr" and has_key(abstract, name) then made = name end
+              if t.kind == "Ptyp_constr" and name == "option" and #t.kids == 1 then totals[get(nodes[t.kids[1]], "name", "")] = true end
+            end
+          end
+        end
+      end
+      return made ~= "" and not has_key(totals, made)
+    end
+    below = p
+    p = n.parent
+  end
+  return false
+end
+
+-- Whether the declaration a field node `i` is in is hidden: written in a
+-- signature (the structure's copy is the one counted), or in a structure
+-- sealed by a signature written out that leaves its type abstract or
+-- doesn't name it.
+function hidden(nodes, i)
+  local type_name = ""
+  local below = i
+  local p = nodes[i].parent
+  while p > 0 do
+    local n = nodes[p]
+    if n.kind == "type_declaration" and type_name == "" then type_name = get(n, "name", "") end
+    if n.kind == "Pmty_signature" or n.kind == "signature" then return true end
+    if n.kind == "Pmod_constraint" and nodes[below].kind == "Pmod_structure" then
+      local signature = n.kids[#n.kids]
+      if nodes[signature].kind ~= "Pmty_signature" then return false end
+      for item in nodes[signature].kids do
+        if nodes[item].kind == "Psig_type" then
+          for d in nodes[item].kids do
+            if nodes[d].kind == "type_declaration" and get(nodes[d], "name", "") == type_name then return is_abstract(nodes, d) end
+          end
+        end
+      end
+      return true
+    end
+    below = p
+    p = n.parent
+  end
+  return false
+end
+
+-- The modules, type and constructor or field names above a type node,
+-- outermost first.
+function type_place(nodes, i)
+  local names = {}
+  local p = nodes[i].parent
+  while p > 0 do
+    local kind = nodes[p].kind
+    if kind == "constructor_declaration" or kind == "label_declaration" or kind == "type_declaration" or kind == "module_binding" then push(names, get(nodes[p], "name", "_")) end
+    p = nodes[p].parent
+  end
+  local parts = {}
+  for k = #names, 1, -1 do push(parts, names[k]) end
+  return join(parts, ".")
+end
+
+-- The types a declared field or constructor argument holds directly: its
+-- types, and a tuple's parts.
+function field_types(nodes, i)
+  local got = {}
+  for k in nodes[i].kids do
+    local kind = nodes[k].kind
+    if kind == "Ptyp_tuple" then
+      for t in nodes[k].kids do push(got, t) end
+    elseif starts_with(kind, "Ptyp_") then
+      push(got, k)
+    end
+  end
+  return got
+end
+
+-- Where a type node is: its type place, or the value it annotates.
+function place_of(nodes, source_lines, i)
+  local place = type_place(nodes, i)
+  if place ~= "" then return place end
+  return value_of(nodes, source_lines, i)
+end
+
+-- The nodes inside a signature, by index, so a table type a signature
+-- repeats is counted once, at its structure.
+function signature_nodes(nodes)
+  local got = {}
+  for i = 1, #nodes do
+    local p = nodes[i].parent
+    if nodes[i].kind == "Pmty_signature" or nodes[i].kind == "signature" or (p > 0 and has_key(got, "" .. p)) then got["" .. i] = true end
+  end
+  return got
+end
+
+-- Every module the files define, by its lowercase name.
+function module_names(files)
+  local got = {}
+  for f in files do
+    for n in f.nodes do
+      if n.kind == "module_binding" then got[lower(get(n, "name", ""))] = get(n, "name", "") end
+    end
+  end
+  return got
+end
+
+function is_int_type(n)
+  return n.kind == "Ptyp_constr" and get(n, "name", "") == "int"
+end
+
+function padded(n)
+  local s = "" .. n
+  while #s < 7 do s = "0" .. s end
+  return s
+end
+
+-- The signs in one parsed file, each {line, kind, where, text}.
+function signs_of(f, helpers, modules)
+  local nodes = f.nodes
+  local source_lines = split(read(f.path), "\n")
+  local in_signature = signature_nodes(nodes)
+  local arm_guards = {}
+  -- `let x : T = e` puts T on both the pattern and the expression.
+  local tables_seen = {}
+  local found = {}
+  for i = 1, #nodes do
+    local n = nodes[i]
+    if has_key(MATCH_KINDS, n.kind) then
+      local arms = arms_of(nodes, i)
+      local answers = {}
+      local owns = false
+      for arm in arms do
+        if arm.body > 0 and diverges(nodes, tail_expr(nodes, arm.body), helpers, f.path) then
+          local guard = tail_expr(nodes, arm.body)
+          arm_guards["" .. guard] = true
+          local kind = in_smart_constructor(nodes, i) and "boundary" or "guard_arm"
+          push(found, {line = nodes[guard].line, kind = kind, where = value_of(nodes, source_lines, i), text = source_of(source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, source_lines, i)})
+        end
+        local answer = arm.body > 0 and bool_answer(nodes, arm.body) or ""
+        if answer == "" then answers = nil end
+        if answers ~= nil and answer == "true" then push(answers, source_of(source_lines, nodes[arm.pattern])) end
+        if names_own_constructor(nodes, arm.pattern) then owns = true end
+      end
+      if answers ~= nil and owns and #answers > 0 and n.kind ~= "Pexp_try" then
+        local text = #answers > 0 and join(answers, " | ") or "none"
+        push(found, {line = n.line, kind = "bool_match", where = value_of(nodes, source_lines, i), text = "true for " .. text})
+      end
+    end
+  end
+  for i = 1, #nodes do
+    local n = nodes[i]
+    if (n.kind == "Pexp_assert" or n.kind == "Pexp_apply") and not has_key(arm_guards, "" .. i) and is_guard(nodes, i, helpers, f.path) then
+      local kind = in_smart_constructor(nodes, i) and "boundary" or "guard"
+      push(found, {line = n.line, kind = kind, where = value_of(nodes, source_lines, i), text = source_of(source_lines, n)})
+    elseif n.kind == "Pexp_ident" and has_key(PARTIAL, get(n, "name", "")) then
+      push(found, {line = n.line, kind = "partial", where = value_of(nodes, source_lines, i), text = n.name})
+    elseif (n.kind == "constructor_declaration" or n.kind == "label_declaration") and not hidden(nodes, i) then
+      for t in field_types(nodes, i) do
+        if nodes[t].kind == "Ptyp_constr" and has_key(BARE_TYPES, get(nodes[t], "name", "")) then
+          local text = source_of(source_lines, nodes[t])
+          local entity = get(modules, lower(get(n, "name", "")), "")
+          if is_int_type(nodes[t]) and entity ~= "" then text = text .. " (id of " .. entity .. ")" end
+          push(found, {line = nodes[t].line, kind = "bare_field", where = type_place(nodes, t), text = text})
+        end
+      end
+    elseif n.kind == "Pmod_apply" and #n.kids == 2 and nodes[n.kids[1]].kind == "Pmod_ident" and has_key(INT_TABLE_MAKERS, get(nodes[n.kids[1]], "name", "")) and get(nodes[n.kids[2]], "name", "") == "Int" then
+      push(found, {line = n.line, kind = "int_key", where = place_of(nodes, source_lines, i), text = source_of(source_lines, n)})
+    elseif n.kind == "Ptyp_constr" and get(n, "name", "") == "Hashtbl.t" and #n.kids == 2 and is_int_type(nodes[n.kids[1]]) and not has_key(in_signature, "" .. i) then
+      local text = source_of(source_lines, n)
+      if not has_key(tables_seen, n.line .. " " .. text) then
+        tables_seen[n.line .. " " .. text] = true
+        push(found, {line = n.line, kind = "int_key", where = place_of(nodes, source_lines, i), text = text})
+      end
+    end
+  end
+  local by_line = {}
+  local order = {}
+  for k = 1, #found do
+    local key = padded(found[k].line) .. ":" .. padded(k)
+    by_line[key] = found[k]
+    push(order, key)
+  end
+  local sorted = {}
+  for key in sort(order) do push(sorted, by_line[key]) end
+  return sorted
+end
+
+-- One line per group of signs, `path where[ <- over]: count kind`, most
+-- first, then by name.
+function grouped(groups)
+  local order = {}
+  for g in keys(groups) do push(order, padded(9999999 - groups[g]) .. "\t" .. g) end
+  local got = {}
+  for k in sort(order) do
+    local g = split(k, "\t")[2]
+    local colon = re_find(g, "^(.*): ([a-z_]+)$")
+    push(got, colon.groups[1] .. ": " .. groups[g] .. " " .. colon.groups[2])
+  end
+  return got
+end
+
+-- The signs gone since `before` (`- key`) and the new ones (`+ key`), each
+-- key as often as its count changed, gone ones first.
+function changes(before_keys, now_keys)
+  local before = {}
+  for k in before_keys do
+    if k ~= "" then before[k] = get(before, k, 0) + 1 end
+  end
+  local now = {}
+  for k in now_keys do now[k] = get(now, k, 0) + 1 end
+  local changed = {}
+  for k in sort(keys(before)) do
+    for c = get(now, k, 0) + 1, before[k] do push(changed, "- " .. k) end
+  end
+  for k in sort(keys(now)) do
+    for c = get(before, k, 0) + 1, now[k] do push(changed, "+ " .. k) end
+  end
+  return changed
+end
+
+if PATHS == "" then fail("symptoms: paths= names the files, comma-separated paths and globs") end
+const paths = ocaml_paths("symptoms", PATHS)
+const parsed = parse_ocaml_files(paths)
+const helpers = guard_helpers(parsed.files)
+const modules = module_names(parsed.files)
+local shown = {}
+local keys_now = {}
+local key_lines = {}
+const found_at = {}
+const text_of = {}
+const groups = {}
+const counts = {}
+for kind in KINDS do counts[kind] = 0 end
+for f in parsed.files do
+  for x in signs_of(f, helpers, modules) do
+    counts[x.kind] = counts[x.kind] + 1
+    local text = x.text
+    if #text > 160 then text = sub(text, 1, 157) .. "..." end
+    local rest = x.kind .. ": " .. x.where .. ": " .. text
+    push(shown, f.path .. ":" .. x.line .. ": " .. rest)
+    push(keys_now, f.path .. ": " .. rest)
+    push(key_lines, x.line)
+    push_at(found_at, f.path .. ":" .. x.line, x.kind)
+    push_at(text_of, x.where .. " " .. x.kind, x.text)
+    local over = re_find(x.text, " <- (.*)$")
+    local group = f.path .. " " .. x.where .. (x.kind == "guard_arm" and over ~= nil and (" <- " .. over.group) or "") .. ": " .. x.kind
+    groups[group] = get(groups, group, 0) + 1
+  end
+end
+local tally = {}
+for kind in KINDS do push(tally, counts[kind] .. " " .. kind) end
+local helper_names = {}
+for h in sort(keys(helpers)) do push(helper_names, h) end
+local summary = "symptoms (OCaml): " .. #paths .. " files; " .. join(tally, ", ") .. "; guard helpers: " .. join(helper_names, " ")
+local before_keys = BASELINE ~= "" and lines(read(BASELINE)) or {}
+if SAVE ~= "" then
+  if exists(SAVE) then remove(SAVE) end
+  create(SAVE, join(keys_now, "\n") .. "\n")
+end
+if BASELINE ~= "" then
+  local changed = changes(before_keys, keys_now)
+  print_findings(summary .. "; since " .. BASELINE .. ": " .. #changed .. " changed", changed)
+elseif GROUP then
+  print_findings(summary .. "; " .. count(groups) .. " groups", grouped(groups))
+else
+  print_findings(summary, shown)
+end
+fail_if_ocaml_refused("symptoms", parsed.refused)
+
+if SELF_TEST then
+  local held = want_mark_errors(paths, found_at, KINDS)
+  if keys_now[1] == keys_now[2] then push(held.wrong, "baseline: the plants' first two keys are one") end
+  local before = {"~ a sign since fixed"}
+  for k = 2, #keys_now do push(before, keys_now[k]) end
+  push(before, keys_now[2])
+  local diff = join(changes(before, keys_now), " / ")
+  local want_diff = "- " .. keys_now[2] .. " / - ~ a sign since fixed / + " .. keys_now[1]
+  if diff ~= want_diff then push(held.wrong, "baseline: [" .. diff .. "], want [" .. want_diff .. "]") end
+  for k = 1, #keys_now do
+    if find(keys_now[k], ":" .. key_lines[k] .. ":") ~= nil then push(held.wrong, "key holds its line number: " .. keys_now[k]) end
+  end
+  for g in keys(PLANT_GROUPS) do
+    if get(groups, g, 0) ~= PLANT_GROUPS[g] then push(held.wrong, "group " .. g .. ": " .. get(groups, g, 0) .. ", want " .. PLANT_GROUPS[g]) end
+  end
+  for key in keys(PLANT_TEXTS) do
+    local got = join(get(text_of, key, {}), " / ")
+    if got ~= PLANT_TEXTS[key] then push(held.wrong, key .. ": text [" .. got .. "], want [" .. PLANT_TEXTS[key] .. "]") end
+  end
+  for w in held.wrong do print("FAIL " .. w) end
+  if #held.wrong > 0 then fail("symptoms self_test: " .. #held.wrong .. " wrong") end
+  print("symptoms (OCaml) self_test: PASS (" .. #paths .. " plants, " .. held.marks .. " marked lines: each gives exactly its marks, no other line a finding, every kind fires, " .. count(PLANT_TEXTS) .. " texts, " .. count(PLANT_GROUPS) .. " groups and a baseline's changes exact, no key holding its line)")
+end
