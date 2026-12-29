@@ -1,7 +1,7 @@
 (* map_constructor_flow.shale's plant for type=location (in=flow.ml, since
    groups.ml declares a location too): each line that must give a finding
    ends with a mark naming them. spare, last, shares Fresh: a bare name in
-   the declaring file counts for the type asked about. ocaml-ast parses this; nothing builds it. *)
+   the declaring file counts for the type asked about. *)
 
 type location =
   | Register of int (* want: constructor, ambiguous *)

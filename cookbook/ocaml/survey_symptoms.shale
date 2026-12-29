@@ -21,7 +21,11 @@
 -- (`- `) and the new ones (`+ `), the question after a fix (read before
 -- `save=` writes, so one file can be both); and `group=1`, one line per
 -- group instead, most first: a file's value and its kind, and for a guard
--- arm what its match is over, the worklist of roots.
+-- arm what its match is over, the worklist of roots; `build=` the dune
+-- build folder whose .cmt files hold the files' types (`_build/default`,
+-- the repo's, by default: `dune build` first), and `ocaml_ast=` the
+-- ocaml-ast to read them with, a fresh build's to test it before
+-- installing (typed.shale).
 --
 -- Each sign is a line `path:line: kind: where: text`, sorted by path and
 -- line, `where` the top-level value (`Walk.step` inside `module Walk`)
@@ -37,8 +41,9 @@
 --   one only in its own file. The text is the call.
 -- - `guard_arm`: an arm whose body ends in one that always fails (through `let ... in`
 --   and `;`), at the guard's line; the text is the arm's pattern, then
---   ` <- ` and what the match is over, the states its type admits and the
---   code refuses. Its guard is no `guard` line of its own.
+--   ` <- ` and what the match is over, then ` : ` and its type, the
+--   typed tree's (`int option`, `exn` for a `try`): the states that type
+--   admits and the code refuses. Its guard is no `guard` line of its own.
 -- - `boundary`: a guard in a smart constructor, a value of a module sealed
 --   by a signature written out that gives it a type ending in one of that
 --   signature's abstract types (`type t`, `type 'k t`), with no total
@@ -52,8 +57,13 @@
 --   classification. A classification its type could make; the text is the
 --   arms that answer true.
 -- - `partial`: a stdlib function that raises on part of its input (List.hd,
---   List.map2 and the other twos, Option.get, Hashtbl.find, String.sub, ...),
---   named anywhere, applied or passed.
+--   List.map2 and the other twos, Option.get, Hashtbl.find, Map.find,
+--   String.sub, ...), named anywhere, applied or passed, known by where the
+--   typer says its name is declared (the stdlib's .mli and the function's
+--   name), so a functor's (`Slots.find` of a `Map.Make (Int)`), an opened
+--   module's and an alias's count, and a function of the files' own named
+--   `find` never does (one in a file the build names `list.mli`, at the
+--   project's root, would). The text is the name as written and that .mli.
 -- - `bare_field`: a constructor argument or record field typed `int`,
 --   `bool`, `string` or `option`, directly or in a tuple, where a closed
 --   type or a variant may belong; an `int` named like a module the files
@@ -67,11 +77,14 @@
 -- An empty match, `match n with _ -> .`, is a proof, not a sign, and a
 -- raise of the program's own exception is its meaning, not a guard.
 --
--- The tree has no types, so names are read as written: a helper is known
--- by its last part, and a constructor by its name. The lines come between
+-- Only `partial` and `guard_arm` read the types; the rest read the syntax
+-- tree, so names are read as written: a helper is known by its last part,
+-- and a constructor by its name. The lines come between
 -- two copies of the counts. `self_test=1` reads
--- `cookbook/ocaml/plants/survey_symptoms/`, each line ending `(* want: <kinds> *)`
--- giving exactly those findings, and a `quiet_*.ml` plant none.
+-- `cookbook/ocaml/plants/survey_symptoms/`, built by dune in a folder of
+-- the run's (typed.shale's `build_plants`), each line ending
+-- `(* want: <kinds> *)` giving exactly those findings, and a `quiet_*.ml`
+-- plant none; and typed.shale's own plants (`typed_self_test`).
 -- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"
@@ -79,24 +92,60 @@ const PATHS = SELF_TEST and "cookbook:ocaml/plants/survey_symptoms/*.ml" or arg(
 const SAVE = arg("save", "")
 const BASELINE = arg("baseline", "")
 const GROUP = arg("group", "") == "1"
+const PLANTS = "cookbook:ocaml/plants/survey_symptoms"
+const OCAML_AST_RUN = arg("ocaml_ast", "")
 use("cookbook:findings.shale")
 use("cookbook:ocaml/parsed.shale")
+use("cookbook:ocaml/typed.shale")
 
 const KINDS = {"guard", "guard_arm", "boundary", "bool_match", "partial", "bare_field", "int_key"}
-const PARTIAL = {["List.hd"] = true, ["List.tl"] = true, ["List.nth"] = true, ["List.assoc"] = true, ["List.find"] = true, ["List.combine"] = true, ["List.map2"] = true, ["List.rev_map2"] = true, ["List.iter2"] = true, ["List.fold_left2"] = true, ["List.fold_right2"] = true, ["List.for_all2"] = true, ["List.exists2"] = true, ["Array.map2"] = true, ["Array.iter2"] = true, ["Array.for_all2"] = true, ["Array.exists2"] = true, ["Option.get"] = true, ["Hashtbl.find"] = true, ["String.sub"] = true, ["String.index"] = true, ["String.rindex"] = true, int_of_string = true, float_of_string = true}
+-- The partial functions, by their module's .mli and their name, where the
+-- typer says each is declared; a module's Labels twin (`ListLabels`,
+-- `StdLabels.List`, `MoreLabels.Hashtbl`) declares its own.
+const PARTIAL_BY_MLI = {
+  ["list.mli"] = {"hd", "tl", "nth", "assoc", "find", "combine", "map2", "rev_map2", "iter2", "fold_left2", "fold_right2", "for_all2", "exists2"},
+  ["array.mli"] = {"map2", "iter2", "for_all2", "exists2"},
+  ["option.mli"] = {"get"},
+  ["hashtbl.mli"] = {"find"},
+  ["map.mli"] = {"find"},
+  ["string.mli"] = {"sub", "index", "rindex"},
+  ["stdlib.mli"] = {"int_of_string", "float_of_string"},
+}
+const LABELS_TWIN = {["list.mli"] = "listLabels.mli", ["array.mli"] = "arrayLabels.mli", ["string.mli"] = "stringLabels.mli", ["hashtbl.mli"] = "moreLabels.mli", ["map.mli"] = "moreLabels.mli"}
+
+-- PARTIAL_BY_MLI as `<.mli> <name>` keys, each Labels twin's too.
+function partial_keys()
+  local got = {}
+  for mli in keys(PARTIAL_BY_MLI) do
+    for name in PARTIAL_BY_MLI[mli] do
+      got[mli .. " " .. name] = true
+      if has_key(LABELS_TWIN, mli) then got[LABELS_TWIN[mli] .. " " .. name] = true end
+    end
+  end
+  return got
+end
+
+const PARTIAL = partial_keys()
 const PLAIN_CONSTRUCTORS = {Some = true, None = true, ["true"] = true, ["false"] = true, ["()"] = true, ["::"] = true, ["[]"] = true, Ok = true, Error = true}
 const BARE_TYPES = {int = true, bool = true, string = true, option = true}
 const INT_TABLE_MAKERS = {["Map.Make"] = true, ["Hashtbl.Make"] = true, ["Hashtbl.MakeSeeded"] = true}
 
 -- Each plant sign whose whole text the self-test holds, by `where kind`.
 const PLANT_TEXTS = {
-  ["lookup guard_arm"] = "None <- Hashtbl.find_opt tbl k",
-  ["execute guard_arm"] = "_ :: _ :: _ <- stack / [] <- stack",
-  ["pair guard_arm"] = "_, _ <- a, b",
+  ["lookup guard_arm"] = "None <- Hashtbl.find_opt tbl k : 'a option",
+  ["execute guard_arm"] = "_ :: _ :: _ <- stack : 'a list / [] <- stack : 'a list",
+  ["pair guard_arm"] = "_, _ <- a, b : Signs.shape * Signs.shape",
+  ["side guard_arm"] = "Circle _ | Dot <- function : Signs.shape",
+  ["labelled partial"] = "ListLabels.hd (listLabels.mli)",
+  ["more_labelled partial"] = "Hashtbl.find (moreLabels.mli)",
+  ["slot partial"] = "Slots.find (map.mli)",
+  ["opened partial"] = "hd (list.mli)",
+  ["aliased partial"] = "L.tl (list.mli)",
+  ["numeral partial"] = "int_of_string (stdlib.mli)",
   ["round bool_match"] = "true for Circle _",
   ["fed guard"] = "\"fed\" |> failwith",
   ["Small.make boundary"] = "invalid_arg \"negative\"",
-  ["Table.width guard_arm"] = "None <- List.assoc_opt \"width\" t",
+  ["Table.width guard_arm"] = "None <- List.assoc_opt \"width\" t : 'a option",
   ["request.label bare_field"] = "string option",
   ["Slots int_key"] = "Map.Make (Int)",
   ["registers.held int_key"] = "(int, shape) Hashtbl.t",
@@ -109,8 +158,8 @@ const PLANT_TEXTS = {
 
 -- Each plant group the self-test holds, with its count.
 const PLANT_GROUPS = {
-  ["cookbook:ocaml/plants/survey_symptoms/signs.ml execute <- stack: guard_arm"] = 2,
-  ["cookbook:ocaml/plants/survey_symptoms/signs.ml side <- function: guard_arm"] = 1,
+  ["cookbook:ocaml/plants/survey_symptoms/signs.ml execute <- stack : 'a list: guard_arm"] = 2,
+  ["cookbook:ocaml/plants/survey_symptoms/signs.ml side <- function : Signs.shape: guard_arm"] = 1,
 }
 
 -- Whether the pattern at `i` names a constructor of the program's own at its
@@ -309,8 +358,18 @@ function padded(n)
   return s
 end
 
--- The signs in one parsed file, each {line, kind, where, text}.
-function signs_of(f, helpers, modules)
+-- The partial function node `i` names, its `<.mli> <name>` key, or "".
+function partial_named(t, nodes, i)
+  local v = value_declared(t, nodes, i)
+  if v == nil then return "" end
+  local key = v.file .. " " .. last_part(v.path)
+  if has_key(PARTIAL, key) then return v.file end
+  return ""
+end
+
+-- The signs in one parsed file, each {line, kind, where, text}; `t` its
+-- types (typed.shale).
+function signs_of(f, helpers, modules, t)
   local nodes = f.nodes
   local source_lines = split(read(f.path), "\n")
   local in_signature = signature_nodes(nodes)
@@ -329,7 +388,13 @@ function signs_of(f, helpers, modules)
           local guard = tail_expr(nodes, arm.body)
           arm_guards["" .. guard] = true
           local kind = in_smart_constructor(nodes, i) and "boundary" or "guard_arm"
-          push(found, {line = nodes[guard].line, kind = kind, where = value_of(nodes, source_lines, i), text = source_of(source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, source_lines, i)})
+          local text = source_of(source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, source_lines, i)
+          if kind == "guard_arm" then
+            local over = pattern_type(t, nodes, arm.pattern)
+            if over == nil then fail("survey_symptoms: the typed tree holds no type for the arm's pattern at " .. f.path .. ":" .. nodes[arm.pattern].line .. ":" .. nodes[arm.pattern].column) end
+            text = text .. " : " .. over
+          end
+          push(found, {line = nodes[guard].line, kind = kind, where = value_of(nodes, source_lines, i), text = text})
         end
         local answer = arm.body > 0 and bool_answer(nodes, arm.body) or ""
         if answer == "" then answers = nil end
@@ -344,11 +409,12 @@ function signs_of(f, helpers, modules)
   end
   for i = 1, #nodes do
     local n = nodes[i]
+    local mli = n.kind == "Pexp_ident" and partial_named(t, nodes, i) or ""
     if (n.kind == "Pexp_assert" or n.kind == "Pexp_apply") and not has_key(arm_guards, "" .. i) and is_guard(nodes, i, helpers, f.path) then
       local kind = in_smart_constructor(nodes, i) and "boundary" or "guard"
       push(found, {line = n.line, kind = kind, where = value_of(nodes, source_lines, i), text = source_of(source_lines, n)})
-    elseif n.kind == "Pexp_ident" and has_key(PARTIAL, get(n, "name", "")) then
-      push(found, {line = n.line, kind = "partial", where = value_of(nodes, source_lines, i), text = n.name})
+    elseif mli ~= "" then
+      push(found, {line = n.line, kind = "partial", where = value_of(nodes, source_lines, i), text = n.name .. " (" .. mli .. ")"})
     elseif (n.kind == "constructor_declaration" or n.kind == "label_declaration") and not hidden(nodes, i) then
       for t in field_types(nodes, i) do
         if nodes[t].kind == "Ptyp_constr" and has_key(BARE_TYPES, get(nodes[t], "name", "")) then
@@ -416,6 +482,9 @@ end
 if PATHS == "" then fail("survey_symptoms: paths= names the files, comma-separated paths and globs") end
 const paths = ocaml_paths("survey_symptoms", PATHS)
 const parsed = parse_ocaml_files(paths)
+const parsed_paths = {}
+for f in parsed.files do push(parsed_paths, f.path) end
+const typed = SELF_TEST and ocaml_types(parsed_paths, {root = PLANTS, build = build_plants(PLANTS), program = OCAML_AST_RUN}) or ocaml_types(parsed_paths, {build = arg("build", ""), program = OCAML_AST_RUN})
 const helpers = guard_helpers(parsed.files)
 const modules = module_names(parsed.files)
 local shown = {}
@@ -427,7 +496,7 @@ const groups = {}
 const counts = {}
 for kind in KINDS do counts[kind] = 0 end
 for f in parsed.files do
-  for x in signs_of(f, helpers, modules) do
+  for x in signs_of(f, helpers, modules, typed[f.path]) do
     counts[x.kind] = counts[x.kind] + 1
     local text = x.text
     if #text > 160 then text = sub(text, 1, 157) .. "..." end
@@ -463,6 +532,7 @@ end
 fail_if_ocaml_refused("survey_symptoms", parsed.refused)
 
 if SELF_TEST then
+  typed_self_test(fresh_dir("scratch:", "typed_self_test"), OCAML_AST_RUN)
   local held = want_mark_errors(paths, found_at, KINDS)
   if keys_now[1] == keys_now[2] then push(held.wrong, "baseline: the plants' first two keys are one") end
   local before = {"~ a sign since fixed"}

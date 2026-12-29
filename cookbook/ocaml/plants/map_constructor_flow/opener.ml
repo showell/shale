@@ -1,7 +1,6 @@
 (* map_constructor_flow.shale's plant: a file that opens Groups and declares a
    Spilled of its own, so its bare Spilled is never Flow's, and names
-   Flow's location qualified. ocaml-ast
-   parses this; nothing builds it. *)
+   Flow's location qualified. *)
 
 open Groups
 

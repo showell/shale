@@ -7,7 +7,7 @@
    consumer), value (one query) and figure (two partial consumers that
    refuse nothing) stand for one. Also a location of its own, so flow.ml's needs
    in=, and a Spilled of its own, which this file's and opener.ml's bare
-   Spilled mean. ocaml-ast parses this; nothing builds it. *)
+   Spilled mean. *)
 
 type event = (* want: groups *)
   | Key of char (* want: constructor *)

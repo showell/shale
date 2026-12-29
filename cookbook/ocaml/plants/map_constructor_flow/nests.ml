@@ -1,6 +1,5 @@
 (* map_constructor_flow.shale's plant: Groups is opened only inside a module,
-   so the top level's bare Spilled is Flow's. ocaml-ast parses this;
-   nothing builds it. *)
+   so the top level's bare Spilled is Flow's, as its type says. *)
 
 module Local = struct
   open Groups
@@ -8,4 +7,4 @@ module Local = struct
   let one = 1
 end
 
-let spilled_here = Spilled 7
+let spilled_here : Flow.location = Spilled 7

@@ -1,7 +1,8 @@
 (* ocaml-ast prints an OCaml file's syntax tree, as OCaml's own parser
    (compiler-libs' Parse, the compiler's) sees it, one fact a line for a
    program: Shale's `ocaml_tree` reads it. The paths come on stdin, one a
-   line; the one argument is --flat. A path ending in .mli is read as an
+   line; the one argument is --flat. With --types it prints instead the
+   types a build's .cmt files hold (typed.ml's header has that format). A path ending in .mli is read as an
    interface, any other as an implementation.
 
    The format is roc-ast's --flat (FORMAT.md in github.com/showell/roc-ast),
@@ -48,18 +49,6 @@
 open Parsetree
 
 let flat_format = 1
-
-let escaped s =
-  let b = Buffer.create (String.length s) in
-  String.iter
-    (function
-      | '\\' -> Buffer.add_string b "\\\\"
-      | '\t' -> Buffer.add_string b "\\t"
-      | '\n' -> Buffer.add_string b "\\n"
-      | '\r' -> Buffer.add_string b "\\r"
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.contents b
 
 let rec ident = function
   | Longident.Lident s -> s
@@ -128,7 +117,7 @@ let module_type_kind = function
 
 type writer = { out : Buffer.t; mutable count : int; mutable parents : int list }
 
-let attr w at name value = Printf.bprintf w.out "a\t%d\t%s\t%s\n" at name (escaped value)
+let attr w at name value = Printf.bprintf w.out "a\t%d\t%s\t%s\n" at name (Escape.escaped value)
 
 let node w kind (loc : Location.t) =
   w.count <- w.count + 1;
@@ -274,6 +263,7 @@ let () =
       in
       each ();
       flush stdout
+  | [| _; "--types" |] -> Typed.run ()
   | _ ->
-      prerr_string "usage: ocaml-ast --flat < paths\n";
+      prerr_string "usage: ocaml-ast --flat < paths, or ocaml-ast --types < cmt-and-source pairs\n";
       exit 2

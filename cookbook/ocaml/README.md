@@ -7,7 +7,11 @@ script's header comment is its full documentation.
 Each reads OCaml's own syntax tree through `ocaml_tree(paths)`, Shale's
 builtin over ocaml-ast (`tools/ocaml_ast`, compiler-libs' parser), so only
 code counts: comments and strings are skipped. The tree has no types, so a
-name is read as written. Install ocaml-ast once, from the shale checkout:
+name is read as written, except where a recipe reads the types too: then
+it looks a node's type up in the typed tree that dune's .cmt files hold
+(`ocaml-ast --types`, through [typed.shale](typed.shale)), and runs from
+the root of a built dune project (`dune build` first; a .cmt built from
+other text than its source holds now stops the run). Install ocaml-ast once, from the shale checkout:
 
     shale tools/ocaml_ast/install.shale
 
@@ -33,8 +37,10 @@ findings.
 - [survey_symptoms.shale](survey_symptoms.shale): a census for a type audit, the signs
   that a type admits states its code refuses: runtime guards (guard helpers
   found to a fixpoint), arms whose body is a guard, fragile catch-all arms,
-  partial stdlib calls, and fields typed `int`, `bool`, `string` or
-  `option`. It fails only on a file ocaml-ast refuses.
+  partial stdlib calls (known by where the typer says they are declared),
+  and fields typed `int`, `bool`, `string` or `option`, each guard arm with
+  the type it is over. It reads the types, and fails only on a file
+  ocaml-ast refuses or a build it can't read.
 
 - [map_constructor_flow.shale](map_constructor_flow.shale): for one variant type,
   how the program makes and takes its constructors: each constructor's
@@ -42,7 +48,8 @@ findings.
   `-> None` arms) and guards, the narrower types consumers carve out by
   refusing the rest, a split into types that refuse each other, and the
   constructors never built or never matched. `type=all` ranks every
-  variant type by its guard arms: the audit's worklist.
+  variant type by its guard arms, the audit's worklist, and counts by type
+  the guard arms no type's flow counts, reading the types.
 
 ## Renames
 
@@ -56,8 +63,10 @@ findings.
 ## Plants
 
 Each recipe's plants are in `plants/<recipe>/`: small `.ml` files that
-ocaml-ast parses and nothing builds. A line that must give a finding ends
-with a mark:
+ocaml-ast parses. A recipe that reads the types builds its plants with dune
+(typed.shale's `build_plants`, as one library) in a folder of its run's,
+so they must type-check; the others' plants nothing builds. A line
+that must give a finding ends with a mark:
 
     | Print _ -> 1 (* want: arm bare *)
 
@@ -75,5 +84,10 @@ whoever changes a recipe runs its `self_test=1`.
   is in, the self-test's reading of the want marks, and the guards: what
   always fails at run time, the program's guard helpers, a match's arms
   and what a match is over.
+- [typed.shale](typed.shale): the types, joined to the tree's nodes by
+  span and kind: an expression's and a pattern's type, a pattern's type's
+  canonical path, and the declaration of the value a name resolves to,
+  each a .cmt's, never a guess; and a plant folder built by dune. Its own plants
+  (`typed_self_test`) run in survey_symptoms.shale's `self_test=1`.
 - The recipes print with [findings.shale](../findings.shale)'s
   `print_findings`, which the whole cookbook shares.

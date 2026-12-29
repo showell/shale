@@ -1,0 +1,355 @@
+-- What the OCaml recipes read of the types: the typed tree that dune's
+-- .cmt files hold, through `ocaml-ast --types` (tools/ocaml_ast/typed.ml,
+-- whose header says what each fact is and how a type prints), so a recipe
+-- looks a node's type up by its span instead of guessing it from names.
+-- parsed.shale reads the syntax tree; this joins the types to its nodes.
+--
+--   use("cookbook:ocaml/typed.shale")
+--   local typed = ocaml_types(paths, {})          by path, as ocaml_paths gave
+--   expr_type(typed[path], nodes, i)               "int option", or nil
+--   pattern_type(typed[path], nodes, i)            "Lower.local", or nil
+--   pattern_head(typed[path], nodes, i)            "option", or nil
+--   value_declared(typed[path], nodes, i)          {path, file, line}, or nil
+--   typed[path].unit                               the unit's name, "Lower"
+--   local build = build_plants(dir)                a plant folder built by dune
+--
+-- `ocaml_types(paths, {root, build, program})`: `root` is the folder the
+-- build mirrors (`.`, a dune project's root, by default) and `build` its
+-- build folder (`root`'s `_build/default` by default); `program` is the
+-- ocaml-ast to run, the installed one by default (a fresh build's, to test
+-- it before installing). A source's .cmt is where dune puts it: under
+-- `build`, in the source's folder, `.<lib>.objs/byte/` or
+-- `.<exe>.eobjs/byte/`, named for the source's module (`lower.cmt`,
+-- `driver__Lower.cmt`, `dune__exe__Playground.cmt`). No .cmt, or two,
+-- stops the run, and so do a .cmt ocaml-ast refuses as stale (`dune
+-- build` first) and two files of one unit (`units_apart`).
+--
+-- The lookups give the typed tree's own answer, never a guess. A value's
+-- declaration is where the typer resolved its name, its file as the build
+-- names it (`compiler_layers/lower/lower.ml`, or a stdlib .mli):
+-- `Slots.find` of a `Map.Make (Int)` is `{path = "Slots.find", file =
+-- "map.mli", line = 282}` however the file spells it. A pattern's head is
+-- its type's head constructor's canonical path. nil means the typed tree
+-- holds no node at that span: a tuple of a constructor's arguments (`C (a,
+-- b)`), no value of its own; a for loop's index, no pattern; `@@` and
+-- `|>`, which the typer applies away; and some `fun` nodes of a
+-- function's parameters. A type constraint or coercion, `(e : t)`, `(e :>
+-- t)` or `(p : t)`, is read through to what it holds. Where several
+-- typed nodes share a span (the typer's wrappers around a node as written:
+-- `apply opt` eta-expands `opt` to drop its optional parameter), the one
+-- of the parse node's own kind is read (the `ident`), else the outermost.
+
+const OCAML_AST = "tools:ocaml-ast/bin/ocaml-ast"
+const TYPES_HEADER = "ocaml-ast types 1 "
+
+-- The dune that builds OCaml here, `{dune, env}`: under the `opam` mount,
+-- the switch's, finding its OCaml on PATH; otherwise the `dune` on PATH.
+function ocaml_dune()
+  if attempt(real, "opam:bin").ok and exists("opam:bin/dune") then
+    return {dune = real("opam:bin/dune"), env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}}
+  end
+  return {dune = "dune", env = {}}
+end
+
+-- `source`'s path below `root`, or a stop: the build mirrors only that.
+function below_root(root, source)
+  if root == "." or root == "" then return source end
+  if not starts_with(source, root .. "/") then fail("typed: " .. source .. " is not below the root " .. root .. ", the folder the build mirrors") end
+  return sub(source, #root + 2)
+end
+
+-- The .cmt dune wrote for `source` (the rule above), or a stop.
+function ocaml_cmt(root, build, source)
+  if not ends_with(source, ".ml") then fail("typed: " .. source .. " is no .ml file, and only an implementation has a typed tree here") end
+  local rel = below_root(root, source)
+  local stem = sub(basename(rel), 1, #basename(rel) - 3)
+  local module = upper(sub(stem, 1, 1)) .. sub(stem, 2)
+  local dir = build
+  if dirname(rel) ~= "." and dirname(rel) ~= "" then dir = build .. "/" .. dirname(rel) end
+  if not is_dir(dir) then fail("typed: no build folder " .. dir .. " for " .. source .. ": build it first (dune build)") end
+  local found = {}
+  for w in walk_all(dir, {depth = 3}) do
+    local name = basename(w.path)
+    local objs = basename(dirname(dirname(w.path)))
+    local placed = basename(dirname(w.path)) == "byte" and starts_with(objs, ".") and (ends_with(objs, ".objs") or ends_with(objs, ".eobjs"))
+    if w.kind == "file" and placed and (name == stem .. ".cmt" or ends_with(name, "__" .. module .. ".cmt")) then push(found, w.path) end
+  end
+  if #found == 0 then fail("typed: no .cmt for " .. source .. " under " .. dir .. ": build it first (dune build)") end
+  if #found > 1 then fail("typed: " .. #found .. " .cmt files could be " .. source .. "'s: " .. join(found, ", ")) end
+  return found[1]
+end
+
+-- A value ocaml-ast escaped, as written.
+function unescaped(v)
+  if find(v, "\\") == nil then return v end
+  local out = {}
+  local i = 1
+  while i <= #v do
+    local ch = sub(v, i, i)
+    if ch == "\\" and i < #v then
+      local nx = sub(v, i + 1, i + 1)
+      if nx == "t" then push(out, "\t") elseif nx == "n" then push(out, "\n") elseif nx == "r" then push(out, "\r") else push(out, nx) end
+      i = i + 2
+    else
+      push(out, ch)
+      i = i + 1
+    end
+  end
+  return join(out, "")
+end
+
+-- At its span in `facts`, the fact `f` (an e or p line) holds `value`:
+-- the first at the span (the outermost: a node comes before its children)
+-- and the first of each typed kind.
+function keep_fact(facts, f, value)
+  local key = f[3] .. ":" .. f[4] .. ":" .. f[5] .. ":" .. f[6]
+  if not has_key(facts, key) then facts[key] = {first = value, kinds = {}} end
+  if not has_key(facts[key].kinds, f[2]) then facts[key].kinds[f[2]] = value end
+  return nil
+end
+
+-- Each of `paths` by its path: {unit, exprs, pats, values}, the facts by
+-- span (`keep_fact`; a value's, the first).
+function ocaml_types(paths, opts)
+  local root = get(opts, "root", ".")
+  local build = get(opts, "build", "")
+  if build == "" then build = root == "." and "_build/default" or (root .. "/_build/default") end
+  local program = get(opts, "program", "")
+  if program == "" then program = real(OCAML_AST) end
+  local pairs = {}
+  local by_real = {}
+  for p in paths do
+    push(pairs, real(ocaml_cmt(root, build, p)) .. "\t" .. real(p) .. "\t" .. real(build))
+    by_real[real(p)] = p
+  end
+  local r = run({program, "--types"}, {timeout_ms = 300000, whole = 256000000, stdin = join(pairs, "\n") .. "\n", want = "nonzero: typed: ocaml-ast --types, the typed trees of the .cmt files, or its refusal of one, said by the caller"})
+  if r.code ~= 0 then fail("typed: ocaml-ast --types refused a .cmt (exit " .. r.code .. "): " .. trim(sub(r.out, max(1, #r.out - 600)))) end
+  local typed = {}
+  local cur = nil
+  local n = 0
+  for l in lines(r.out) do
+    n = n + 1
+    if n == 1 then
+      if not starts_with(l, TYPES_HEADER) then fail("typed: " .. program .. " --types gave \"" .. sub(l, 1, 80) .. "\", not `" .. TYPES_HEADER .. "...`: an older ocaml-ast; `shale tools/ocaml_ast/install.shale` from Shale's checkout installs the one this reads") end
+    elseif starts_with(l, "== ") then
+      local src = unescaped(sub(l, 4))
+      if not has_key(by_real, src) then fail("typed: ocaml-ast --types gave the source " .. src .. ", which was not asked for") end
+      cur = {unit = "", exprs = {}, pats = {}, values = {}}
+      typed[by_real[src]] = cur
+    elseif cur == nil then
+      fail("typed: ocaml-ast --types line " .. n .. " comes before any source: " .. sub(l, 1, 80))
+    else
+      local f = split(l, "\t")
+      local key = #f >= 5 and (f[2] .. ":" .. f[3] .. ":" .. f[4] .. ":" .. f[5]) or ""
+      if f[1] == "e" or f[1] == "p" then key = #f >= 6 and (f[3] .. ":" .. f[4] .. ":" .. f[5] .. ":" .. f[6]) or "" end
+      if #f == 2 and f[1] == "u" then
+        cur.unit = unescaped(f[2])
+      elseif #f == 7 and f[1] == "e" then
+        keep_fact(cur.exprs, f, unescaped(f[7]))
+      elseif #f == 8 and f[1] == "p" then
+        keep_fact(cur.pats, f, {type = unescaped(f[7]), head = unescaped(f[8])})
+      elseif #f == 8 and f[1] == "v" then
+        if not has_key(cur.values, key) then cur.values[key] = {path = unescaped(f[6]), file = unescaped(f[7]), line = parse_int(f[8])} end
+      else
+        fail("typed: ocaml-ast --types line " .. n .. " is no fact this reads: " .. sub(l, 1, 80))
+      end
+    end
+  end
+  for p in paths do
+    if not has_key(typed, p) then fail("typed: ocaml-ast --types gave no typed tree for " .. p) end
+  end
+  units_apart(typed)
+  return typed
+end
+
+-- A stop when two of the files are one unit (two executables' `main.ml`,
+-- two unwrapped libraries' `util.ml`): canonical paths, the unit's name
+-- first, can't tell their types apart.
+function units_apart(typed)
+  local seen = {}
+  for p in sort(keys(typed)) do
+    local u = typed[p].unit
+    if has_key(seen, u) then fail("typed: " .. seen[u] .. " and " .. p .. " are both the unit " .. u .. ", so their types' canonical paths are one; read them apart") end
+    seen[u] = p
+  end
+  return nil
+end
+
+function span_key(n)
+  return n.line .. ":" .. n.column .. ":" .. n.end_line .. ":" .. n.end_column
+end
+
+const EXPR_THROUGH = {Pexp_constraint = true, Pexp_coerce = true}
+const PATTERN_THROUGH = {Ppat_constraint = true}
+
+-- The typed kind a parse node's kind is (`Pexp_ident` is `ident`, both
+-- `Pexp_fun` and `Pexp_function` are `function`).
+function typed_kind(kind)
+  local k = sub(kind, 6)
+  if k == "fun" then return "function" end
+  return k
+end
+
+-- The fact at node `i`'s span in `facts`, read through the kinds in
+-- `through` to the node each holds: the fact of the node's own typed kind
+-- there, else the outermost; or nil.
+function fact_at(facts, nodes, i, through)
+  local j = i
+  while true do
+    local key = span_key(nodes[j])
+    if has_key(facts, key) then
+      local at = facts[key]
+      if has_key(at, "kinds") then return get(at.kinds, typed_kind(nodes[j].kind), at.first) end
+      return at
+    end
+    if not has_key(through, nodes[j].kind) or #nodes[j].kids == 0 then return nil end
+    j = nodes[j].kids[1]
+  end
+end
+
+function expr_type(t, nodes, i)
+  return fact_at(t.exprs, nodes, i, EXPR_THROUGH)
+end
+
+function pattern_type(t, nodes, i)
+  local p = fact_at(t.pats, nodes, i, PATTERN_THROUGH)
+  return p ~= nil and p.type or nil
+end
+
+function pattern_head(t, nodes, i)
+  local p = fact_at(t.pats, nodes, i, PATTERN_THROUGH)
+  return p ~= nil and p.head or nil
+end
+
+function value_declared(t, nodes, i)
+  return fact_at(t.values, nodes, i, EXPR_THROUGH)
+end
+
+-- The plant folder `dir`'s .ml and .mli files built by dune as one
+-- library, in a folder of this run's, given back as its `build` (with
+-- `root = dir`, ocaml_types reads the plants where they are: each .cmt's
+-- source is the same text). A plant that doesn't type-check stops the
+-- run, with dune's words.
+function build_plants(dir)
+  local built_in = fresh_dir("scratch:", "ocaml_plants")
+  for p in glob(dir .. "/*.ml") do create(built_in .. "/" .. basename(p), read(p)) end
+  for p in glob(dir .. "/*.mli") do create(built_in .. "/" .. basename(p), read(p)) end
+  create(built_in .. "/dune-project", "(lang dune 3.0)\n")
+  create(built_in .. "/dune", "(library\n (name plants)\n (wrapped false)\n (flags (:standard -w -a)))\n")
+  local d = ocaml_dune()
+  local r = run({d.dune, "build", "--root", real(built_in), "@check"}, {timeout_ms = 300000, tail = 60, env = d.env, want = "nonzero: typed: dune, building the plants' typed trees, its failure said by the caller"})
+  if r.code ~= 0 then fail("typed: the plants in " .. dir .. " don't build (dune exited " .. r.code .. "): " .. trim(r.out)) end
+  return built_in .. "/_build/default"
+end
+
+-- One of typed_self_test's checks: `got` is `expected`, `what` seen.
+function want_typed(seen, wrong, what, got, expected)
+  seen[what] = true
+  if got ~= expected then push(wrong, what .. ": " .. json_write(got) .. ", want " .. json_write(expected)) end
+  return nil
+end
+
+const TYPED_PLANT = [==[type t = Pair of int * int
+let held = Some 1
+let got = match (held : int option) with Some v -> Pair (v, v) | None -> Pair (0, 0)
+let left = match got with Pair (a, _) -> a
+let first (l : Int64.t list) = match l with x :: _ -> x | [] -> 0L
+let piped = held |> Option.is_some
+let widened = (held :> int option)
+let opt ?(x = 0) y = x + y
+let apply (f : int -> int) = f 1
+let applied = apply opt
+let either l = match List.hd l with 0 | exception Failure _ -> 1 | v -> v
+let unboxed (Pair (a, b) : t) = a + b
+]==]
+
+-- The reader's plants, built in `dir` (made here): a type and a value's
+-- declaration by span, through a constraint and a coercion, on an
+-- expression and a pattern; a pattern's head, a builtin's and the unit's
+-- own; an abbreviation expanded; nil at a constructor's argument tuple and
+-- at `|>`; a name the typer eta-expands, read as written; an arm mixing a
+-- value and an exception; and the stops: a source changed since its build,
+-- and an interface, a .cmt typed against a .cmi changed since, two files
+-- of one unit, an ocaml-ast that prints no
+-- --types header, and no build. `program` as ocaml_types takes it.
+function typed_self_test(dir, program)
+  local wrong = {}
+  local src = dir .. "/plant.ml"
+  local user = dir .. "/user.ml"
+  create(src, TYPED_PLANT)
+  create(user, "let use (x : Plant.t) = match x with Plant.Pair (a, _) -> a\n")
+  local build = build_plants(dir)
+  local typed = ocaml_types({src, user}, {root = dir, build = build, program = program})
+  local t = typed[src]
+  local nodes = ocaml_tree({src})[1].nodes
+  if t.unit ~= "Plant" then push(wrong, "the unit is Plant: " .. json_write(t.unit)) end
+  local seen = {}
+  for i = 1, #nodes do
+    local n = nodes[i]
+    local name = get(n, "name", "")
+    if n.kind == "Pexp_constraint" and n.line == 3 then
+      want_typed(seen, wrong, "(held : int option) read through", expr_type(t, nodes, i), "int option")
+      local v = value_declared(t, nodes, i)
+      want_typed(seen, wrong, "held declared at plant.ml:2", v ~= nil and (v.path .. " " .. v.file .. ":" .. v.line) or nil, "held plant.ml:2")
+    elseif n.kind == "Ppat_construct" and name == "Some" then
+      want_typed(seen, wrong, "Some v's type", pattern_type(t, nodes, i), "int option")
+      want_typed(seen, wrong, "Some v's head, a builtin's", pattern_head(t, nodes, i), "option")
+    elseif n.kind == "Ppat_construct" and name == "Pair" and n.line == 4 then
+      want_typed(seen, wrong, "Pair's head, the unit's own", pattern_head(t, nodes, i), "Plant.t")
+    elseif n.kind == "Ppat_construct" and name == "[]" and n.line == 5 then
+      want_typed(seen, wrong, "Int64.t list expanded", pattern_type(t, nodes, i), "int64 list")
+    elseif n.kind == "Pexp_tuple" and n.line == 3 then
+      want_typed(seen, wrong, "a constructor's argument tuple", expr_type(t, nodes, i), nil)
+    elseif n.kind == "Pexp_ident" and name == "|>" then
+      want_typed(seen, wrong, "|>, applied away", value_declared(t, nodes, i), nil)
+    elseif n.kind == "Pexp_coerce" and n.line == 7 then
+      want_typed(seen, wrong, "(held :> int option) read through", expr_type(t, nodes, i), "int option")
+    elseif n.kind == "Pexp_ident" and name == "opt" and n.line == 10 then
+      want_typed(seen, wrong, "opt as written, not eta-expanded", expr_type(t, nodes, i), "?x:int -> int -> int")
+    elseif n.kind == "Ppat_or" and n.line == 11 then
+      want_typed(seen, wrong, "an arm of a value and an exception", pattern_type(t, nodes, i), "int")
+    elseif n.kind == "Ppat_constraint" and n.line == 12 then
+      want_typed(seen, wrong, "(Pair (a, b) : t) read through", pattern_type(t, nodes, i), "Plant.t")
+    end
+  end
+  for k in {"(held : int option) read through", "Some v's head, a builtin's", "Pair's head, the unit's own", "Int64.t list expanded", "a constructor's argument tuple", "|>, applied away", "(held :> int option) read through", "opt as written, not eta-expanded", "an arm of a value and an exception", "(Pair (a, b) : t) read through"} do
+    if not has_key(seen, k) then push(wrong, "the plant has no node for " .. k) end
+  end
+  -- A .cmi changed since: user.ml's .cmt from this build, read against
+  -- the next build's plant.cmi, whose type t has another constructor.
+  local old_user_cmt = ocaml_cmt(dir, build, user)
+  local kept = fresh_dir("scratch:", "typed_old_cmt") .. "/user.cmt"
+  copy(old_user_cmt, kept)
+  replace(src, "type t = Pair of int * int | Lone\n" .. sub(TYPED_PLANT, #"type t = Pair of int * int\n" + 1))
+  local next = build_plants(dir)
+  local new_user_cmt = ocaml_cmt(dir, next, user)
+  remove(new_user_cmt)
+  copy(kept, new_user_cmt)
+  local changed = attempt(ocaml_types, {user}, {root = dir, build = next, program = program})
+  if changed.ok or not contains(changed.error, "was typed against another") then push(wrong, "a .cmi changed since should stop: " .. json_write(changed)) end
+  local sealed = dir .. "/sealed.ml"
+  local iface = dir .. "/sealed.mli"
+  create(sealed, "let n = 1\n")
+  create(iface, "val n : int\n")
+  local with_iface = build_plants(dir)
+  if not attempt(ocaml_types, {sealed}, {root = dir, build = with_iface, program = program}).ok then push(wrong, "a sealed source just built should read") end
+  append(iface, "val m : int\n")
+  local stale_iface = attempt(ocaml_types, {sealed}, {root = dir, build = with_iface, program = program})
+  if stale_iface.ok or not contains(stale_iface.error, "sealed.mli holds now") then push(wrong, "an interface changed since its build should stop: " .. json_write(stale_iface)) end
+  remove(iface)
+  remove(sealed)
+  local clash = attempt(units_apart, {["a/util.ml"] = {unit = "Util"}, ["b/util.ml"] = {unit = "Util"}})
+  if clash.ok or not contains(clash.error, "are both the unit Util") then push(wrong, "two files of one unit should stop: " .. json_write(clash)) end
+  append(src, "let later = 2\n")
+  local stale = attempt(ocaml_types, {src}, {root = dir, build = next, program = program})
+  if stale.ok or not contains(stale.error, "other text than the source holds now") then push(wrong, "a source changed since its build should stop: " .. json_write(stale)) end
+  local echo = attempt(ocaml_types, {user}, {root = dir, build = build, program = "/bin/echo"})
+  if echo.ok or not contains(echo.error, "an older ocaml-ast") then push(wrong, "a program with no --types header should stop: " .. json_write(echo)) end
+  remove_tree(build)
+  local gone = attempt(ocaml_types, {user}, {root = dir, build = build, program = program})
+  if gone.ok or not contains(gone.error, "build it first") then push(wrong, "no build should stop: " .. json_write(gone)) end
+  for w in wrong do print("FAIL typed: " .. w) end
+  if #wrong > 0 then fail("typed_self_test: " .. #wrong .. " wrong") end
+  print("typed_self_test: PASS (types and a declaration by span, through a constraint and a coercion; heads, a builtin's and the unit's own; Int64.t list expanded; nil at an argument tuple and |>; a name as written; an arm of a value and an exception; a stale source and interface, a changed .cmi, two files of one unit, an old ocaml-ast and no build each stop)")
+  return nil
+end

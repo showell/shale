@@ -1,5 +1,4 @@
-(* survey_symptoms.shale's quiet plant: nothing here is a sign. ocaml-ast parses
-   this; nothing builds it. *)
+(* survey_symptoms.shale's quiet plant: nothing here is a sign. *)
 
 type nothing = |
 
@@ -48,3 +47,15 @@ let text = "invalid_arg \"x\" List.hd"
 let found tbl k = Hashtbl.find_opt tbl k
 
 let failing = invalid_arg
+
+module Mine = struct
+  module List = struct
+    let hd _ = 0
+  end
+
+  let first l = List.hd l
+end
+
+let find x = x
+
+let found = find 1

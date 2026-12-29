@@ -2,19 +2,15 @@
 -- ~/tools/ocaml-ast/bin/ocaml-ast under the `tools` mount. ocaml-ast is
 -- OCaml's own parser (compiler-libs' Parse, the compiler's, nothing else), so
 -- the build needs only dune and the OCaml whose code it will read: the tree
--- is that OCaml's, and its header names the version. Under the `opam`
--- mount, the switch's dune; otherwise the `dune` on PATH. Run from Shale's
--- checkout:
+-- is that OCaml's, and its header names the version. The dune is
+-- typed.shale's `ocaml_dune`: under the `opam` mount, the switch's;
+-- otherwise the `dune` on PATH. Run from Shale's checkout:
 --   shale tools/ocaml_ast/install.shale
 
-local exe = "tools:ocaml-ast/bin/ocaml-ast"
-local dune = "dune"
-local env = {}
-if attempt(real, "opam:bin").ok and exists("opam:bin/dune") then
-  dune = real("opam:bin/dune")
-  env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}
-end
-local built = run({dune, "build", "--root", ".", "./main.exe"}, {timeout_ms = 300000, tail = 20, cwd = "tools/ocaml_ast", env = env, want = "ocaml-ast: the opam switch's dune, which finds the OCaml it builds with on PATH"})
+use("cookbook:ocaml/typed.shale")
+local exe = OCAML_AST
+local d = ocaml_dune()
+local built = run({d.dune, "build", "--root", ".", "./main.exe"}, {timeout_ms = 300000, tail = 20, cwd = "tools/ocaml_ast", env = d.env, want = "ocaml-ast: the opam switch's dune, which finds the OCaml it builds with on PATH"})
 print(built.out)
 if built.ended ~= "exit" or built.code ~= 0 then fail("ocaml-ast: the build " .. (built.ended == "exit" and ("exited " .. built.code) or built.ended) .. "; nothing installed (its last lines are above)") end
 -- The tools mount is read-only to Shale, so `install -D` makes the folders.

@@ -1,5 +1,5 @@
 (* survey_symptoms.shale's plants: each line that must give a finding ends with a
-   mark naming its kinds. ocaml-ast parses these; nothing builds them. *)
+   mark naming its kinds. *)
 
 type shape = Circle of float | Square of float | Dot
 
@@ -76,7 +76,7 @@ let first l = List.hd l (* want: partial *)
 
 let sums xs ys = List.map2 ( + ) xs ys (* want: partial *)
 
-let gets = List.map Option.get (* want: partial *)
+let gets l = List.map Option.get l (* want: partial *)
 
 let cut s = String.sub s 0 4 (* want: partial *)
 
@@ -110,6 +110,22 @@ type step =
   | Halt
 
 module Slots = Map.Make (Int) (* want: int_key *)
+
+let slot k m = Slots.find k m (* want: partial *)
+
+let slot_or k m = Slots.find_opt k m
+
+let opened l = let open List in hd l (* want: partial *)
+
+module L = List
+
+let aliased l = L.tl l (* want: partial *)
+
+let numeral s = int_of_string s (* want: partial *)
+
+let labelled l = ListLabels.hd l (* want: partial *)
+
+let more_labelled t k = let open MoreLabels in Hashtbl.find t k (* want: partial *)
 
 type registers = { held : (int, shape) Hashtbl.t } (* want: int_key *)
 

@@ -16,7 +16,10 @@
 -- The arguments: `paths=` the files, comma-separated paths and globs (a
 -- glob with `*` goes on stdin with `--args-stdin`); `type=` the type's
 -- name as declared, or `all`; `in=` the file that declares it, when
--- several do.
+-- several do; and for `type=all`, which reads the types, `build=` the dune
+-- build folder whose .cmt files hold them (`_build/default`, the repo's,
+-- by default: `dune build` first) and `ocaml_ast=` the ocaml-ast to read
+-- them with, a fresh build's to test it before installing (typed.shale).
 --
 -- What a site is:
 -- - built: an expression naming the constructor; compared, when it stands
@@ -72,18 +75,25 @@
 --   path:line: T: 3 guard arms, split, 2 refined, 1 never built, 1 never matched (1 only compared), 2 queries
 -- (`split` when it stands for more than one, `refined` the narrower types
 -- carved out; queries are the consumers that pass), most guard arms first,
--- then a split, then most refined, never built, never matched and queries. Its counts line says how
--- many types have no sign, and how many guard arms are over types the files
--- don't declare (an option's, a list's), which only the census sees. The lines come between two copies of the counts. `self_test=1`
--- reads `cookbook/ocaml/plants/map_constructor_flow/`, each line ending
+-- then a split, then most refined, never built, never matched and
+-- queries. Its counts line says how many types have no sign, and how many
+-- guard arms no type's flow counts, by the type each is over (`20 int64
+-- list, 2 Lower.local option`): those whose pattern holds no constructor of a
+-- type the files declare, by the typed tree (a `None` over an option, a
+-- list's `[]`, a wildcard), which only the census sees. The lines come
+-- between two copies of the counts. `self_test=1` reads
+-- `cookbook/ocaml/plants/map_constructor_flow/`, built by dune in a
+-- folder of the run's (typed.shale's `build_plants`), each line ending
 -- `(* want: <tags> *)` giving exactly those findings, and holds the plants'
 -- constructor, consumer and group texts and the ranking exactly.
 -- budget: steps=800000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"
 const PLANTS = "cookbook:ocaml/plants/map_constructor_flow/"
+const PLANT_ROOT = "cookbook:ocaml/plants/map_constructor_flow"
 use("cookbook:findings.shale")
 use("cookbook:ocaml/parsed.shale")
+use("cookbook:ocaml/typed.shale")
 
 const CHECKS = {"constructor", "guard_site", "never_built", "never_matched", "ambiguous", "groups", "refines"}
 const COMPARISONS = {["="] = true, ["<>"] = true, ["=="] = true, ["!="] = true, ["List.mem"] = true, ["List.memq"] = true}
@@ -116,7 +126,7 @@ const PLANT_CONSUMERS = {
 }
 const PLANT_GROUPS = {event = "{Key Click} {Tick Frame} {Quit}", signal = "", figure = "", slot = ""}
 const PLANT_AMBIGUOUS = {["location.Spilled"] = "groups.ml, opener.ml"}
-const PLANT_RANKING = "location: 7 guard arms, 1 never built, 1 never matched (1 only compared), 1 queries / event: 3 guard arms, split, 0 never built, 0 never matched, 0 queries / slot: 2 guard arms, 1 refined, 0 never built, 0 never matched, 0 queries / spare: 1 guard arms, 0 never built, 0 never matched, 0 queries / held: 0 guard arms, 0 never built, 1 never matched, 0 queries / quiet 4 / outside 1"
+const PLANT_RANKING = "location: 7 guard arms, 1 never built, 1 never matched (1 only compared), 1 queries / event: 3 guard arms, split, 0 never built, 0 never matched, 0 queries / slot: 2 guard arms, 1 refined, 0 never built, 0 never matched, 0 queries / kind: 1 guard arms, 1 refined, 1 never built, 0 never matched, 0 queries / spare: 1 guard arms, 0 never built, 0 never matched, 0 queries / held: 0 guard arms, 0 never built, 1 never matched, 0 queries / quiet 4 / outside 3 (1 'a list, 1 'a option, 1 Outside.one)"
 
 function stem_of(path)
   local base = basename(path)
@@ -347,7 +357,7 @@ function index_files(files)
             if nodes[k].kind == "Ppat_construct" then named[last_part(get(nodes[k], "name", ""))] = true end
           end
           for name in keys(named) do push_at(arms, name, {match = i, arm = arm}) end
-          push(all_arms, {arm = arm, names = named})
+          push(all_arms, {arm = arm})
           if arm.when > 0 then
             for k = arm.when, subtree_end(nodes, arm.when) - 1 do in_when["" .. k] = true end
           end
@@ -661,19 +671,55 @@ function flow(ctx, decl)
   return {lines = lines_out, found_at = found_at, texts = texts, consumer_texts = consumer_texts, groups_text = groups_text, rank = rank, at = path .. ":" .. decl.file.nodes[decl.node].line, summary = summary, sort_key = padded(9999999 - scanned.guard_arms) .. (#groups > 0 and "0" or "1") .. padded(9999999 - #refined) .. padded(9999999 - never_built) .. padded(9999999 - never_matched) .. padded(9999999 - queries), signs = signs}
 end
 
+-- A declaration's canonical path, as the typed tree `typed` names its
+-- type from any file: its unit's name, the modules around it, its name
+-- (`Lower.local`, `Flow.Inner.location`).
+function declaration_path(typed, d)
+  local parts = {d.name}
+  local p = d.file.nodes[d.node].parent
+  while p > 0 do
+    if d.file.nodes[p].kind == "module_binding" then push(parts, get(d.file.nodes[p], "name", "_")) end
+    p = d.file.nodes[p].parent
+  end
+  push(parts, typed[d.file.path].unit)
+  local got = {}
+  for k = #parts, 1, -1 do push(got, parts[k]) end
+  return join(got, ".")
+end
+
+-- Whether no type's flow counts the arm whose pattern is at `i`: no
+-- constructor in the pattern, at any depth (`Some (Bound_var _)`, a
+-- tuple's parts), is of a type the ranking maps (`mapped`, by canonical
+-- path), by `t`'s heads.
+function is_outside(t, nodes, i, mapped, path)
+  for k = i, subtree_end(nodes, i) - 1 do
+    if nodes[k].kind == "Ppat_construct" then
+      local head = pattern_head(t, nodes, k)
+      if head == nil then fail("map_constructor_flow: the typed tree holds no type for the constructor pattern at " .. path .. ":" .. nodes[k].line .. ":" .. nodes[k].column) end
+      if has_key(mapped, head) then return false end
+    end
+  end
+  return true
+end
+
 -- Every variant type of two or more constructors with a sign, ranked:
--- {lines, ranks, quiet, outside}. Most guard arms first, then a split, then
--- most never built, never matched and queries, then by place; `quiet` the
--- types with no sign; `outside` the guard arms whose pattern names no
--- constructor of a type the files declare (an option's, a list's), which
--- only the census (survey_symptoms.shale) sees.
-function ranking(ctx)
+-- {lines, ranks, quiet, outside, outside_types}. Most guard arms first, then
+-- a split, then most never built, never matched and queries, then by place;
+-- `quiet` the types with no sign; `outside` the guard arms no type's flow
+-- counts, as the typed tree `typed` (typed.shale) says: no constructor in
+-- the pattern is of a variant type of two or more constructors the files
+-- declare (`None` over an option, a list's `[]`, a wildcard, a
+-- one-constructor type's), which only the census (survey_symptoms.shale)
+-- sees (an arm over a mapped type whose constructor the name scan misses,
+-- written through a module alias, is in neither count, and one over a type
+-- declared in a functor's body, which the typer names apart from its
+-- declaration, is in both); `outside_types` says how many are over
+-- each type, the pattern's, most first.
+function ranking(ctx, typed)
   local keyed = {}
   local by_key = {}
   local quiet = 0
-  local declared = {}
   for d in ctx.declarations do
-    for c in d.names do declared[c] = true end
     if #d.names >= 2 then
       local r = flow(ctx, d)
       if r.signs > 0 then
@@ -685,15 +731,31 @@ function ranking(ctx)
       end
     end
   end
+  local mapped = {}
+  for d in ctx.declarations do
+    if #d.names >= 2 then mapped[declaration_path(typed, d)] = true end
+  end
   local outside = 0
+  local over = {}
   for x in ctx.indexed do
     for a in x.all_arms do
-      local ours = false
-      for name in keys(a.names) do
-        if has_key(declared, name) then ours = true end
+      if a.arm.when == 0 and a.arm.body > 0 and diverges(x.f.nodes, tail_expr(x.f.nodes, a.arm.body), ctx.helpers, x.f.path) then
+        local t = typed[x.f.path]
+        if is_outside(t, x.f.nodes, a.arm.pattern, mapped, x.f.path) then
+          local over_type = pattern_type(t, x.f.nodes, a.arm.pattern)
+          if over_type == nil then fail("map_constructor_flow: the typed tree holds no type for the guard arm's pattern at " .. x.f.path .. ":" .. x.f.nodes[a.arm.pattern].line .. ":" .. x.f.nodes[a.arm.pattern].column) end
+          outside = outside + 1
+          over[over_type] = get(over, over_type, 0) + 1
+        end
       end
-      if not ours and a.arm.when == 0 and a.arm.body > 0 and diverges(x.f.nodes, tail_expr(x.f.nodes, a.arm.body), ctx.helpers, x.f.path) then outside = outside + 1 end
     end
+  end
+  local over_keys = {}
+  for t in keys(over) do push(over_keys, padded(9999999 - over[t]) .. "\t" .. t) end
+  local outside_types = {}
+  for k in sort(over_keys) do
+    local t = split(k, "\t")[2]
+    push(outside_types, over[t] .. " " .. t)
   end
   local lines_out = {}
   local ranks = {}
@@ -701,7 +763,7 @@ function ranking(ctx)
     push(lines_out, by_key[key].at .. ": " .. by_key[key].rank)
     push(ranks, by_key[key].rank)
   end
-  return {lines = lines_out, ranks = ranks, quiet = quiet, outside = outside}
+  return {lines = lines_out, ranks = ranks, quiet = quiet, outside = outside, outside_types = outside_types}
 end
 
 if SELF_TEST then
@@ -747,8 +809,9 @@ if SELF_TEST then
   for k in keys(PLANT_GROUPS) do
     if get(groups_texts, k, "") ~= PLANT_GROUPS[k] then push(held.wrong, "groups " .. k .. ": [" .. get(groups_texts, k, "") .. "], want [" .. PLANT_GROUPS[k] .. "]") end
   end
-  local ranked_all = ranking(ctx)
-  local ranked = join(ranked_all.ranks, " / ") .. " / quiet " .. ranked_all.quiet .. " / outside " .. ranked_all.outside
+  local typed = ocaml_types(paths, {root = PLANT_ROOT, build = build_plants(PLANT_ROOT), program = arg("ocaml_ast", "")})
+  local ranked_all = ranking(ctx, typed)
+  local ranked = join(ranked_all.ranks, " / ") .. " / quiet " .. ranked_all.quiet .. " / outside " .. ranked_all.outside .. " (" .. join(ranked_all.outside_types, ", ") .. ")"
   if ranked ~= PLANT_RANKING then push(held.wrong, "ranking: [" .. ranked .. "], want [" .. PLANT_RANKING .. "]") end
   for w in held.wrong do print("FAIL " .. w) end
   if #held.wrong > 0 then fail("map_constructor_flow self_test: " .. #held.wrong .. " wrong") end
@@ -762,8 +825,9 @@ else
   local parsed = parse_ocaml_files(paths)
   local ctx = context_of(parsed.files)
   if type_name == "all" then
-    local r = ranking(ctx)
-    print_findings("map_constructor_flow (OCaml): " .. #r.lines .. " variant types of two or more constructors with a sign, most guard arms first; " .. r.quiet .. " with none; " .. #paths .. " files; " .. r.outside .. " guard arms over types the files don't declare (an option's, a list's): see survey_symptoms.shale", r.lines)
+    fail_if_ocaml_refused("map_constructor_flow", parsed.refused)
+    local r = ranking(ctx, ocaml_types(paths, {build = arg("build", ""), program = arg("ocaml_ast", "")}))
+    print_findings("map_constructor_flow (OCaml): " .. #r.lines .. " variant types of two or more constructors with a sign, most guard arms first; " .. r.quiet .. " with none; " .. #paths .. " files; " .. r.outside .. " guard arms no type's flow counts, by the type each is over (" .. join(r.outside_types, ", ") .. "): see survey_symptoms.shale", r.lines)
   else
     local r = flow(ctx, resolve(ctx.declarations, type_name, arg("in", "")))
     print_findings(r.summary, r.lines)
