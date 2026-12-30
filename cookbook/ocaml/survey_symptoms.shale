@@ -1,8 +1,9 @@
 -- The signs that an OCaml type admits states its code must refuse, read
 -- from OCaml's own parser (ocaml_tree, Shale's tools/ocaml_ast), so a
 -- comment or a string never counts: a census for a type audit, each sign a
--- line to trace to the type that forced it. A census, not a lint: it fails
--- only on a file ocaml-ast refuses.
+-- line to trace to the type that forced it. A census, not a lint: it stops
+-- only on no `paths=`, a file ocaml-ast refuses, a build it can't read
+-- (typed.shale), or a guard arm whose pattern the typed tree gives no type.
 --
 --   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale paths=src/lower.ml
 --   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale --args-stdin <<'ARGS'
@@ -13,20 +14,19 @@
 --   cd <repo> && shale cookbook:ocaml/survey_symptoms.shale paths=src/lower.ml group=1
 --   shale cookbook:ocaml/survey_symptoms.shale self_test=1
 --
--- The arguments: `paths=` the files, comma-separated paths and globs (a
--- glob with `*` goes on stdin with `--args-stdin`); `save=` a file to
--- write the run's signs to, each by its key, with no line number,
--- replacing what it held; and
--- `baseline=` such a file, so the run prints only the signs gone since it
--- (`- `) and the new ones (`+ `), the question after a fix (read before
--- `save=` writes, so one file can be both); and `group=1`, one line per
--- group instead, most first: a file's value and its kind, and for a guard
--- arm what its match is over, the worklist of roots (an id_index's group
--- is its file and its id's module, not its value); `build=` the dune
--- build folder whose .cmt files hold the files' types (`_build/default`,
--- the repo's, by default: `dune build` first), and `ocaml_ast=` the
--- ocaml-ast to read them with, a fresh build's to test it before
--- installing (typed.shale).
+-- The arguments: `paths=` the files, comma-separated paths and globs (a glob
+-- with `*` goes on stdin with `--args-stdin`); `save=` a file to write the
+-- run's signs to, each by its key, with no line number, replacing what it
+-- held; and `baseline=` such a file, so the run prints only the signs gone
+-- since it (`- `) and the new ones (`+ `), the question after a fix (read
+-- before `save=` writes, so one file can be both); and `group=1`, one line
+-- per group instead, most first: a file's value and its kind, and for a guard
+-- arm what its match is over and that one's type, the worklist of roots (an
+-- id_index's group is its file and its id's module, not its value); `build=`
+-- the dune build folder whose .cmt files hold the files' types
+-- (`_build/default`, the repo's, by default: `dune build` first), and
+-- `ocaml_ast=` the ocaml-ast to read them with, a fresh build's to test it
+-- before installing (typed.shale).
 --
 -- Each sign is a line `path:line: kind: where: text`, sorted by path and
 -- line, `where` the top-level value (`Walk.step` inside `module Walk`)
@@ -40,10 +40,10 @@
 --   a helper's, or `assert false`; `assert n > 0` may pass), found to a
 --   fixpoint: a top-level one is known by its name in every file, a local
 --   one only in its own file. The text is the call.
--- - `guard_arm`: an arm whose body ends in one that always fails
---   (through `let ... in` and `;`), at the guard's line; the text is the arm's pattern, then
---   ` <- ` and what the match is over, then ` : ` and its type, the
---   typed tree's (`int option`, `exn` for a `try`): the states that type
+-- - `guard_arm`: an arm whose body ends in one that always fails (through
+--   `let ... in` and `;`), at the guard's line; the text is the arm's
+--   pattern, then ` <- ` and what the match is over, then ` : ` and its type,
+--   the typed tree's (`int option`, `exn` for a `try`): the states that type
 --   admits and the code refuses. Its guard is no `guard` line of its own.
 -- - `boundary`: a guard in a smart constructor, a value of a module sealed
 --   by a signature written out that gives it a type ending in one of that
@@ -103,7 +103,9 @@
 -- `cookbook/ocaml/plants/survey_symptoms/`, built by dune in a folder of
 -- the run's (typed.shale's `build_plants`), each line ending
 -- `(* want: <kinds> *)` giving exactly those findings, and a `quiet_*.ml`
--- plant none; and typed.shale's own plants (`typed_self_test`).
+-- plant none; holds exactly the texts PLANT_TEXTS names, the group counts
+-- PLANT_GROUPS gives and a baseline's changes, and that no key holds its
+-- line number; and runs typed.shale's own plants (`typed_self_test`).
 -- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"
@@ -352,7 +354,8 @@ function is_int_type(n)
   return n.kind == "Ptyp_constr" and get(n, "name", "") == "int"
 end
 
--- The partial function node `i` names, its `<.mli> <name>` key, or "".
+-- The .mli that declares the stdlib's partial function node `i` names
+-- (typed.shale's stdlib_partial), or "".
 function partial_named(t, nodes, i)
   local v = value_declared(t, nodes, i)
   if v == nil then return "" end
@@ -476,7 +479,6 @@ function signs_of(f, helpers, modules, t, ids, declared_types)
   local source_lines = split(read(f.path), "\n")
   local in_signature = signature_nodes(nodes)
   local arm_guards = {}
-  -- `let x : T = e` puts T on both the pattern and the expression.
   local tables_seen = {}
   local found = {}
   for i = 1, #nodes do
@@ -504,8 +506,7 @@ function signs_of(f, helpers, modules, t, ids, declared_types)
         if names_own_constructor(nodes, arm.pattern) then owns = true end
       end
       if answers ~= nil and owns and #answers > 0 and n.kind ~= "Pexp_try" then
-        local text = #answers > 0 and join(answers, " | ") or "none"
-        push(found, {line = n.line, kind = "bool_match", where = value_of(nodes, source_lines, i), text = "true for " .. text})
+        push(found, {line = n.line, kind = "bool_match", where = value_of(nodes, source_lines, i), text = "true for " .. join(answers, " | ")})
       end
     end
   end
@@ -532,6 +533,8 @@ function signs_of(f, helpers, modules, t, ids, declared_types)
     elseif n.kind == "Pmod_apply" and #n.kids == 2 and nodes[n.kids[1]].kind == "Pmod_ident" and has_key(INT_TABLE_MAKERS, get(nodes[n.kids[1]], "name", "")) and get(nodes[n.kids[2]], "name", "") == "Int" then
       push(found, {line = n.line, kind = "int_key", where = place_of(nodes, source_lines, i), text = source_of(source_lines, n)})
     elseif n.kind == "Ptyp_constr" and get(n, "name", "") == "Hashtbl.t" and #n.kids == 2 and is_int_type(nodes[n.kids[1]]) and not has_key(in_signature, "" .. i) then
+      -- `let x : T = e` puts T on both the pattern and the expression, so
+      -- one table type is counted once by its line and text.
       local text = source_of(source_lines, n)
       if not has_key(tables_seen, n.line .. " " .. text) then
         tables_seen[n.line .. " " .. text] = true

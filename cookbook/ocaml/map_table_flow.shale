@@ -81,16 +81,16 @@
 -- arguments the tree doesn't give: the counts say how many were skipped.
 --
 -- A table is named by the argument the operation takes it as: a record
--- field by its record's type and the field (`Lower.env.locals`), reached
--- through `r.f` or bound by a record pattern (`{ integers; _ }`, `{ f =
--- (x as y) }`; not where two names on its line are one, which the typed
--- tree's declaration line can't tell apart), its type's arguments dropped
--- (`'a poly.slots` is one table); a name by its own name and where the
--- build says it is declared (`seen (compiler_layers/x86/x86.ml:974)`, so
--- each parameter is a table of its own, and a top-level table is one
--- table in every file that names it); and anything else by its text and
--- the run's path and line (a record type declared in a module inside a
--- file by its full path, `X86.Allocation.t.integers`). A field's table
+-- field by its record's type and the field (`Lower.env.locals`; a record
+-- type declared in a module inside a file by its full path,
+-- `X86.Allocation.t.integers`), reached through `r.f` or bound by a record
+-- pattern (`{ integers; _ }`, `{ f = (x as y) }`; not where two names on
+-- its line are one, which the typed tree's declaration line can't tell
+-- apart), its type's arguments dropped (`'a poly.slots` is one table); a
+-- name by its own name and where the build says it is declared (`seen
+-- (compiler_layers/x86/x86.ml:974)`, so each parameter is a table of its
+-- own, and a top-level table is one table in every file that names it);
+-- and anything else by its text and the run's path and line. A field's table
 -- follows the field; a value built and then stored in a field
 -- (`Slots.add k v found` folded into `fixed`) is a table of its own. A
 -- Hashtbl handed to a writer is written there (Steve, 12-29: "yes, trace
@@ -114,13 +114,17 @@
 --   keys local_slot _ 7, index 2, via known 1; 7 writes, 4 reads, 1
 --   partial, 3 guard arms`: its module as spelled at its sites, and what
 --   its keys are made from, by the key's head (a call's function `f _`, a
---   name, a constructor, `_.field`, `a constant`, else its text), each
---   with its count.
+--   name, a constructor, `_.field`, `a constant`, else its text; `(no key)`
+--   for an operation given none, and `via f` for a read through the reader
+--   or a write through the writer `f`), each with its count.
 -- - `path:line: write T in v: Slots.add (local_slot local)`, and `read`
 --   and `partial` alike, `v` the top-level value it is in; a read through
---   a reader is `via known: <the call>`.
+--   a reader is `via known: <the call>`, a write through a writer `via
+--   touched: <the call>`, and a read the stdlib's Option.get takes
+--   `Option.get (<the read>)`.
 -- - `path:line: guard_arm T in v: None <- Slots.find_opt ...`, the arm's
---   pattern and what its match is over.
+--   pattern and what its match is over; for an `if`, `then <- if <its
+--   condition>` or `else <- if <its condition>`, the branch that fails.
 -- Types print with the stdlib's modules by their own names (`Hashtbl.t`,
 -- not `Stdlib__Hashtbl.t`). The lines come between two copies of the
 -- counts. `self_test=1` reads `cookbook/ocaml/plants/map_table_flow/`,

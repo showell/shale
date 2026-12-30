@@ -8,6 +8,8 @@
 --   ...the recipe's findings...
 --   fail_if_ocaml_refused("find_match_arms", parsed.refused)
 --   local held = want_mark_errors(paths, found_at, CHECKS)   {wrong, marks}
+--   source_of(source_lines, n)   a node's source text
+--   cut(s, n), padded(n)   text cut to n with "...", a number as seven digits
 --   value_of(nodes, source_lines, i)   the top-level value node i is in
 --   bare_pattern(nodes, i)   a pattern under any `as` and type constraint
 --   guard_helpers, diverges, is_guard, arms_of   below, "Guards"
@@ -69,6 +71,19 @@ function bare_pattern(nodes, i)
   local j = i
   while nodes[j].kind == "Ppat_alias" or nodes[j].kind == "Ppat_constraint" do j = nodes[j].kids[1] end
   return j
+end
+
+-- `s` cut to `n` characters, its last three `...` when it is cut.
+function cut(s, n)
+  if #s > n then return sub(s, 1, n - 3) .. "..." end
+  return s
+end
+
+-- `n` as seven digits, zeros before it, so numbers sort as text.
+function padded(n)
+  local s = "" .. n
+  while #s < 7 do s = "0" .. s end
+  return s
 end
 
 -- A node's source text, its lines trimmed and joined by spaces.
@@ -301,19 +316,6 @@ function arms_of(nodes, i)
   end
   if pattern > 0 then push(arms, {pattern = pattern, body = body, when = when}) end
   return arms
-end
-
--- `s` cut to `n` characters, its last three `...` when it is cut.
-function cut(s, n)
-  if #s > n then return sub(s, 1, n - 3) .. "..." end
-  return s
-end
-
--- `n` as seven digits, zeros before it, so numbers sort as text.
-function padded(n)
-  local s = "" .. n
-  while #s < 7 do s = "0" .. s end
-  return s
 end
 
 -- What a match is over: a `match`'s or `try`'s first expression, cut to 60

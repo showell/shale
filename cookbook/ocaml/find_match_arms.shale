@@ -35,14 +35,17 @@
 --   path:line: value: pattern
 -- With `also=`, each match that names the constructor in an arm and the
 -- other in none is one line instead, at the match's first line, and the
--- run then fails, so it serves as a lint; a catch-all arm (`_`, or a bare
--- variable) is named, since the other constructor falls into it:
+-- run then fails, so it serves as a lint; a catch-all arm (one whose
+-- pattern is `_` or a bare variable as written, not under `as` or a type,
+-- its `when` not weighed) is named, since the other constructor falls
+-- into it, and a match with none says `no catch-all`:
 --   path:line: value: unpaired: match names Print (line 7) but not Draw_line; catch-all at line 8
 -- The lines come between two copies of the counts; a file ocaml-ast
 -- refuses is listed after them and fails the run. `self_test=1` reads
 -- `cookbook/ocaml/plants/find_match_arms/` with constructor=Check.Print
 -- also=Draw_line, each line ending `(* want: arm <value> *)` or `(* want:
--- unpaired *)` giving exactly those findings.
+-- unpaired *)` giving exactly those findings, a `quiet_*.ml` plant none,
+-- and holds the arms' patterns PLANT_PATTERNS names exactly.
 -- budget: steps=200000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"

@@ -3,7 +3,10 @@
 -- constructor's builds, and each value that takes it, by what that value
 -- does with it, for a type audit. With `type=all`, every variant type in the
 -- files ranked by its guard arms, the audit's worklist. A map, not a lint:
--- it fails only on a type it can't find or a file ocaml-ast refuses.
+-- it stops only on no `type=` or `paths=`, a type it can't find, a type
+-- declared in several files with no `in=`, a file ocaml-ast refuses, and
+-- for `type=all` a build it can't read (typed.shale) or a pattern the typed
+-- tree gives no type.
 --
 --   cd <repo> && shale cookbook:ocaml/map_constructor_flow.shale type=location paths=src/x86.ml
 --   cd <repo> && shale cookbook:ocaml/map_constructor_flow.shale --args-stdin <<'ARGS'
@@ -66,8 +69,9 @@
 -- Names: a bare `C` counts in the declaring file; in another file, unless
 -- that file declares a `C` of its own at its top level, or opens or
 -- includes at its top level a module (M, a file's module) that declares one
--- at its top level. An open counts for the whole file, wherever it stands. A `Q.C` counts when Q is the declaring
--- file's module or a module around the declaration. The tree has no types,
+-- at its top level. An open counts for the whole file, wherever it stands.
+-- A `Q.C` counts when Q is the declaring file's module or a module around
+-- the declaration. The tree has no types,
 -- so names are read as written.
 --
 -- `type=all` gives one line per variant type of two or more constructors
@@ -85,7 +89,8 @@
 -- `cookbook/ocaml/plants/map_constructor_flow/`, built by dune in a
 -- folder of the run's (typed.shale's `build_plants`), each line ending
 -- `(* want: <tags> *)` giving exactly those findings, and holds the plants'
--- constructor, consumer and group texts and the ranking exactly.
+-- constructor, consumer and group texts, the ambiguity's (a type declared
+-- in two plants), and the ranking exactly.
 -- budget: steps=800000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"
@@ -698,7 +703,8 @@ end
 
 -- Every variant type of two or more constructors with a sign, ranked:
 -- {lines, ranks, quiet, outside, outside_types}. Most guard arms first, then
--- a split, then most never built, never matched and queries, then by place;
+-- a split, then most refined, never built, never matched and queries, then
+-- by place;
 -- `quiet` the types with no sign; `outside` the guard arms no type's flow
 -- counts, as the typed tree `typed` (typed.shale) says: no constructor in
 -- the pattern is of a variant type of two or more constructors the files

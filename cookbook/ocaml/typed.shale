@@ -12,6 +12,7 @@
 --   arrow_parts("a -> (b -> c) -> d")              {"a", "(b -> c)", "d"}
 --   split_outside("(a * b) * c", " * ")            {"(a * b)", "c"}
 --   value_declared(typed[path], nodes, i)          {path, file, line}, or nil
+--   stdlib_partial("list.mli", "hd")               true: hd raises on []
 --   typed[path].unit                               the unit's name, "Lower"
 --   local build = build_plants(dir)                a plant folder built by dune
 --
@@ -333,10 +334,11 @@ let outside (x : Inner.t) = Inner.get x
 -- expression and a pattern; a pattern's head, a builtin's and the unit's
 -- own; an abbreviation expanded; nil at a constructor's argument tuple and
 -- at `|>`; a name the typer eta-expands, read as written; an arm mixing a
--- value and an exception; and the stops: a source changed since its build,
--- and an interface, a .cmt typed against a .cmi changed since, two files
--- of one unit, an ocaml-ast that prints no
--- --types header, and no build. `program` as ocaml_types takes it.
+-- value and an exception; a module's types by their full paths, a sealed
+-- module's from inside and outside it and a type two modules down; and the
+-- stops: a source changed since its build, and an interface, a .cmt typed
+-- against a .cmi changed since, two files of one unit, an ocaml-ast that
+-- prints no --types header, and no build. `program` as ocaml_types takes it.
 function typed_self_test(dir, program)
   local wrong = {}
   local src = dir .. "/plant.ml"
