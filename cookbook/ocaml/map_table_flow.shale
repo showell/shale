@@ -36,60 +36,69 @@
 -- - partial: a read that raises when the key is missing, Map's and
 --   Hashtbl's find, List's assoc and assq, and a read the stdlib's
 --   `Option.get` is applied to (`Option.get (find_opt ...)`, `find_opt
---   ... |> Option.get`, `@@`; Steve, 12-29: "yes to both, count them");
+--   ... |> Option.get`, `@@`; Steve, 12-30: "yes to both, count them");
 -- - a read through a reader: a call of a function whose body after its
---   parameters ends in a read (through `let ... in` and `;`), or in a
---   call of another reader, found to a fixpoint over every file: the
---   reader's table (`via known`); one in a structure sealed by a
---   signature written out is known by its `val` there too, as its callers
---   outside name it (x86's `Allocation.integer`). A function whose body
---   ends in a
---   `match` or `try` over one read, not in a tuple, with an arm that
---   always fails (wasm's `read`: `match Hashtbl.find_opt ... with Some r
---   -> r | None -> failwith ...`) is a reader too, and a call of it a
---   `partial` read (Steve, 12-29: "yes, count them as readers"). A reader
---   is known by its declaration,
---   and the last one of its name at a file's top level also by its name
---   when an .mli declares it; one in a module inside a file, called
---   through an .mli, is not.
+--   parameters ends in a read (through `let ... in` and `;`), in a
+--   call of another reader, or in `Option.get` of one, found to a
+--   fixpoint over every file, each call one read, so a chain of readers
+--   counts at every call along it. A function whose body ends in a
+--   `match` or `try` over one read, not in a tuple, whose arm for a
+--   missing key always fails (wasm's `read`: `match Hashtbl.find_opt ...
+--   with Some r -> r | None -> failwith ...`) is a reader too, and a call
+--   of it a `partial` read (Steve, 12-29: "yes, count them as readers"):
+--   that arm is a `try`'s `Not_found`, `_` or a name, the `exception`
+--   arm of a match over a read that raises, or `None`, `false`, `[]`,
+--   `_` or a name over one that doesn't, with no `when`; an arm that
+--   refuses a value found (x86's `reloaded`) makes no reader. A reader's
+--   table is the one its body reads (`via known`), and when that is one
+--   of its own parameters (a plain name), the table its call passes there
+--   (check.ml's `lookup scope name`). A reader is known by its
+--   declaration; one in a structure sealed by a signature written out
+--   also by its `val` there, as its callers outside name it (x86's
+--   `Allocation.integer`); and the last one of its name at a file's top
+--   level also by its name when an .mli declares it. One in a module
+--   inside a file, called through an .mli, is not found, nor one written
+--   with `function`.
 -- - guard_arm: an arm whose body ends in one that always fails
 --   (parsed.shale's "Guards") in a `match` over a read, or over a tuple
---   holding reads (the arm counts for each), or a `try` around one, and a
---   branch of an `if` over a read or the stdlib's `not` of one (`if not
---   (mem ...) then failwith ...`) that ends so, at the guard's line: a
---   key its code says is never missing, or a value found that it refuses.
---   A read inside `&&` or `||`, or under `assert`, guards nothing here.
--- An operation's arguments are read in order through `|>` and `@@`; one
--- passed on unapplied (`List.filter_map (Hashtbl.find_opt t)`) has no key,
--- and one given no table (`fun k -> Slots.find_opt k`) is a table of its
--- own, `(none given, at path:line)` by the run's path, in no module's line
--- and no reader. Not sites: an operation on the whole table (`create`,
--- `empty`, `iter`, `fold`, `length`, `filter_map_inplace`), Map's
--- `split` and `find_first`, an assoc list built by `::`, and the Labels
--- twins' operations (ListLabels, MoreLabels), whose labelled arguments the
--- tree doesn't give: the counts say how many were skipped.
+--   holding reads (the arm counts for each), or a `try` whose body is
+--   one, and a branch of an `if` over a read or the stdlib's `not` of
+--   one (`if not (mem ...) then failwith ...`, `not @@ ...`) that ends
+--   so, at the guard's line: a key its code says is never missing, or a
+--   value found that it refuses. A read inside `&&` or `||`, under
+--   `assert`, or in a `let` a `try` holds, guards nothing here.
+-- An operation's, a reader's and a writer's arguments are read in order
+-- through `|>` and `@@`, so a labelled one can be miscounted; an
+-- operation passed on unapplied (`List.filter_map (Hashtbl.find_opt t)`)
+-- has no key, a reader or writer passed on unapplied is no site, and an
+-- operation given no table (`fun k -> Slots.find_opt k`) is a table of
+-- its own, `(none given, at path:line)` by the run's path, in no
+-- module's line and no reader. Not sites: an operation on the whole table
+-- (`create`, `empty`, `iter`, `fold`, `length`, `filter_map_inplace`),
+-- Map's `split` and `find_first`, an assoc list built by `::`, and the
+-- Labels twins' operations (ListLabels, MoreLabels), whose labelled
+-- arguments the tree doesn't give: the counts say how many were skipped.
 --
 -- A table is named by the argument the operation takes it as: a record
 -- field by its record's type and the field (`Lower.env.locals`), reached
 -- through `r.f` or bound by a record pattern (`{ integers; _ }`, `{ f =
 -- (x as y) }`; not where two names on its line are one, which the typed
--- tree's declaration line can't tell apart), its type's arguments
--- dropped (`'a poly.slots` is one table), a name
--- by its path and where the build says it is declared (`seen
--- (compiler_layers/x86/x86.ml:974)`, so each parameter is a table of its
--- own), and anything else by its text and the run's path and line (a
--- record type declared in a module inside a file by its full path,
--- `X86.Allocation.t.integers`). A field's table follows the field; a
--- value built and then stored in a field (`Slots.add k v found` folded
--- into `fixed`) is a table of its own. A Hashtbl handed to a writer is
--- written there (Steve, 12-29: "yes, trace writes through functions
--- too"): a writer is a function with a parameter (a plain name) whose
--- Hashtbl some write reaches, directly or by a call passing it on to a
--- writer, found to a fixpoint over every file, and a call of one is a
--- `write` of the table it is given at that place (`via touched`), its
--- arguments counted in order, so a labelled one can be miscounted. A
--- Map's or a list's write gives a new table and leaves its argument
--- alone, so it makes no writer.
+-- tree's declaration line can't tell apart), its type's arguments dropped
+-- (`'a poly.slots` is one table); a name by its own name and where the
+-- build says it is declared (`seen (compiler_layers/x86/x86.ml:974)`, so
+-- each parameter is a table of its own, and a top-level table is one
+-- table in every file that names it); and anything else by its text and
+-- the run's path and line (a record type declared in a module inside a
+-- file by its full path, `X86.Allocation.t.integers`). A field's table
+-- follows the field; a value built and then stored in a field
+-- (`Slots.add k v found` folded into `fixed`) is a table of its own. A
+-- Hashtbl handed to a writer is written there (Steve, 12-29: "yes, trace
+-- writes through functions too"): a writer is a function with a parameter
+-- (a plain name) whose Hashtbl some write reaches, directly or by a call
+-- passing it on to a writer, found to a fixpoint over every file, and a
+-- call of one is a `write` of the table it is given at that place (`via
+-- touched`). A Map's or a list's write gives a new table and leaves its
+-- argument alone, so it makes no writer.
 --
 -- The lines: first each functor's module (a Map.Make's, a Hashtbl.Make's),
 -- at its first site, then each table, by its first site, with its sites in
@@ -118,8 +127,9 @@
 -- each line ending `(* want: <tags> *)` giving exactly those lines, a
 -- table's first site `table` and a module's first `module`, and a
 -- `quiet_*.ml` plant none; and holds exactly the summary, every module's
--- text and the texts of the tables PLANT_TEXTS names, each table's lines
--- in site order, and `table=`'s lines for one table.
+-- text, the texts of the tables PLANT_TEXTS names, every reader and
+-- writer with what it reads or where it writes, each table's lines in
+-- site order, and `table=`'s lines for one table.
 -- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
 
 const SELF_TEST = arg("self_test", "") == "1"
@@ -173,7 +183,9 @@ const PLANT_TEXTS = {
   ["h (ops.ml:6)"] = "table h (ops.ml:6): (int, int) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys (if b.key > 0 then 1 else 2) 1, _.key 1, a constant 1, fst _ 1; 2 writes, 2 reads, 0 partial, 0 guard arms",
   ["c (ops.ml:6)"] = "table c (ops.ml:6): (Ops.k, int) Hashtbl.t; key Ops.k; Hashtbl (hashtbl.mli); keys K 1; 0 writes, 1 read, 0 partial, 0 guard arms",
   ["Ops.held.cells"] = "table Ops.held.cells: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 3, a constant 1, via Registers.put 1; 2 writes, 3 reads, 0 partial, 1 guard arm",
-  ["summary"] = "map_table_flow (OCaml): 10 files; 30 tables, 2 functor modules, 41 readers, 3 writers; 20 writes, 49 reads, 17 partial, 16 guard arms; 1 Labels operation not read",
+  ["summary"] = "map_table_flow (OCaml): 12 files; 39 tables, 2 functor modules, 51 readers, 5 writers; 26 writes, 55 reads, 26 partial, 23 guard arms; 1 Labels operation not read",
+  ["Calls.store.got"] = "table Calls.store.got: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 4, via get_or_fail 3, via put2 2, via excepted 1, via passing 1, via put_typed 1; 3 writes, 2 reads, 7 partial, 4 guard arms",
+  ["seen (shared.ml:1)"] = "table seen (shared.ml:1): (int, unit) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 2; 1 write, 1 read, 0 partial, 0 guard arms",
   ["Got.store.got"] = "table Got.store.got: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 6, via looked 2, via direct 1, via looked_got 1; 0 writes, 2 reads, 8 partial, 1 guard arm",
   ["Got.store.flags"] = "table Got.store.flags: (int, unit) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 7, via known 1; 1 write, 7 reads, 0 partial, 5 guard arms",
   ["Tables.env.locals"] = "table Tables.env.locals: Tables.bound Map.Make(Int).t; key int; Slots (map.mli); keys local_slot _ 6, via Tables.known 4, a constant 2, via Tables.read 2, via Lookup.find_local 1, via Sealed.get 1, via User.look 1, via early 1, via known 1, via known_again 1, via read_again 1; 2 writes, 15 reads, 4 partial, 5 guard arms",
@@ -182,8 +194,8 @@ const PLANT_TEXTS = {
   ["seen (registers.ml:10)"] = "table seen (registers.ml:10): (string, int) Hashtbl.t; key string; H (hashtbl.mli) / Hashtbl (hashtbl.mli); keys a constant 2; 1 write, 0 reads, 1 partial, 0 guard arms",
   ["t (registers.ml:18)"] = "table t (registers.ml:18): (int, 'a) Hashtbl.t; key (none given); Hashtbl (hashtbl.mli); keys (no key) 1; 0 writes, 1 read, 0 partial, 0 guard arms",
   ["(none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32)"] = "table (none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32): (none given); key int; Slots (map.mli); keys k 1; 0 writes, 1 read, 0 partial, 0 guard arms",
-  ["readers"] = "41",
-  ["writers"] = "3",
+  ["readers"] = "assoc.ml:1 width partial of parameter 1, assoc.ml:2 height partial of parameter 1, calls.ml:13 excepted partial, calls.ml:14 excepted_again partial, calls.ml:23 marked read, calls.ml:25 ored partial of parameter 1, calls.ml:26 ored_again partial of parameter 1, calls.ml:3 get_or_fail partial of parameter 1, calls.ml:4 used partial, calls.ml:5 passing partial of parameter 1, calls.ml:6 used_twice partial, calls.ml:7 piped partial, calls.ml:8 applied partial, early.ml:1 early read, got.ml:10 looked_typed partial, got.ml:19 known read, got.ml:3 direct partial, got.ml:4 piped partial, got.ml:5 applied partial, got.ml:6 through partial, got.ml:7 looked read, got.ml:8 looked_got partial, got.ml:9 through_got partial, lookup.ml:1 find_local read, lookup.ml:7 redefined read, ops.ml:24 aliased read of parameter 1, ops.ml:28 cell partial, ops.ml:31 named_cell read, ops.ml:32 alias_name read, ops.ml:34 obj read of parameter 1, ops.ml:38 poly_int read, ops.ml:39 poly_str read, ops.ml:40 poly_pat read, ops.ml:6 ops read, registers.ml:19 must partial of parameter 1, registers.ml:33 filled read, registers.ml:5 read partial, registers.ml:9 counted partial, tables.ml:13 read partial, tables.ml:19 length partial, tables.ml:20 bound read, tables.ml:21 piped read, tables.ml:28 known read, tables.ml:29 known_again read, tables.ml:30 use partial, tables.ml:38 get partial, tables.ml:41 sealed_get partial, user.ml:1 look read, user.ml:2 looked partial, user.ml:5 read_again partial, user.ml:6 read_thrice partial",
+  ["writers"] = "calls.ml:17 put2 at 2, calls.ml:20 put_typed at 1, ops.ml:6 ops at 1, registers.ml:30 put at 1, registers.ml:31 put_again at 1",
   ["Ops.poly.slots"] = "table Ops.poly.slots: (int, 'a) Hashtbl.t / (int, int) Hashtbl.t / (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys a constant 3; 0 writes, 3 reads, 0 partial, 0 guard arms",
 }
 
@@ -305,10 +317,14 @@ function field_bound(t, nodes, vars, name, line)
   return ""
 end
 
--- A table's name, from the argument `k` an operation takes it as (0 for
--- none given: the site's own, at `path:line`).
-function table_named(t, nodes, source_lines, path, line, k, vars)
+-- A table's name, from the argument `k` an operation in file context `c`
+-- takes it as at `line` (0 for none given: the site's own, at
+-- `path:line`).
+function table_named(c, line, k)
+  local path = c.path
   if k == 0 then return "(none given, at " .. path .. ":" .. line .. ")" end
+  local t = c.t
+  local nodes = c.nodes
   local j = bare_expr(nodes, k)
   local n = nodes[j]
   if n.kind == "Pexp_field" then
@@ -319,13 +335,13 @@ function table_named(t, nodes, source_lines, path, line, k, vars)
   if n.kind == "Pexp_ident" then
     local v = value_declared(t, nodes, j)
     if v ~= nil and v.line > 0 and v.file == below_root(ROOT, path) then
-      local field = field_bound(t, nodes, vars, v.path, v.line)
+      local field = field_bound(t, nodes, c.vars, v.path, v.line)
       if field ~= "" then return field end
     end
-    if v ~= nil and v.line > 0 then return v.path .. " (" .. v.file .. ":" .. v.line .. ")" end
+    if v ~= nil and v.line > 0 then return last_part(v.path) .. " (" .. v.file .. ":" .. v.line .. ")" end
     if v ~= nil then return v.path end
   end
-  return cut(source_of(source_lines, n), 40) .. " (" .. path .. ":" .. n.line .. ")"
+  return cut(source_of(c.source_lines, n), 40) .. " (" .. path .. ":" .. n.line .. ")"
 end
 
 -- What a key at `k` is made from: a call's function, a name, a
@@ -419,11 +435,10 @@ function binding_keys(f, nodes, b)
   return got
 end
 
--- The declaration key of the function a call at `i` names, or "".
-function called_key(t, nodes, i)
-  local n = nodes[i]
-  if n.kind ~= "Pexp_apply" or nodes[n.kids[1]].kind ~= "Pexp_ident" then return "" end
-  local v = value_declared(t, nodes, n.kids[1])
+-- The declaration key of the function a name at `i` stands for
+-- (binding_keys'), or "".
+function fn_key(t, nodes, i)
+  local v = value_declared(t, nodes, i)
   if v == nil or v.line == 0 then return "" end
   if ends_with(v.file, ".mli") then
     local parts = split(v.path, ".")
@@ -434,66 +449,6 @@ function called_key(t, nodes, i)
     return sub(v.file, 1, #v.file - 1) .. " top " .. last_part(v.path)
   end
   return v.file .. ":" .. v.line .. " " .. last_part(v.path)
-end
-
--- The node `i` that `Option.get` at node `p` is applied to (`Option.get
--- (f x)`, `f x |> Option.get`, `Option.get @@ f x`), the stdlib's by
--- where the typer says it is declared; else 0.
-function option_inner(t, nodes, p)
-  if nodes[p].kind ~= "Pexp_apply" then return 0 end
-  local kids = nodes[p].kids
-  local f = 0
-  local inner = 0
-  if #kids == 2 then
-    f = kids[1]
-    inner = kids[2]
-  elseif #kids == 3 and nodes[kids[1]].kind == "Pexp_ident" then
-    local op = get(nodes[kids[1]], "name", "")
-    if op == "|>" then
-      f = kids[3]
-      inner = kids[2]
-    elseif op == "@@" then
-      f = kids[2]
-      inner = kids[3]
-    end
-  end
-  if f == 0 or nodes[f].kind ~= "Pexp_ident" then return 0 end
-  local v = value_declared(t, nodes, f)
-  if v == nil or v.file ~= "option.mli" or last_part(v.path) ~= "get" then return 0 end
-  return inner
-end
-
--- The node of `Option.get` applied to node `i`, past any type
--- constraint, or 0.
-function option_got(t, nodes, i)
-  local j = i
-  local p = nodes[j].parent
-  while p > 0 and nodes[p].kind == "Pexp_constraint" do
-    j = p
-    p = nodes[p].parent
-  end
-  if p > 0 and option_inner(t, nodes, p) == j then return p end
-  return 0
-end
-
--- The `if` node whose condition is node `at`, or `not` (the stdlib's)
--- applied to it, past any type constraint, or 0.
-function if_over(t, nodes, at)
-  local j = at
-  local p = nodes[j].parent
-  while p > 0 and nodes[p].kind == "Pexp_constraint" do
-    j = p
-    p = nodes[p].parent
-  end
-  if p > 0 and nodes[p].kind == "Pexp_apply" and #nodes[p].kids == 2 and nodes[p].kids[2] == j and nodes[nodes[p].kids[1]].kind == "Pexp_ident" then
-    local v = value_declared(t, nodes, nodes[p].kids[1])
-    if v ~= nil and v.file == "stdlib.mli" and last_part(v.path) == "not" then
-      j = p
-      p = nodes[p].parent
-    end
-  end
-  if p > 0 and nodes[p].kind == "Pexp_ifthenelse" and nodes[p].kids[1] == j then return p end
-  return 0
 end
 
 -- The Labels twins' .mli files, each with the .mli whose operations it
@@ -515,18 +470,103 @@ function labels_twin_op(t, nodes, i)
   return false
 end
 
+-- The name a call at `at` applies, through `|>` and `@@` (`f x`, `x |>
+-- f`, `f @@ x`), or 0.
+function head_ident(nodes, at)
+  local n = nodes[at]
+  if n.kind ~= "Pexp_apply" then return 0 end
+  local f = n.kids[1]
+  if #n.kids == 3 and nodes[f].kind == "Pexp_ident" then
+    local op = get(nodes[f], "name", "")
+    if op == "|>" then
+      f = n.kids[3]
+    elseif op == "@@" then
+      f = n.kids[2]
+    end
+  end
+  if nodes[f].kind == "Pexp_apply" then f = nodes[f].kids[1] end
+  if nodes[f].kind ~= "Pexp_ident" then return 0 end
+  return f
+end
+
+-- The one argument the stdlib's `name`, declared in `mli`, is applied to
+-- at call `p` (`Option.get (f x)`, `f x |> Option.get`, `not @@ m`),
+-- known by where the typer says it is declared; else 0.
+function stdlib_applied(t, nodes, p, mli, name)
+  local f = head_ident(nodes, p)
+  if f == 0 then return 0 end
+  local call = call_args(nodes, f)
+  if #call.args ~= 1 then return 0 end
+  local v = value_declared(t, nodes, f)
+  if v == nil or v.file ~= mli or last_part(v.path) ~= name then return 0 end
+  return call.args[1]
+end
+
+-- Node `i`'s parent past any type constraint: {node (`i` or its
+-- outermost constraint), parent}.
+function above_constraints(nodes, i)
+  local j = i
+  local p = nodes[j].parent
+  while p > 0 and nodes[p].kind == "Pexp_constraint" do
+    j = p
+    p = nodes[p].parent
+  end
+  return {node = j, parent = p}
+end
+
+-- The node of the stdlib's `Option.get` applied to node `i`, or 0.
+function option_got(t, nodes, i)
+  local up = above_constraints(nodes, i)
+  if up.parent > 0 and stdlib_applied(t, nodes, up.parent, "option.mli", "get") == up.node then return up.parent end
+  return 0
+end
+
+-- The `if` node whose condition is node `at`, or the stdlib's `not` of
+-- it, or 0.
+function if_over(t, nodes, at)
+  local up = above_constraints(nodes, at)
+  if up.parent > 0 and stdlib_applied(t, nodes, up.parent, "stdlib.mli", "not") == up.node then up = above_constraints(nodes, up.parent) end
+  if up.parent > 0 and nodes[up.parent].kind == "Pexp_ifthenelse" and nodes[up.parent].kids[1] == up.node then return up.parent end
+  return 0
+end
+
+-- Each file's context, read once: {path, f, t (its types), nodes,
+-- source_lines, vars (variables_of's)}.
+function context_of(f, typed)
+  return {path = f.path, f = f, t = typed[f.path], nodes = f.nodes, source_lines = split(read(f.path), "\n"), vars = variables_of(f.nodes)}
+end
+
+-- What a site says of its table: {table, module, mli, functor, id}.
+function served_of(s)
+  return {table = s.table, module = s.module, mli = s.mli, functor = s.functor, id = s.id}
+end
+
+-- `served` with the table `table`.
+function with_table(served, table)
+  return {table = table, module = served.module, mli = served.mli, functor = served.functor, id = served.id}
+end
+
+-- A site: its own `fields`, with what `served` says of its table.
+function site_with(served, fields)
+  fields.table = served.table
+  fields.module = served.module
+  fields.mli = served.mli
+  fields.functor = served.functor
+  fields.id = served.id
+  return fields
+end
+
 -- Every file's direct sites, {path, line, kind, table, module, mli, text,
--- head, key_type, table_type, value, at, functor, id}, by `path|at`, and
--- how many Labels operations were skipped.
-function direct_sites(files, typed)
+-- head, key_type, table_type, value, at, functor, id, no_table}, by
+-- `path|at`, `at` the whole read (its `Option.get`'s when it has one),
+-- and how many Labels operations were skipped.
+function direct_sites(contexts)
   local sites = {}
   local at = {}
   local skipped = 0
-  for f in files do
-    local t = typed[f.path]
-    local nodes = f.nodes
-    local source_lines = split(read(f.path), "\n")
-    local vars = variables_of(nodes)
+  for c in contexts do
+    local t = c.t
+    local nodes = c.nodes
     for i = 1, #nodes do
       local op = nodes[i].kind == "Pexp_ident" and op_named(t, nodes, i) or nil
       if nodes[i].kind == "Pexp_ident" and labels_twin_op(t, nodes, i) then skipped = skipped + 1 end
@@ -534,94 +574,108 @@ function direct_sites(files, typed)
         local call = call_args(nodes, i)
         local tk = get(call.args, op.table, 0)
         local kk = get(call.args, op.key, 0)
+        local line = nodes[call.at].line
         local text = get(nodes[i], "name", "")
-        if kk > 0 then text = text .. " " .. cut(source_of(source_lines, nodes[kk]), 60) end
+        if kk > 0 then text = text .. " " .. cut(source_of(c.source_lines, nodes[kk]), 60) end
         local kind = op.kind
         local whole = call.at
-        if kind == "read" and option_got(t, nodes, call.at) > 0 then
+        local got = 0
+        if kind == "read" then got = option_got(t, nodes, call.at) end
+        if got > 0 then
           kind = "partial"
-          whole = option_got(t, nodes, call.at)
+          whole = got
           text = "Option.get (" .. text .. ")"
         end
-        local s = {passed = tk == 0, path = f.path, line = nodes[call.at].line, kind = kind, table = table_named(t, nodes, source_lines, f.path, nodes[call.at].line, tk, vars), module = op.module, mli = op.mli, text = text, head = key_head(nodes, source_lines, kk), key_type = kk > 0 and shown_type(expr_type(t, nodes, kk) or "?") or "", table_type = tk > 0 and shown_type(expr_type(t, nodes, tk) or "?") or "", value = value_of(nodes, source_lines, i), at = whole, functor = op.functor, id = op.id}
+        local served = {table = table_named(c, line, tk), module = op.module, mli = op.mli, functor = op.functor, id = op.id}
+        local s = site_with(served, {no_table = tk == 0, path = c.path, line = line, kind = kind, text = text, head = key_head(nodes, c.source_lines, kk), key_type = kk > 0 and shown_type(expr_type(t, nodes, kk) or "?") or "", table_type = tk > 0 and shown_type(expr_type(t, nodes, tk) or "?") or "", value = value_of(nodes, c.source_lines, i), at = whole})
         push(sites, s)
-        at[f.path .. "|" .. whole] = s
+        at[c.path .. "|" .. whole] = s
       end
     end
   end
   return {sites = sites, at = at, skipped = skipped}
 end
 
--- What a `match` or `try` at `m` reads when it is over one read alone (a
--- site or a reader's call, not in a tuple) and some arm of it always
--- fails: {table, kind = "partial", ...}, its reader a lookup that fails
--- when the key is missing; else nil.
-function guarded_read(f, t, nodes, m, at, readers, helpers)
-  if m == 0 or (nodes[m].kind ~= "Pexp_match" and nodes[m].kind ~= "Pexp_try") then return nil end
-  local over = bare_expr(nodes, nodes[m].kids[1])
-  local s = get(at, f.path .. "|" .. over, nil)
-  local via = called_key(t, nodes, over)
-  local r = nil
-  if s ~= nil and not s.passed and (s.kind == "read" or s.kind == "partial") then
-    r = s
-  elseif via ~= "" and has_key(readers, via) then
-    r = readers[via]
-  end
-  if r == nil then return nil end
-  for arm in arms_of(nodes, m) do
-    if arm.body > 0 and diverges(nodes, tail_expr(nodes, arm.body), helpers, f.path) then
-      return {table = r.table, kind = "partial", module = r.module, mli = r.mli, functor = r.functor, id = r.id}
+-- Whether an arm's pattern, in a match or try over a read, takes a
+-- missing key, by `how` the read says so: "try" a `try`'s `Not_found`, `_`
+-- or a name; "raises" a match over a read that raises, its `exception` of
+-- one of those; "" a match over one that doesn't, `None`, `false` (a
+-- `mem`'s), `[]` (a `find_all`'s), `_` or a name; or an or-pattern
+-- holding one.
+function takes_missing(nodes, p, how)
+  local n = nodes[bare_pattern(nodes, p)]
+  if n.kind == "Ppat_or" then
+    for k in n.kids do
+      if is_pattern(nodes[k]) and takes_missing(nodes, k, how) then return true end
     end
+    return false
+  end
+  if how == "raises" then return n.kind == "Ppat_exception" and takes_missing(nodes, n.kids[1], "try") end
+  if n.kind == "Ppat_any" or n.kind == "Ppat_var" then return true end
+  if n.kind ~= "Ppat_construct" then return false end
+  local name = last_part(get(n, "name", ""))
+  if how == "try" then return name == "Not_found" end
+  return name == "None" or name == "false" or name == "[]"
+end
+
+-- The read a direct site at node `j` makes, {kind, served}, or nil.
+function site_read(c, j, at)
+  local s = get(at, c.path .. "|" .. j, nil)
+  if s == nil or s.no_table or (s.kind ~= "read" and s.kind ~= "partial") then return nil end
+  return {kind = s.kind, served = served_of(s)}
+end
+
+-- The read a call of a reader named at `f` makes, applied there:
+-- {kind, served, name, call (call_args')}, its table the call's argument
+-- when the reader reads its own parameter's; or nil.
+function reader_call(c, f, readers)
+  if f == 0 or c.nodes[f].kind ~= "Pexp_ident" then return nil end
+  local key = fn_key(c.t, c.nodes, f)
+  if key == "" or not has_key(readers, key) then return nil end
+  local call = call_args(c.nodes, f)
+  if call.at == f then return nil end
+  local r = readers[key]
+  local served = r.served
+  if r.param > 0 then served = with_table(served, table_named(c, c.nodes[call.at].line, get(call.args, r.param, 0))) end
+  return {kind = r.kind, served = served, name = get(c.nodes[f], "name", ""), call = call}
+end
+
+-- What expression `e` in file context `c` reads, {kind, served}, or
+-- nil: a direct site; a reader's call; the stdlib's `Option.get` of a
+-- reader's call, partial; or a `match` or `try` over either whose arm
+-- for a missing key (takes_missing's, with no `when`) always fails,
+-- partial.
+function read_of(c, e, at, readers, helpers)
+  local nodes = c.nodes
+  local j = bare_expr(nodes, e)
+  local found = site_read(c, j, at) or reader_call(c, head_ident(nodes, j), readers)
+  if found ~= nil then return found end
+  local inner = stdlib_applied(c.t, nodes, j, "option.mli", "get")
+  if inner > 0 then
+    local r = reader_call(c, head_ident(nodes, bare_expr(nodes, inner)), readers)
+    if r == nil then return nil end
+    return {kind = "partial", served = r.served}
+  end
+  if nodes[j].kind ~= "Pexp_match" and nodes[j].kind ~= "Pexp_try" then return nil end
+  local over = bare_expr(nodes, nodes[j].kids[1])
+  local r = site_read(c, over, at) or reader_call(c, head_ident(nodes, over), readers)
+  if r == nil then return nil end
+  local how = ""
+  if nodes[j].kind == "Pexp_try" then
+    how = "try"
+  elseif r.kind == "partial" then
+    how = "raises"
+  end
+  for arm in arms_of(nodes, j) do
+    if arm.body > 0 and arm.when == 0 and takes_missing(nodes, arm.pattern, how) and diverges(nodes, tail_expr(nodes, arm.body), helpers, c.path) then return {kind = "partial", served = r.served} end
   end
   return nil
 end
 
--- The readers to a fixpoint, each a function whose body ends in a read, a
--- reader's call, or a guarded read (guarded_read): {by_key, count}, each
--- by its declaration keys (binding_keys) as {table, kind, module, mli,
--- functor, id}.
-function readers_of(files, typed, at, helpers)
-  local readers = {}
-  local n = 0
-  local grew = true
-  while grew do
-    grew = false
-    for f in files do
-      local nodes = f.nodes
-      for b = 1, #nodes do
-        local held = (nodes[b].kind == "value_binding" and #nodes[b].kids >= 2) and binding_keys(f, nodes, b) or {}
-        if #held > 0 and not has_key(readers, held[1]) then
-          local tail = tail_expr(nodes, function_body(nodes, nodes[b].kids[#nodes[b].kids]))
-          local s = get(at, f.path .. "|" .. tail, nil)
-          local via = called_key(typed[f.path], nodes, tail)
-          local inner = option_inner(typed[f.path], nodes, tail)
-          local got_via = inner > 0 and called_key(typed[f.path], nodes, bare_expr(nodes, inner)) or ""
-          local found = nil
-          if s ~= nil and not s.passed and (s.kind == "read" or s.kind == "partial") then
-            found = {table = s.table, kind = s.kind, module = s.module, mli = s.mli, functor = s.functor, id = s.id}
-          elseif via ~= "" and has_key(readers, via) then
-            found = readers[via]
-          elseif got_via ~= "" and has_key(readers, got_via) then
-            local r = readers[got_via]
-            found = {table = r.table, kind = "partial", module = r.module, mli = r.mli, functor = r.functor, id = r.id}
-          else
-            found = guarded_read(f, typed[f.path], nodes, tail, at, readers, helpers)
-          end
-          if found ~= nil then
-            for key in held do readers[key] = found end
-            n = n + 1
-            grew = true
-          end
-        end
-      end
-    end
-  end
-  return {by_key = readers, count = n}
-end
-
 -- A function binding's parameters that are plain names, each {index (its
 -- place, from 1), table (its name as table_named gives a use of it)}.
-function params_of(f, nodes, b)
+function params_of(c, b)
+  local nodes = c.nodes
   local got = {}
   local j = bare_expr(nodes, nodes[b].kids[#nodes[b].kids])
   local index = 0
@@ -631,7 +685,7 @@ function params_of(f, nodes, b)
       for k in nodes[j].kids do
         if is_pattern(nodes[k]) then
           local p = nodes[bare_pattern(nodes, k)]
-          if p.kind == "Ppat_var" then push(got, {index = index, table = p.name .. " (" .. below_root(ROOT, f.path) .. ":" .. p.line .. ")"}) end
+          if p.kind == "Ppat_var" then push(got, {index = index, table = p.name .. " (" .. below_root(ROOT, c.path) .. ":" .. p.line .. ")"}) end
           break
         end
       end
@@ -642,27 +696,75 @@ function params_of(f, nodes, b)
   return got
 end
 
--- Each write through a writer, as a site: a call of one, writing the
--- table passed at each place it writes. `writers` by declaration key
--- (binding_keys), each {places (by index, the written site's {module,
--- mli, functor, id}), name}.
-function writer_sites(files, typed, writers)
+-- Each named function, read once: {c, held (binding_keys'), tail (its
+-- body's, past its parameters), params (params_of's)}.
+function functions_of(contexts)
+  local got = {}
+  for c in contexts do
+    local nodes = c.nodes
+    for b = 1, #nodes do
+      if nodes[b].kind == "value_binding" and #nodes[b].kids >= 2 then
+        local held = binding_keys(c.f, nodes, b)
+        if #held > 0 then push(got, {c = c, held = held, tail = tail_expr(nodes, function_body(nodes, nodes[b].kids[#nodes[b].kids])), params = params_of(c, b)}) end
+      end
+    end
+  end
+  return got
+end
+
+-- The place of the parameter among `params` named `table`, or 0.
+function param_index(params, table)
+  for p in params do
+    if p.table == table then return p.index end
+  end
+  return 0
+end
+
+-- The readers to a fixpoint, each a function whose body's tail reads
+-- (read_of): {by_key, count, names}, by_key by each declaration key
+-- (binding_keys) as {kind, served, param (the place of the parameter
+-- whose table it reads, or 0)}, names each `key kind` and its param.
+function readers_of(functions, at, helpers)
+  local readers = {}
+  local names = {}
+  local grew = true
+  while grew do
+    grew = false
+    for fn in functions do
+      if not has_key(readers, fn.held[1]) then
+        local x = read_of(fn.c, fn.tail, at, readers, helpers)
+        if x ~= nil then
+          local r = {kind = x.kind, served = x.served, param = param_index(fn.params, x.served.table)}
+          for key in fn.held do readers[key] = r end
+          push(names, fn.held[1] .. " " .. r.kind .. (r.param > 0 and (" of parameter " .. r.param) or ""))
+          grew = true
+        end
+      end
+    end
+  end
+  return {by_key = readers, count = #names, names = names}
+end
+
+-- Each write through a writer, as a site: a call of one, applied,
+-- writing the table passed at each place it writes. `writers` by
+-- declaration key (binding_keys), each {places (by index, what the
+-- written site says of its table)}.
+function writer_sites(contexts, writers)
   local sites = {}
-  for f in files do
-    local t = typed[f.path]
-    local nodes = f.nodes
-    local source_lines = split(read(f.path), "\n")
-    local vars = variables_of(nodes)
+  for c in contexts do
+    local t = c.t
+    local nodes = c.nodes
     for i = 1, #nodes do
-      local key = called_key(t, nodes, i)
+      local key = nodes[i].kind == "Pexp_ident" and fn_key(t, nodes, i) or ""
       if key ~= "" and has_key(writers, key) then
+        local call = call_args(nodes, i)
         local w = writers[key]
-        local name = get(nodes[nodes[i].kids[1]], "name", "")
+        local name = get(nodes[i], "name", "")
         for index in sort(keys(w.places)) do
-          local k = parse_int(index)
-          if k + 1 <= #nodes[i].kids then
-            local o = w.places[index]
-            push(sites, {path = f.path, line = nodes[i].line, kind = "write", table = table_named(t, nodes, source_lines, f.path, nodes[i].line, nodes[i].kids[k + 1], vars), module = o.module, mli = o.mli, text = "via " .. name .. ": " .. cut(source_of(source_lines, nodes[i]), 60), head = "via " .. name, key_type = "", table_type = shown_type(expr_type(t, nodes, nodes[i].kids[k + 1]) or "?"), value = value_of(nodes, source_lines, i), at = i, functor = o.functor, id = o.id})
+          local arg = get(call.args, parse_int(index), 0)
+          if arg > 0 then
+            local line = nodes[call.at].line
+            push(sites, site_with(with_table(w.places[index], table_named(c, line, arg)), {path = c.path, line = line, kind = "write", text = "via " .. name .. ": " .. cut(source_of(c.source_lines, nodes[call.at]), 60), head = "via " .. name, key_type = "", table_type = shown_type(expr_type(t, nodes, arg) or "?"), value = value_of(nodes, c.source_lines, i), at = call.at}))
           end
         end
       end
@@ -673,10 +775,11 @@ end
 
 -- The writers to a fixpoint: each function with a parameter whose
 -- Hashtbl some write reaches (a direct one, or a call passing it on to a
--- writer): {by_key, count}, by_key as writer_sites takes it.
-function writers_of(files, typed, direct_writes)
+-- writer): {by_key, count, names}, by_key as writer_sites takes it,
+-- names each `key` and the places it writes.
+function writers_of(functions, contexts, direct_writes)
   local writers = {}
-  local n = 0
+  local firsts = {}
   local grew = true
   while grew do
     grew = false
@@ -684,51 +787,44 @@ function writers_of(files, typed, direct_writes)
     for s in direct_writes do
       if s.mli == "hashtbl.mli" then written[s.table] = s end
     end
-    for s in writer_sites(files, typed, writers) do
+    for s in writer_sites(contexts, writers) do
       if not has_key(written, s.table) then written[s.table] = s end
     end
-    for f in files do
-      local nodes = f.nodes
-      for b = 1, #nodes do
-        local held = (nodes[b].kind == "value_binding" and #nodes[b].kids >= 2) and binding_keys(f, nodes, b) or {}
-        if #held > 0 then
-          for p in params_of(f, nodes, b) do
-            local index = "" .. p.index
-            if has_key(written, p.table) and not (has_key(writers, held[1]) and has_key(writers[held[1]].places, index)) then
-              local s = written[p.table]
-              if not has_key(writers, held[1]) then
-                local w = {places = {}}
-                for key in held do writers[key] = w end
-                n = n + 1
-              end
-              writers[held[1]].places[index] = {module = s.module, mli = s.mli, functor = s.functor, id = s.id}
-              grew = true
-            end
+    for fn in functions do
+      local first = fn.held[1]
+      for p in fn.params do
+        local index = "" .. p.index
+        if has_key(written, p.table) and not (has_key(writers, first) and has_key(writers[first].places, index)) then
+          if not has_key(writers, first) then
+            local w = {places = {}}
+            for key in fn.held do writers[key] = w end
+            push(firsts, first)
           end
+          writers[first].places[index] = served_of(written[p.table])
+          grew = true
         end
       end
     end
   end
-  return {by_key = writers, count = n}
+  local names = {}
+  for first in firsts do push(names, first .. " at " .. join(sort(keys(writers[first].places)), "/")) end
+  return {by_key = writers, count = #firsts, names = names}
 end
 
--- Each read through a reader: a call of one, as a site.
-function reader_sites(files, typed, readers)
+-- Each read through a reader: a call of one, applied, as a site.
+function reader_sites(contexts, readers)
   local sites = {}
-  for f in files do
-    local t = typed[f.path]
-    local nodes = f.nodes
-    local source_lines = split(read(f.path), "\n")
+  for c in contexts do
+    local nodes = c.nodes
     for i = 1, #nodes do
-      local key = called_key(t, nodes, i)
-      if key ~= "" and has_key(readers, key) then
-        local r = readers[key]
-        local name = get(nodes[nodes[i].kids[1]], "name", "")
-        local got = option_got(t, nodes, i)
+      local r = nodes[i].kind == "Pexp_ident" and reader_call(c, i, readers) or nil
+      if r ~= nil then
+        local whole = r.call.at
+        local got = option_got(c.t, nodes, whole)
         local kind = (got > 0 and r.kind == "read") and "partial" or r.kind
-        local text = "via " .. name .. ": " .. cut(source_of(source_lines, nodes[i]), 60)
+        local text = "via " .. r.name .. ": " .. cut(source_of(c.source_lines, nodes[whole]), 60)
         if got > 0 then text = "Option.get (" .. text .. ")" end
-        push(sites, {path = f.path, line = nodes[i].line, kind = kind, table = r.table, module = r.module, mli = r.mli, text = text, head = "via " .. name, key_type = "", table_type = "", value = value_of(nodes, source_lines, i), at = got > 0 and got or i, functor = r.functor, id = r.id})
+        push(sites, site_with(r.served, {path = c.path, line = nodes[whole].line, kind = kind, text = text, head = "via " .. r.name, key_type = "", table_type = "", value = value_of(nodes, c.source_lines, i), at = got > 0 and got or whole}))
       end
     end
   end
@@ -738,31 +834,30 @@ end
 -- The guard arms over the reads among `sites`, as sites: a match's
 -- arms, and an `if`'s branches when its condition is the read or `not`
 -- of it.
-function guard_sites(files, typed, sites, helpers)
+function guard_sites(contexts, sites, helpers)
   local by_path = {}
-  for f in files do by_path[f.path] = f end
+  for c in contexts do by_path[c.path] = c end
   local got = {}
   for s in sites do
     if s.kind == "read" or s.kind == "partial" then
-      local nodes = by_path[s.path].nodes
+      local c = by_path[s.path]
+      local nodes = c.nodes
       local m = match_over(nodes, s.at)
       if m > 0 then
-        local source_lines = split(read(s.path), "\n")
         for arm in arms_of(nodes, m) do
           if arm.body > 0 and diverges(nodes, tail_expr(nodes, arm.body), helpers, s.path) then
             local guard = tail_expr(nodes, arm.body)
-            push(got, {path = s.path, line = nodes[guard].line, kind = "guard_arm", table = s.table, module = s.module, mli = s.mli, text = source_of(source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, source_lines, m), head = "", key_type = "", table_type = "", value = value_of(nodes, source_lines, m), at = guard, functor = s.functor, id = s.id})
+            push(got, site_with(s, {path = s.path, line = nodes[guard].line, kind = "guard_arm", text = source_of(c.source_lines, nodes[arm.pattern]) .. " <- " .. scrutinee(nodes, c.source_lines, m), head = "", key_type = "", table_type = "", value = value_of(nodes, c.source_lines, m), at = guard}))
           end
         end
       end
-      local c = if_over(typed[s.path], nodes, s.at)
-      if c > 0 then
-        local source_lines = split(read(s.path), "\n")
-        local branches = {{"then", get(nodes[c].kids, 2, 0)}, {"else", get(nodes[c].kids, 3, 0)}}
+      local i = if_over(c.t, nodes, s.at)
+      if i > 0 then
+        local branches = {{"then", get(nodes[i].kids, 2, 0)}, {"else", get(nodes[i].kids, 3, 0)}}
         for b in branches do
           if b[2] > 0 and diverges(nodes, tail_expr(nodes, b[2]), helpers, s.path) then
             local guard = tail_expr(nodes, b[2])
-            push(got, {path = s.path, line = nodes[guard].line, kind = "guard_arm", table = s.table, module = s.module, mli = s.mli, text = b[1] .. " <- if " .. cut(source_of(source_lines, nodes[nodes[c].kids[1]]), 60), head = "", key_type = "", table_type = "", value = value_of(nodes, source_lines, c), at = guard, functor = s.functor, id = s.id})
+            push(got, site_with(s, {path = s.path, line = nodes[guard].line, kind = "guard_arm", text = b[1] .. " <- if " .. cut(source_of(c.source_lines, nodes[nodes[i].kids[1]]), 60), head = "", key_type = "", table_type = "", value = value_of(nodes, c.source_lines, i), at = guard}))
           end
         end
       end
@@ -829,21 +924,24 @@ for f in parsed.files do
   file_order[f.path] = #parsed_paths
 end
 const typed = SELF_TEST and ocaml_types(parsed_paths, {root = PLANTS, build = build_plants(PLANTS), program = OCAML_AST_RUN}) or ocaml_types(parsed_paths, {build = arg("build", ""), program = OCAML_AST_RUN})
+const contexts = {}
+for f in parsed.files do push(contexts, context_of(f, typed)) end
 const helpers = guard_helpers(parsed.files)
-const direct = direct_sites(parsed.files, typed)
-const readers_found = readers_of(parsed.files, typed, direct.at, helpers)
+const direct = direct_sites(contexts)
+const functions = functions_of(contexts)
+const readers_found = readers_of(functions, direct.at, helpers)
 const readers = readers_found.by_key
 const all_sites = {}
 for s in direct.sites do push(all_sites, s) end
-for s in reader_sites(parsed.files, typed, readers) do push(all_sites, s) end
+for s in reader_sites(contexts, readers) do push(all_sites, s) end
 const direct_writes = {}
 for s in direct.sites do
-  if s.kind == "write" and not s.passed then push(direct_writes, s) end
+  if s.kind == "write" and not s.no_table then push(direct_writes, s) end
 end
-const writers_found = writers_of(parsed.files, typed, direct_writes)
+const writers_found = writers_of(functions, contexts, direct_writes)
 const writers = writers_found.by_key
-for s in writer_sites(parsed.files, typed, writers) do push(all_sites, s) end
-for s in guard_sites(parsed.files, typed, all_sites, helpers) do push(all_sites, s) end
+for s in writer_sites(contexts, writers) do push(all_sites, s) end
+for s in guard_sites(contexts, all_sites, helpers) do push(all_sites, s) end
 
 -- The sites in order, each table's together, the tables by first site.
 const ordered = {}
@@ -864,7 +962,7 @@ for o in ordered do
   end
   push(by_table[s.table], s)
   local m = shown_type(s.id) .. " (" .. s.mli .. ")"
-  if s.functor and not get(s, "passed", false) then
+  if s.functor and not get(s, "no_table", false) then
     if not has_key(module_tables, m) then
       module_tables[m] = {first = s, tables = {}, spelled = {}}
       push(module_order, m)
@@ -936,8 +1034,8 @@ end
 if SELF_TEST then
   local held = want_mark_errors(paths, out.found_at, CHECKS)
   local text_of = out.text_of
-  text_of["readers"] = "" .. readers_found.count
-  text_of["writers"] = "" .. writers_found.count
+  text_of["readers"] = join(sort(readers_found.names), ", ")
+  text_of["writers"] = join(sort(writers_found.names), ", ")
   text_of["summary"] = summary
   for key in keys(PLANT_TEXTS) do
     if get(text_of, key, "") ~= PLANT_TEXTS[key] then push(held.wrong, key .. ": text [" .. get(text_of, key, "") .. "], want [" .. PLANT_TEXTS[key] .. "]") end

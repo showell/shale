@@ -1,0 +1,26 @@
+type store = { got : (int, string) Hashtbl.t }
+
+let get_or_fail t k = match Hashtbl.find_opt t k with Some v -> v | None -> failwith "missing" (* want: table, read, guard_arm *)
+let used s k = get_or_fail s.got k (* want: table, partial *)
+let passing t k = get_or_fail t k (* want: table, partial *)
+let used_twice s k = passing s.got k (* want: partial *)
+let piped s k = k |> get_or_fail s.got (* want: partial *)
+let applied s k = get_or_fail s.got @@ k (* want: partial *)
+let dup s k = match Hashtbl.find_opt s.got k with Some _ -> failwith "dup" | None -> k (* want: read, guard_arm *)
+let dup_again s k = dup s k
+let whenever s k = match Hashtbl.find_opt s.got k with None when k > 0 -> failwith "positive" | _ -> "" (* want: read, guard_arm *)
+let whenever_again s k = whenever s k
+let excepted s k = match Hashtbl.find s.got k with v -> v | exception Not_found -> failwith "missing" (* want: partial, guard_arm *)
+let excepted_again s k = excepted s k (* want: partial *)
+let found_refused s k = match Hashtbl.find s.got k with v -> failwith v (* want: partial, guard_arm *)
+let found_refused_again s k = found_refused s k
+let put2 k t = Hashtbl.replace t k "" (* want: table, write *)
+let fill2 s = put2 3 s.got (* want: write *)
+let fill_piped s = s.got |> put2 5 (* want: write *)
+let put_typed (type a) (t : (a, string) Hashtbl.t) (k : a) = Hashtbl.replace t k "" (* want: table, write *)
+let fill_typed s = put_typed s.got 4 (* want: write *)
+let negated_at (flags : (int, unit) Hashtbl.t) k = if not @@ Hashtbl.mem flags k then failwith "unflagged" (* want: table, read, guard_arm *)
+let marked k = Hashtbl.mem Shared.seen k (* want: table, read *)
+let flagged ks = List.filter marked ks
+let ored (t : (int, bool) Hashtbl.t) k = match Hashtbl.find_opt t k with Some true -> 1 | Some false | None -> failwith "unset" (* want: table, read, guard_arm *)
+let ored_again t k = ored t k (* want: table, partial *)
