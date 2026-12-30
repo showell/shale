@@ -1219,7 +1219,7 @@ git_real(repo: Path, shown: Str) -> Str
   impl: prelude git
   kind: internal
 
-git_call(repo: Path, args: List(Str), opts: Opts | Nil, reading: Bool, stdin: Str | Nil, unconfined?: Str) -> RunResult
+git_call(repo: Path, args: List(Str), opts: Opts | Nil, reading: Bool, stdin: Str | Nil, unconfined?: Str, want?: Str) -> RunResult
   impl: prelude git
   kind: internal
 

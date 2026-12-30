@@ -263,6 +263,39 @@ static STATUS_MUST_USE Status host_refuse_gh(Host *h, Run *r, Pos pos, SpawnStrs
     return OK;
 }
 
+// Refuses a plain `git push`, `git fetch` or `git pull` (without `unconfined`
+// or `want`), redirecting to the git prelude's helpers (`git_push`,
+// `git_fetch`, `git_pull_ff`). Without `unconfined`, git over ssh cannot read
+// the user's key and fails later with `Permission denied`, which hides the
+// real fix.
+static STATUS_MUST_USE Status host_refuse_git_remote(Host *h, Run *r, Pos pos, Str who, SpawnStrs argv, Str cwd, bool has_want, bool has_unconfined) {
+    if (has_want || has_unconfined) return OK;
+    Str base = host_base_name(at(argv, 0).s);
+    Str reached = base;
+    if (!host_resolved_name(h, r->ctx.values, at(argv, 0), cwd, &reached)) reached = base;
+    if (!str_eq(base, S("git")) && !str_eq(reached, S("git"))) return OK;
+    for (size_t i = 1; i < argv.len; i++) {
+        Str w = at(argv, i).s;
+        if (str_eq(w, S("--"))) return OK;
+        if (str_eq(w, S("-C")) || str_eq(w, S("-c")) || str_eq(w, S("--git-dir")) || str_eq(w, S("--work-tree")) || str_eq(w, S("--namespace")) || str_eq(w, S("--super-prefix")) || str_eq(w, S("--config-env"))) {
+            i++;
+            continue;
+        }
+        if (str_starts_with(w, S("-"))) continue;
+        if (str_eq(w, S("push"))) {
+            return host_fail(r, pos, CLASS_REFUSED, S("`{s}` of `git push` cannot read the ssh key (nor does a plain run follow the remotes guard); use `git_push(repo, opts)` (or {{want = \"tag: why\"}} for a local remote)"), MESSAGE_ARGS(MESSAGE_FROM_HOST(who)));
+        }
+        if (str_eq(w, S("fetch"))) {
+            return host_fail(r, pos, CLASS_REFUSED, S("`{s}` of `git fetch` cannot read the ssh key; use `git_fetch(repo, opts)` (or {{want = \"tag: why\"}} for a local remote)"), MESSAGE_ARGS(MESSAGE_FROM_HOST(who)));
+        }
+        if (str_eq(w, S("pull"))) {
+            return host_fail(r, pos, CLASS_REFUSED, S("`{s}` of `git pull` cannot read the ssh key; use `git_pull_ff(repo)` (or {{want = \"tag: why\"}} for a local remote)"), MESSAGE_ARGS(MESSAGE_FROM_HOST(who)));
+        }
+        return OK;
+    }
+    return OK;
+}
+
 // Whether `argv0`, an absolute path, is inside a mount marked ` tools`.
 static bool host_under_tools_mount(const Host *h, Str argv0) {
     for (size_t k = 0; k < h->paths.mounts.len; k++) {

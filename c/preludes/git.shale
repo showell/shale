@@ -52,7 +52,7 @@ end
 -- A reading call keeps git's whole output; a changing one its ends, and
 -- prints them when it fails. `unconfined`, a push's reason, runs it outside
 -- the confinement (`run`'s `unconfined`, held to its shape there).
-function git_call(repo, args, opts, reading, stdin, unconfined?)
+function git_call(repo, args, opts, reading, stdin, unconfined?, want?)
   local shown = "`git " .. join(args, " ") .. "`"
   local argv = {"git", "-C", git_real(repo, shown), "-c", "color.ui=never"}
   if reading then push(argv, "--no-optional-locks") end
@@ -65,6 +65,7 @@ function git_call(repo, args, opts, reading, stdin, unconfined?)
   end
   if stdin ~= nil then o.stdin = stdin end
   if unconfined ~= nil then o.unconfined = unconfined end
+  if want ~= nil then o.want = want end
   local r = run(argv, o)
   if r.ended == "exit" and r.code == 0 then return r end
   local said = lines(r.out)
@@ -323,8 +324,13 @@ function git_push(repo, opts?)
     push(args, ref .. ":" .. ref)
   end
   local unconfined = nil
-  if git_remote_over_ssh(repo, remote, true) then unconfined = "git_push: ssh reads the user's key, outside the mounts" end
-  git_call(repo, args, opts, false, nil, unconfined)
+  local want = nil
+  if git_remote_over_ssh(repo, remote, true) then
+    unconfined = "git_push: ssh reads the user's key, outside the mounts"
+  else
+    want = "git-prelude: local remote (no ssh key needed)"
+  end
+  git_call(repo, args, opts, false, nil, unconfined, want)
   return nil
 end
 
@@ -362,8 +368,13 @@ function git_fetch(repo, opts?)
     if opts ~= nil and get(opts, "prune", false) then push(args, "--prune") end
     push(args, remote)
     local unconfined = nil
-    if git_remote_over_ssh(repo, remote, false) then unconfined = "git_fetch: ssh reads the user's key, outside the mounts" end
-    git_call(repo, args, opts, false, nil, unconfined)
+    local want = nil
+    if git_remote_over_ssh(repo, remote, false) then
+      unconfined = "git_fetch: ssh reads the user's key, outside the mounts"
+    else
+      want = "git-prelude: local remote (no ssh key needed)"
+    end
+    git_call(repo, args, opts, false, nil, unconfined, want)
   end
   return nil
 end

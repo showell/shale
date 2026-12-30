@@ -352,7 +352,7 @@ TEST(an_unconfined_run_is_a_git_push_or_a_deploy_to_the_prod_host_alone) {
                   "local out = read(\"where.txt\")\n"
                   "print(g({\"init\", \"-q\", \"-b\", \"master\"}), g({\"add\", \"where.txt\"}), g({\"commit\", \"-q\", \"-m\", \"m\"}))\n"
                   "local o = {timeout_ms = 10000, tail = 3}\n"
-                  "print(c({\"git\", \"push\", \"-q\", out, \"master\"}, o).code ~= 0)\n"
+                  "print(c({\"git\", \"push\", \"-q\", out, \"master\"}, {timeout_ms = 10000, tail = 3, want = \"t: test confined push\"}).code ~= 0)\n"
                   "o.unconfined = \"t: past the mounts\"\n"
                   "print(attempt(c, {\"cp\", \"where.txt\", \"x\"}, o).error)\n"
                   "print(attempt(c, {\"cp\", \"push\", \"x\"}, o).error)\n"
@@ -1564,7 +1564,42 @@ TEST(a_nested_shale_is_not_stopped_at_a_mount_argument_but_a_program_that_only_r
     ran_free(&x);
 }
 
-TEST_PART(run_guards, TEST_CASE(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_resolve), TEST_CASE(a_nested_shale_is_not_stopped_at_a_mount_argument_but_a_program_that_only_resembles_it_is), TEST_CASE(a_program_writes_and_reads_only_where_the_mounts_allow),
+TEST(a_plain_git_push_fetch_or_pull_is_refused_naming_the_prelude_helper) {
+    static Ran x;
+    guards_ran_with(&x, "fake = D/fakebin ro\n", false);
+    guards_zig_fake(&x, "fakebin/git", "#!/bin/sh\necho ok:$*\n");
+    static OsStr path_env[1];
+    SLICE_TYPE(EnvRoom, OsStr);
+    EnvRoom room = {path_env, 1};
+    Buf pb = buf_make(&x.host);
+    EXPECT_EQ(buf_lit(&pb, "PATH="), OK);
+    EXPECT_EQ(buf_str(&pb, ran_at(&x, "fakebin")), OK);
+    EXPECT_EQ(buf_lit(&pb, ":/usr/bin:/bin"), OK);
+    at(room, 0) = os_str_own(buf_view(&pb));
+    x.lh.env = (SpawnStrs){path_env, 1};
+    ran_run(&x, S("function c(a, o) return host(\"run\", a, o) end\n"
+                  "local base = {timeout_ms = 10000, tail = 5}\n"
+                  "print(attempt(c, {\"git\", \"push\"}, base).error)\n"
+                  "print(attempt(c, {\"git\", \"-C\", \".\", \"push\", \"--dry-run\"}, base).error)\n"
+                  "print(attempt(c, {\"git\", \"-c\", \"color.ui=never\", \"fetch\", \"origin\"}, base).error)\n"
+                  "print(attempt(c, {\"git\", \"pull\"}, base).error)\n"
+                  "print(trim(c({\"git\", \"push\"}, {timeout_ms = 10000, tail = 5, want = \"t: local\"}).out))\n"
+                  "print(trim(c({\"git\", \"status\", \"push\"}, base).out))\n"
+                  "print(trim(c({\"git\", \"--\", \"push\"}, base).out))\n"),
+           ran_budgets());
+    EXPECT(x.parsed);
+    EXPECT_OK_IN(&x.r.ctx, x.ran);
+    EXPECT_STR(buf_view(&x.r.out), S("`run` of `git push` cannot read the ssh key (nor does a plain run follow the remotes guard); use `git_push(repo, opts)` (or {want = \"tag: why\"} for a local remote)\n"
+                                     "`run` of `git push` cannot read the ssh key (nor does a plain run follow the remotes guard); use `git_push(repo, opts)` (or {want = \"tag: why\"} for a local remote)\n"
+                                     "`run` of `git fetch` cannot read the ssh key; use `git_fetch(repo, opts)` (or {want = \"tag: why\"} for a local remote)\n"
+                                     "`run` of `git pull` cannot read the ssh key; use `git_pull_ff(repo)` (or {want = \"tag: why\"} for a local remote)\n"
+                                     "ok:push\n"
+                                     "ok:status push\n"
+                                     "ok:-- push\n"));
+    ran_free(&x);
+}
+
+TEST_PART(run_guards, TEST_CASE(a_plain_git_push_fetch_or_pull_is_refused_naming_the_prelude_helper), TEST_CASE(an_argument_that_starts_with_a_mount_and_a_colon_is_refused_for_real_to_resolve), TEST_CASE(a_nested_shale_is_not_stopped_at_a_mount_argument_but_a_program_that_only_resembles_it_is), TEST_CASE(a_program_writes_and_reads_only_where_the_mounts_allow),
           TEST_CASE(a_program_may_not_list_a_folder_above_the_root_but_mkdir_there_says_it_exists), TEST_CASE(git_commits_in_a_mount_and_a_build_writes_its_out_folder_confined),
           TEST_CASE(an_env_that_picks_the_program_needs_a_want), TEST_CASE(a_refused_program_by_another_name_is_refused_by_the_one_it_reaches),
           TEST_CASE(each_kind_of_refused_program_is_refused_by_its_other_names), TEST_CASE(copy_mode_gives_a_copy_its_source_s_bits_and_a_read_only_mount_refuses_it),

@@ -695,7 +695,7 @@ static STATUS_MUST_USE Status host_run_spawned(Host *h, Run *r, Pos pos, SpawnSt
     // The guards' order is the DRAGON at host_guard_program; `secret_args`'
     // markers are held first, the DRAGON at host_secret_args_check.
     TRY(host_secret_args_check(r, pos, argv, &o->secret_args, &o->secrets));
-    HostProgram prog = {S("run"), argv, &o->cwd, &o->env, &o->secrets, host_given(&o->want)};
+    HostProgram prog = {S("run"), argv, &o->cwd, &o->env, &o->secrets, host_given(&o->want), host_given(&o->unconfined)};
     Str cwd = S("");
     TRY(host_guard_program(h, r, pos, &prog, &cwd));
     // The fenced secret's shapes, before any secret is read: the DRAGON at

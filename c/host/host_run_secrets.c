@@ -22,6 +22,7 @@ typedef struct {
     const HostEnvOpt *env;
     const HostEnvOpt *secrets;
     bool has_want;
+    bool has_unconfined;
 } HostProgram;
 
 // The guards a program passes before it starts, one prologue for `run` and
@@ -56,7 +57,8 @@ static STATUS_MUST_USE Status host_guard_program(Host *h, Run *r, Pos pos, const
     TRY(host_refuse_session_env(r, pos, p->who, p->env->names));
     TRY(host_refuse_session_env(r, pos, p->who, p->secrets->names));
     TRY(host_refuse(h, r, pos, p->who, at(p->argv, 0), *cwd, p->has_want));
-    return host_refuse_gh(h, r, pos, p->argv, *cwd);
+    TRY(host_refuse_gh(h, r, pos, p->argv, *cwd));
+    return host_refuse_git_remote(h, r, pos, p->who, p->argv, *cwd, p->has_want, p->has_unconfined);
 }
 
 // ── a secret's bytes, and the scrubber ──

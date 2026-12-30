@@ -275,7 +275,7 @@ static STATUS_MUST_USE Status host_job_start(Host *h, Run *r, Pos pos, ConstValu
     // host_guard_program (host_run_secrets.c).
     HostEnvOpt no_secrets;
     memset(&no_secrets, 0, sizeof no_secrets);
-    HostProgram prog = {S("job_start"), argv, &o.cwd, &o.env, &no_secrets, host_given(&o.want)};
+    HostProgram prog = {S("job_start"), argv, &o.cwd, &o.env, &no_secrets, host_given(&o.want), false};
     Str cwd = S("");
     TRY(host_guard_program(h, r, pos, &prog, &cwd));
     TRY(host_job_argv_fits(r, pos, argv));
