@@ -38,7 +38,15 @@
 -- - a read through a reader: a call of a function whose body after its
 --   parameters ends in a read (through `let ... in` and `;`), or in a
 --   call of another reader, found to a fixpoint over every file: the
---   reader's table (`via known`). A reader is known by its declaration,
+--   reader's table (`via known`); one in a structure sealed by a
+--   signature written out is known by its `val` there too, as its callers
+--   outside name it (x86's `Allocation.integer`). A function whose body
+--   ends in a
+--   `match` or `try` over one read, not in a tuple, with an arm that
+--   always fails (wasm's `read`: `match Hashtbl.find_opt ... with Some r
+--   -> r | None -> failwith ...`) is a reader too, and a call of it a
+--   `partial` read (Steve, 12-29: "yes, count them as readers"). A reader
+--   is known by its declaration,
 --   and the last one of its name at a file's top level also by its name
 --   when an .mli declares it; one in a module inside a file, called
 --   through an .mli, is not.
@@ -57,8 +65,7 @@
 -- twins' operations (ListLabels, MoreLabels), whose labelled arguments the
 -- tree doesn't give: the counts say how many were skipped. Nor is a
 -- read's `Option.get` a partial read, or `if not (mem ...) then fail` a
--- guard, and a function that matches a read and fails on the rest is no
--- reader (wasm's `read`): its callers are uncounted.
+-- guard.
 --
 -- A table is named by the argument the operation takes it as: a record
 -- field by its record's type and the field (`Lower.env.locals`), reached
@@ -158,14 +165,14 @@ const PLANT_TEXTS = {
   ["h (ops.ml:6)"] = "table h (ops.ml:6): (int, int) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys (if b.key > 0 then 1 else 2) 1, _.key 1, a constant 1, fst _ 1; 2 writes, 2 reads, 0 partial, 0 guard arms",
   ["c (ops.ml:6)"] = "table c (ops.ml:6): (Ops.k, int) Hashtbl.t; key Ops.k; Hashtbl (hashtbl.mli); keys K 1; 0 writes, 1 read, 0 partial, 0 guard arms",
   ["Ops.held.cells"] = "table Ops.held.cells: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 3, a constant 1; 1 write, 3 reads, 0 partial, 1 guard arm",
-  ["summary"] = "map_table_flow (OCaml): 8 files; 23 tables, 2 functor modules, 19 readers; 15 writes, 35 reads, 5 partial, 9 guard arms; 1 Labels operation not read",
-  ["Tables.env.locals"] = "table Tables.env.locals: Tables.bound Map.Make(Int).t; key int; Slots (map.mli); keys local_slot _ 5, via Tables.known 3, a constant 2, via Lookup.find_local 1, via User.look 1, via early 1, via known 1, via known_again 1; 2 writes, 13 reads, 0 partial, 4 guard arms",
+  ["summary"] = "map_table_flow (OCaml): 8 files; 23 tables, 2 functor modules, 30 readers; 15 writes, 37 reads, 9 partial, 10 guard arms; 1 Labels operation not read",
+  ["Tables.env.locals"] = "table Tables.env.locals: Tables.bound Map.Make(Int).t; key int; Slots (map.mli); keys local_slot _ 6, via Tables.known 4, a constant 2, via Tables.read 2, via Lookup.find_local 1, via Sealed.get 1, via User.look 1, via early 1, via known 1, via known_again 1, via read_again 1; 2 writes, 15 reads, 4 partial, 5 guard arms",
   ["Tables.env.arrays"] = "table Tables.env.arrays: int Map.Make(Int).t; key int; Slots (map.mli); keys array_slot _ 3; 1 write, 1 read, 1 partial, 1 guard arm",
   ["Registers.state.reads"] = "table Registers.state.reads: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys index 2; 1 write, 1 read, 0 partial, 1 guard arm",
   ["seen (registers.ml:10)"] = "table seen (registers.ml:10): (string, int) Hashtbl.t; key string; H (hashtbl.mli) / Hashtbl (hashtbl.mli); keys a constant 2; 1 write, 0 reads, 1 partial, 0 guard arms",
   ["t (registers.ml:18)"] = "table t (registers.ml:18): (int, 'a) Hashtbl.t; key (none given); Hashtbl (hashtbl.mli); keys (no key) 1; 0 writes, 1 read, 0 partial, 0 guard arms",
   ["(none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32)"] = "table (none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32): (none given); key int; Slots (map.mli); keys k 1; 0 writes, 1 read, 0 partial, 0 guard arms",
-  ["readers"] = "19",
+  ["readers"] = "30",
   ["Ops.poly.slots"] = "table Ops.poly.slots: (int, 'a) Hashtbl.t / (int, int) Hashtbl.t / (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys a constant 3; 0 writes, 3 reads, 0 partial, 0 guard arms",
 }
 
@@ -345,6 +352,28 @@ function match_over(nodes, at)
   return 0
 end
 
+-- The line of the `val` that seals binding `b` named `name`, when `b`
+-- stands in a structure sealed by a signature written out (`module A :
+-- sig val integer : ... end = struct let integer ... end`): where the
+-- typer says a call of it from outside is declared. 0 for none.
+function sealing_val_line(nodes, b, name)
+  local item = nodes[b].parent
+  if nodes[item].kind ~= "Pstr_value" then return 0 end
+  local structure = nodes[item].parent
+  local c = nodes[structure].parent
+  if nodes[structure].kind ~= "Pmod_structure" or c == 0 or nodes[c].kind ~= "Pmod_constraint" then return 0 end
+  local signature = nodes[c].kids[#nodes[c].kids]
+  if nodes[signature].kind ~= "Pmty_signature" then return 0 end
+  for s in nodes[signature].kids do
+    if nodes[s].kind == "Psig_value" then
+      for d in nodes[s].kids do
+        if nodes[d].kind == "value_description" and get(nodes[d], "name", "") == name then return nodes[d].line end
+      end
+    end
+  end
+  return 0
+end
+
 -- The last binding at a file's top level of `name`, the one an .mli
 -- exports, or 0.
 function last_top(nodes, name)
@@ -372,6 +401,8 @@ function binding_keys(f, nodes, b)
   if p.kind ~= "Ppat_var" or function_body(nodes, nodes[b].kids[#nodes[b].kids]) == 0 then return {} end
   local file = below_root(ROOT, f.path)
   local got = {file .. ":" .. p.line .. " " .. p.name}
+  local sealed = sealing_val_line(nodes, b, p.name)
+  if sealed > 0 then push(got, file .. ":" .. sealed .. " " .. p.name) end
   local item = nodes[b].parent
   if nodes[item].kind == "Pstr_value" and nodes[nodes[item].parent].kind == "structure" and last_top(nodes, p.name) == b then push(got, file .. " top " .. p.name) end
   return got
@@ -443,10 +474,34 @@ function direct_sites(files, typed)
   return {sites = sites, at = at, skipped = skipped}
 end
 
--- The readers to a fixpoint, each a function whose body ends in a read or
--- a reader's call: {by_key, count}, each by its declaration keys
+-- What a `match` or `try` at `m` reads when it is over one read alone (a
+-- site or a reader's call, not in a tuple) and some arm of it always
+-- fails: {table, kind = "partial", ...}, its reader a lookup that fails
+-- when the key is missing; else nil.
+function guarded_read(f, t, nodes, m, at, readers, helpers)
+  if m == 0 or (nodes[m].kind ~= "Pexp_match" and nodes[m].kind ~= "Pexp_try") then return nil end
+  local over = bare_expr(nodes, nodes[m].kids[1])
+  local s = get(at, f.path .. "|" .. over, nil)
+  local via = called_key(t, nodes, over)
+  local r = nil
+  if s ~= nil and not s.passed and (s.kind == "read" or s.kind == "partial") then
+    r = s
+  elseif via ~= "" and has_key(readers, via) then
+    r = readers[via]
+  end
+  if r == nil then return nil end
+  for arm in arms_of(nodes, m) do
+    if arm.body > 0 and diverges(nodes, tail_expr(nodes, arm.body), helpers, f.path) then
+      return {table = r.table, kind = "partial", module = r.module, mli = r.mli, functor = r.functor, id = r.id}
+    end
+  end
+  return nil
+end
+
+-- The readers to a fixpoint, each a function whose body ends in a read, a
+-- reader's call, or a guarded read (guarded_read): {by_key, count}, each by its declaration keys
 -- (binding_keys) as {table, kind, module, mli, functor, id}.
-function readers_of(files, typed, at)
+function readers_of(files, typed, at, helpers)
   local readers = {}
   local n = 0
   local grew = true
@@ -465,6 +520,8 @@ function readers_of(files, typed, at)
             found = {table = s.table, kind = s.kind, module = s.module, mli = s.mli, functor = s.functor, id = s.id}
           elseif via ~= "" and has_key(readers, via) then
             found = readers[via]
+          else
+            found = guarded_read(f, typed[f.path], nodes, tail, at, readers, helpers)
           end
           if found ~= nil then
             for key in held do readers[key] = found end
@@ -580,7 +637,7 @@ end
 const typed = SELF_TEST and ocaml_types(parsed_paths, {root = PLANTS, build = build_plants(PLANTS), program = OCAML_AST_RUN}) or ocaml_types(parsed_paths, {build = arg("build", ""), program = OCAML_AST_RUN})
 const helpers = guard_helpers(parsed.files)
 const direct = direct_sites(parsed.files, typed)
-const readers_found = readers_of(parsed.files, typed, direct.at)
+const readers_found = readers_of(parsed.files, typed, direct.at, helpers)
 const readers = readers_found.by_key
 const all_sites = {}
 for s in direct.sites do push(all_sites, s) end

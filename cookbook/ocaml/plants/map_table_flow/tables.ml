@@ -31,3 +31,11 @@ let use env l = match known_again env l with Some _ -> 1 | None -> assert false 
 let emptied env l = match Slots.remove (local_slot l) env.locals with m when Slots.is_empty m -> invalid_arg "emptied" | m -> m (* want: write *)
 let finder k = Slots.find_opt k (* want: table, read *)
 let gathered = List.fold_left (fun found l -> Slots.add l 1 found) Slots.empty [ 1; 2 ] (* want: table, write *)
+
+module Sealed : sig
+  val get : env -> local -> bound
+end = struct
+  let get env l = match Slots.find_opt (local_slot l) env.locals with Some b -> b | None -> failwith "unbound" (* want: read, guard_arm *)
+end
+
+let sealed_get env l = Sealed.get env l (* want: partial *)

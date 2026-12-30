@@ -1,4 +1,9 @@
 let look env l = Tables.known env l (* want: read *)
 let looked env l = match Lookup.find_local env l with Some _ -> 0 | None -> failwith "unbound" (* want: read, guard_arm *)
 let sub_look env l = Lookup.Sub.find_local env l
+let read_twice env l = Tables.read env l + 1 (* want: partial *)
+let read_again env l = Tables.read env l (* want: partial *)
+let read_thrice env l = read_again env l (* want: partial *)
+let defaulted env l = match Tables.known env l with Some _ -> 1 | None -> 0 (* want: read *)
+let use_defaulted env l = defaulted env l
 let again env l = Lookup.redefined env l
