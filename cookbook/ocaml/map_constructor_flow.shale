@@ -138,11 +138,6 @@ function module_of(path)
   return upper(sub(stem, 1, 1)) .. sub(stem, 2)
 end
 
-function padded(n)
-  local s = "" .. n
-  while #s < 7 do s = "0" .. s end
-  return s
-end
 
 -- The nodes of the subtree at `i`: `i` and the indexes after it, up to
 -- this one, exclusive.

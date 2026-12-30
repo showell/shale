@@ -73,6 +73,7 @@ let measured = function
 let round = function Circle _ -> true | Square _ | Dot -> false (* want: bool_match *)
 
 let first l = List.hd l (* want: partial *)
+let paired l = List.assq 1 l (* want: partial *)
 
 let sums xs ys = List.map2 ( + ) xs ys (* want: partial *)
 

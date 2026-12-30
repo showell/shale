@@ -260,6 +260,33 @@ function value_declared(t, nodes, i)
   return fact_at(t.values, nodes, i, EXPR_THROUGH)
 end
 
+-- The stdlib's partial functions, each raising on part of its input, by
+-- the .mli the typer says declares it and its name.
+const STDLIB_PARTIAL = {
+  ["list.mli"] = {hd = true, tl = true, nth = true, assoc = true, assq = true, find = true, combine = true, map2 = true, rev_map2 = true, iter2 = true, fold_left2 = true, fold_right2 = true, for_all2 = true, exists2 = true},
+  ["array.mli"] = {map2 = true, iter2 = true, for_all2 = true, exists2 = true},
+  ["option.mli"] = {get = true},
+  ["hashtbl.mli"] = {find = true},
+  ["map.mli"] = {find = true},
+  ["string.mli"] = {sub = true, index = true, rindex = true},
+  ["stdlib.mli"] = {int_of_string = true, float_of_string = true},
+}
+
+-- Each stdlib .mli whose module has a Labels twin (`ListLabels`,
+-- `StdLabels.List`, `MoreLabels.Hashtbl`), and the .mli that declares the
+-- twin's functions.
+const LABELS_TWIN = {["list.mli"] = "listLabels.mli", ["array.mli"] = "arrayLabels.mli", ["string.mli"] = "stringLabels.mli", ["hashtbl.mli"] = "moreLabels.mli", ["map.mli"] = "moreLabels.mli"}
+
+-- Whether the function `name` the typer says `mli` declares is one of
+-- the stdlib's partial ones (STDLIB_PARTIAL), or its Labels twin's.
+function stdlib_partial(mli, name)
+  if has_key(STDLIB_PARTIAL, mli) and has_key(STDLIB_PARTIAL[mli], name) then return true end
+  for base in keys(LABELS_TWIN) do
+    if LABELS_TWIN[base] == mli and has_key(STDLIB_PARTIAL[base], name) then return true end
+  end
+  return false
+end
+
 -- The plant folder `dir`'s .ml and .mli files built by dune as one
 -- library, in a folder of this run's, given back as its `build` (with
 -- `root = dir`, ocaml_types reads the plants where they are: each .cmt's

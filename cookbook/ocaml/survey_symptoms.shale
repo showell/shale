@@ -40,8 +40,8 @@
 --   a helper's, or `assert false`; `assert n > 0` may pass), found to a
 --   fixpoint: a top-level one is known by its name in every file, a local
 --   one only in its own file. The text is the call.
--- - `guard_arm`: an arm whose body ends in one that always fails (through `let ... in`
---   and `;`), at the guard's line; the text is the arm's pattern, then
+-- - `guard_arm`: an arm whose body ends in one that always fails
+--   (through `let ... in` and `;`), at the guard's line; the text is the arm's pattern, then
 --   ` <- ` and what the match is over, then ` : ` and its type, the
 --   typed tree's (`int option`, `exn` for a `try`): the states that type
 --   admits and the code refuses. Its guard is no `guard` line of its own.
@@ -96,10 +96,10 @@
 -- An empty match, `match n with _ -> .`, is a proof, not a sign, and a
 -- raise of the program's own exception is its meaning, not a guard.
 --
--- Only `partial`, `guard_arm` and `id_index` read the types; the rest read the syntax
--- tree, so names are read as written: a helper is known by its last part,
--- and a constructor by its name. The lines come between
--- two copies of the counts. `self_test=1` reads
+-- Only `partial`, `guard_arm` and `id_index` read the types; the rest
+-- read the syntax tree, so names are read as written: a helper is known by
+-- its last part, and a constructor by its name. The lines come between two
+-- copies of the counts. `self_test=1` reads
 -- `cookbook/ocaml/plants/survey_symptoms/`, built by dune in a folder of
 -- the run's (typed.shale's `build_plants`), each line ending
 -- `(* want: <kinds> *)` giving exactly those findings, and a `quiet_*.ml`
@@ -119,33 +119,6 @@ use("cookbook:ocaml/parsed.shale")
 use("cookbook:ocaml/typed.shale")
 
 const KINDS = {"guard", "guard_arm", "boundary", "bool_match", "partial", "bare_field", "int_key", "id_index"}
--- The partial functions, by their module's .mli and their name, where the
--- typer says each is declared; a module's Labels twin (`ListLabels`,
--- `StdLabels.List`, `MoreLabels.Hashtbl`) declares its own.
-const PARTIAL_BY_MLI = {
-  ["list.mli"] = {"hd", "tl", "nth", "assoc", "find", "combine", "map2", "rev_map2", "iter2", "fold_left2", "fold_right2", "for_all2", "exists2"},
-  ["array.mli"] = {"map2", "iter2", "for_all2", "exists2"},
-  ["option.mli"] = {"get"},
-  ["hashtbl.mli"] = {"find"},
-  ["map.mli"] = {"find"},
-  ["string.mli"] = {"sub", "index", "rindex"},
-  ["stdlib.mli"] = {"int_of_string", "float_of_string"},
-}
-const LABELS_TWIN = {["list.mli"] = "listLabels.mli", ["array.mli"] = "arrayLabels.mli", ["string.mli"] = "stringLabels.mli", ["hashtbl.mli"] = "moreLabels.mli", ["map.mli"] = "moreLabels.mli"}
-
--- PARTIAL_BY_MLI as `<.mli> <name>` keys, each Labels twin's too.
-function partial_keys()
-  local got = {}
-  for mli in keys(PARTIAL_BY_MLI) do
-    for name in PARTIAL_BY_MLI[mli] do
-      got[mli .. " " .. name] = true
-      if has_key(LABELS_TWIN, mli) then got[LABELS_TWIN[mli] .. " " .. name] = true end
-    end
-  end
-  return got
-end
-
-const PARTIAL = partial_keys()
 const PLAIN_CONSTRUCTORS = {Some = true, None = true, ["true"] = true, ["false"] = true, ["()"] = true, ["::"] = true, ["[]"] = true, Ok = true, Error = true}
 const BARE_TYPES = {int = true, bool = true, string = true, option = true}
 const INT_TABLE_MAKERS = {["Map.Make"] = true, ["Hashtbl.Make"] = true, ["Hashtbl.MakeSeeded"] = true}
@@ -379,23 +352,14 @@ function is_int_type(n)
   return n.kind == "Ptyp_constr" and get(n, "name", "") == "int"
 end
 
-function padded(n)
-  local s = "" .. n
-  while #s < 7 do s = "0" .. s end
-  return s
-end
-
 -- The partial function node `i` names, its `<.mli> <name>` key, or "".
 function partial_named(t, nodes, i)
   local v = value_declared(t, nodes, i)
   if v == nil then return "" end
-  local key = v.file .. " " .. last_part(v.path)
-  if has_key(PARTIAL, key) then return v.file end
+  if stdlib_partial(v.file, last_part(v.path)) then return v.file end
   return ""
 end
 
--- The signs in one parsed file, each {line, kind, where, text}; `t` its
--- types (typed.shale).
 -- The modules around node `i`, outermost first, joined by `.`.
 function modules_around(nodes, i)
   local names = {}
@@ -505,6 +469,8 @@ function declared_types_of(files, typed)
   return kept
 end
 
+-- The signs in one parsed file, each {line, kind, where, text}; `t` its
+-- types (typed.shale).
 function signs_of(f, helpers, modules, t, ids, declared_types)
   local nodes = f.nodes
   local source_lines = split(read(f.path), "\n")

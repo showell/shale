@@ -303,11 +303,22 @@ function arms_of(nodes, i)
   return arms
 end
 
+-- `s` cut to `n` characters, its last three `...` when it is cut.
+function cut(s, n)
+  if #s > n then return sub(s, 1, n - 3) .. "..." end
+  return s
+end
+
+-- `n` as seven digits, zeros before it, so numbers sort as text.
+function padded(n)
+  local s = "" .. n
+  while #s < 7 do s = "0" .. s end
+  return s
+end
+
 -- What a match is over: a `match`'s or `try`'s first expression, cut to 60
 -- characters, or "function" for a `function`.
 function scrutinee(nodes, source_lines, i)
   if nodes[i].kind == "Pexp_function" then return "function" end
-  local text = source_of(source_lines, nodes[nodes[i].kids[1]])
-  if #text > 60 then text = sub(text, 1, 57) .. "..." end
-  return text
+  return cut(source_of(source_lines, nodes[nodes[i].kids[1]]), 60)
 end

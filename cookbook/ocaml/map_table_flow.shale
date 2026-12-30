@@ -34,7 +34,8 @@
 -- - read: Map's find_opt and mem; Hashtbl's find_opt, find_all and mem;
 --   List's assoc_opt, assq_opt, mem_assoc and mem_assq;
 -- - partial: a read that raises when the key is missing, Map's and
---   Hashtbl's find, List's assoc and assq, and a read the stdlib's
+--   Hashtbl's find, List's assoc and assq (typed.shale's STDLIB_PARTIAL),
+--   and a read the stdlib's
 --   `Option.get` is applied to (`Option.get (find_opt ...)`, `find_opt
 --   ... |> Option.get`, `@@`; Steve, 12-30: "yes to both, count them");
 -- - a read through a reader: a call of a function whose body after its
@@ -144,14 +145,16 @@ use("cookbook:ocaml/typed.shale")
 
 const CHECKS = {"table", "module", "write", "read", "partial", "guard_arm"}
 
--- Each table operation by its .mli and name: its kind, and which of its
--- arguments are the table and the key, counted from 1.
+-- Each table operation by its .mli and name: its kind, a read one of
+-- the stdlib's partial functions (typed.shale's STDLIB_PARTIAL) being
+-- `partial`, and which of its arguments are the table and the key, counted
+-- from 1.
 const OPS = {
   ["map.mli"] = {
     add = {kind = "write", table = 3, key = 1},
     update = {kind = "write", table = 3, key = 1},
     remove = {kind = "write", table = 2, key = 1},
-    find = {kind = "partial", table = 2, key = 1},
+    find = {kind = "read", table = 2, key = 1},
     find_opt = {kind = "read", table = 2, key = 1},
     mem = {kind = "read", table = 2, key = 1},
   },
@@ -159,14 +162,14 @@ const OPS = {
     add = {kind = "write", table = 1, key = 2},
     replace = {kind = "write", table = 1, key = 2},
     remove = {kind = "write", table = 1, key = 2},
-    find = {kind = "partial", table = 1, key = 2},
+    find = {kind = "read", table = 1, key = 2},
     find_opt = {kind = "read", table = 1, key = 2},
     find_all = {kind = "read", table = 1, key = 2},
     mem = {kind = "read", table = 1, key = 2},
   },
   ["list.mli"] = {
-    assoc = {kind = "partial", table = 2, key = 1},
-    assq = {kind = "partial", table = 2, key = 1},
+    assoc = {kind = "read", table = 2, key = 1},
+    assq = {kind = "read", table = 2, key = 1},
     assoc_opt = {kind = "read", table = 2, key = 1},
     assq_opt = {kind = "read", table = 2, key = 1},
     mem_assoc = {kind = "read", table = 2, key = 1},
@@ -205,17 +208,6 @@ function shown_type(s)
   return substitute(s, "Stdlib__", "", {missing_ok = true})
 end
 
-function cut(s, n)
-  if #s > n then return sub(s, 1, n - 3) .. "..." end
-  return s
-end
-
-function padded(n)
-  local s = "" .. n
-  while #s < 7 do s = "0" .. s end
-  return s
-end
-
 -- The module whose `t` an operation's table argument is, by the typer's
 -- canonical path (`Stdlib__Map.Make(Stdlib__Int)`, `Lower.Operands`),
 -- from the operation's type and its table's place; "" when that isn't a
@@ -245,7 +237,8 @@ function op_named(t, nodes, i)
   local id = table_module(expr_type(t, nodes, i) or "", op.table)
   if id == "" then id = join(held, ".") end
   local own = v.file == "list.mli" or id == "Stdlib__Hashtbl"
-  return {kind = op.kind, table = op.table, key = op.key, mli = v.file, module = join(held, "."), id = id, functor = not own}
+  local kind = (op.kind == "read" and stdlib_partial(v.file, name)) and "partial" or op.kind
+  return {kind = kind, table = op.table, key = op.key, mli = v.file, module = join(held, "."), id = id, functor = not own}
 end
 
 -- The arguments a name at `i` is applied to, in order, through `|>` and
@@ -451,21 +444,17 @@ function fn_key(t, nodes, i)
   return v.file .. ":" .. v.line .. " " .. last_part(v.path)
 end
 
--- The Labels twins' .mli files, each with the .mli whose operations it
--- relabels.
-const LABELS_TWINS = {["listLabels.mli"] = {"list.mli"}, ["moreLabels.mli"] = {"hashtbl.mli", "map.mli"}}
-
--- Whether node `i` names a Labels twin's table operation, which this
--- doesn't read: ListLabels' assoc lists, and MoreLabels' Hashtbl and Map
--- by the operation's type (not its Set, whose `mem` and `add` share the
--- names).
+-- Whether node `i` names a Labels twin's table operation (typed.shale's
+-- LABELS_TWIN), which this doesn't read: ListLabels' assoc lists, and
+-- MoreLabels' Hashtbl and Map by the operation's type (not its Set, whose
+-- `mem` and `add` share the names).
 function labels_twin_op(t, nodes, i)
   local v = value_declared(t, nodes, i)
-  if v == nil or not has_key(LABELS_TWINS, v.file) then return false end
+  if v == nil then return false end
   local typed_as = expr_type(t, nodes, i) or ""
   if v.file == "moreLabels.mli" and not contains(typed_as, "Hashtbl") and not contains(typed_as, "Map.") then return false end
-  for mli in LABELS_TWINS[v.file] do
-    if has_key(OPS[mli], last_part(v.path)) then return true end
+  for mli in keys(OPS) do
+    if get(LABELS_TWIN, mli, "") == v.file and has_key(OPS[mli], last_part(v.path)) then return true end
   end
   return false
 end
