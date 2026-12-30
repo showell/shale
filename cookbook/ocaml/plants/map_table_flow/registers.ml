@@ -27,3 +27,10 @@ end)
 
 let named = Names.create 4
 let name n = Names.replace named n () (* want: module, table, write *)
+let put t k = Hashtbl.replace t k "" (* want: table, write *)
+let put_again t k = put t k (* want: table, write *)
+
+let filled () =
+  let mine = Hashtbl.create 4 in
+  put_again mine 1; (* want: table, write *)
+  Hashtbl.find_opt mine 1 (* want: read *)

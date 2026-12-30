@@ -27,6 +27,7 @@ type held = { cells : (int, string) Hashtbl.t }
 
 let cell { cells } k = match Hashtbl.find_opt cells k with Some c -> c | None -> failwith "no cell" (* want: table, read, guard_arm *)
 let set_cell h k = Hashtbl.replace h.cells k "" (* want: write *)
+let fill_cells h = Registers.put h.cells 2 (* want: write *)
 let named_cell { cells = (found : (int, string) Hashtbl.t) } k = Hashtbl.mem found k (* want: read *)
 let alias_name { cells = (c as d) } = Hashtbl.find_opt d 4 (* want: read *)
 let shadow { cells } k = let cells = Hashtbl.create 1 in Hashtbl.replace cells k ""; cells (* want: table, write *)

@@ -77,10 +77,17 @@
 -- (compiler_layers/x86/x86.ml:974)`, so each parameter is a table of its
 -- own), and anything else by its text and the run's path and line (a
 -- record type declared in a module inside a file by its full path,
--- `X86.Allocation.t.integers`). A field's table follows the field; a value built and then stored in a
--- field (`Slots.add k v found` folded into `fixed`), and a table handed
--- to a function that writes it (x86's `touched`), is a table of its own:
--- writes are not traced through functions as reads are.
+-- `X86.Allocation.t.integers`). A field's table follows the field; a
+-- value built and then stored in a field (`Slots.add k v found` folded
+-- into `fixed`) is a table of its own. A Hashtbl handed to a writer is
+-- written there (Steve, 12-29: "yes, trace writes through functions
+-- too"): a writer is a function with a parameter (a plain name) whose
+-- Hashtbl some write reaches, directly or by a call passing it on to a
+-- writer, found to a fixpoint over every file, and a call of one is a
+-- `write` of the table it is given at that place (`via touched`), its
+-- arguments counted in order, so a labelled one can be miscounted. A
+-- Map's or a list's write gives a new table and leaves its argument
+-- alone, so it makes no writer.
 --
 -- The lines: first each functor's module (a Map.Make's, a Hashtbl.Make's),
 -- at its first site, then each table, by its first site, with its sites in
@@ -159,19 +166,20 @@ const OPS = {
 
 -- The plants' table and module texts the self-test holds, by name.
 const PLANT_TEXTS = {
-  ["Map.Make(Int) (map.mli)"] = "module M / S / Slots = Map.Make(Int) (map.mli): 6 tables: Tables.env.arrays, Tables.env.locals, found (tables.ml:33), m (ops.ml:24), m (ops.ml:33), m (ops.ml:6)",
+  ["Map.Make(Int) (map.mli)"] = "module M / S / Slots = Map.Make(Int) (map.mli): 6 tables: Tables.env.arrays, Tables.env.locals, found (tables.ml:33), m (ops.ml:24), m (ops.ml:34), m (ops.ml:6)",
   ["Registers.Names (hashtbl.mli)"] = "module Names = Registers.Names (hashtbl.mli): 1 table: named (registers.ml:28)",
   ["h (ops.ml:6)"] = "table h (ops.ml:6): (int, int) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys (if b.key > 0 then 1 else 2) 1, _.key 1, a constant 1, fst _ 1; 2 writes, 2 reads, 0 partial, 0 guard arms",
   ["c (ops.ml:6)"] = "table c (ops.ml:6): (Ops.k, int) Hashtbl.t; key Ops.k; Hashtbl (hashtbl.mli); keys K 1; 0 writes, 1 read, 0 partial, 0 guard arms",
-  ["Ops.held.cells"] = "table Ops.held.cells: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 3, a constant 1; 1 write, 3 reads, 0 partial, 1 guard arm",
-  ["summary"] = "map_table_flow (OCaml): 8 files; 23 tables, 2 functor modules, 30 readers; 15 writes, 37 reads, 9 partial, 10 guard arms; 1 Labels operation not read",
+  ["Ops.held.cells"] = "table Ops.held.cells: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys k 3, a constant 1, via Registers.put 1; 2 writes, 3 reads, 0 partial, 1 guard arm",
+  ["summary"] = "map_table_flow (OCaml): 8 files; 26 tables, 2 functor modules, 31 readers, 3 writers; 19 writes, 38 reads, 9 partial, 10 guard arms; 1 Labels operation not read",
   ["Tables.env.locals"] = "table Tables.env.locals: Tables.bound Map.Make(Int).t; key int; Slots (map.mli); keys local_slot _ 6, via Tables.known 4, a constant 2, via Tables.read 2, via Lookup.find_local 1, via Sealed.get 1, via User.look 1, via early 1, via known 1, via known_again 1, via read_again 1; 2 writes, 15 reads, 4 partial, 5 guard arms",
   ["Tables.env.arrays"] = "table Tables.env.arrays: int Map.Make(Int).t; key int; Slots (map.mli); keys array_slot _ 3; 1 write, 1 read, 1 partial, 1 guard arm",
   ["Registers.state.reads"] = "table Registers.state.reads: (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys index 2; 1 write, 1 read, 0 partial, 1 guard arm",
   ["seen (registers.ml:10)"] = "table seen (registers.ml:10): (string, int) Hashtbl.t; key string; H (hashtbl.mli) / Hashtbl (hashtbl.mli); keys a constant 2; 1 write, 0 reads, 1 partial, 0 guard arms",
   ["t (registers.ml:18)"] = "table t (registers.ml:18): (int, 'a) Hashtbl.t; key (none given); Hashtbl (hashtbl.mli); keys (no key) 1; 0 writes, 1 read, 0 partial, 0 guard arms",
   ["(none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32)"] = "table (none given, at cookbook:ocaml/plants/map_table_flow/tables.ml:32): (none given); key int; Slots (map.mli); keys k 1; 0 writes, 1 read, 0 partial, 0 guard arms",
-  ["readers"] = "30",
+  ["readers"] = "31",
+  ["writers"] = "3",
   ["Ops.poly.slots"] = "table Ops.poly.slots: (int, 'a) Hashtbl.t / (int, int) Hashtbl.t / (int, string) Hashtbl.t; key int; Hashtbl (hashtbl.mli); keys a constant 3; 0 writes, 3 reads, 0 partial, 0 guard arms",
 }
 
@@ -498,8 +506,9 @@ function guarded_read(f, t, nodes, m, at, readers, helpers)
 end
 
 -- The readers to a fixpoint, each a function whose body ends in a read, a
--- reader's call, or a guarded read (guarded_read): {by_key, count}, each by its declaration keys
--- (binding_keys) as {table, kind, module, mli, functor, id}.
+-- reader's call, or a guarded read (guarded_read): {by_key, count}, each
+-- by its declaration keys (binding_keys) as {table, kind, module, mli,
+-- functor, id}.
 function readers_of(files, typed, at, helpers)
   local readers = {}
   local n = 0
@@ -532,6 +541,99 @@ function readers_of(files, typed, at, helpers)
     end
   end
   return {by_key = readers, count = n}
+end
+
+-- A function binding's parameters that are plain names, each {index (its
+-- place, from 1), table (its name as table_named gives a use of it)}.
+function params_of(f, nodes, b)
+  local got = {}
+  local j = bare_expr(nodes, nodes[b].kids[#nodes[b].kids])
+  local index = 0
+  while nodes[j].kind == "Pexp_fun" or nodes[j].kind == "Pexp_newtype" do
+    if nodes[j].kind == "Pexp_fun" then
+      index = index + 1
+      for k in nodes[j].kids do
+        if is_pattern(nodes[k]) then
+          local p = nodes[bare_pattern(nodes, k)]
+          if p.kind == "Ppat_var" then push(got, {index = index, table = p.name .. " (" .. below_root(ROOT, f.path) .. ":" .. p.line .. ")"}) end
+          break
+        end
+      end
+    end
+    local kids = nodes[j].kids
+    j = bare_expr(nodes, kids[#kids])
+  end
+  return got
+end
+
+-- Each write through a writer, as a site: a call of one, writing the
+-- table passed at each place it writes. `writers` by declaration key
+-- (binding_keys), each {places (by index, the written site's {module,
+-- mli, functor, id}), name}.
+function writer_sites(files, typed, writers)
+  local sites = {}
+  for f in files do
+    local t = typed[f.path]
+    local nodes = f.nodes
+    local source_lines = split(read(f.path), "\n")
+    local vars = variables_of(nodes)
+    for i = 1, #nodes do
+      local key = called_key(t, nodes, i)
+      if key ~= "" and has_key(writers, key) then
+        local w = writers[key]
+        local name = get(nodes[nodes[i].kids[1]], "name", "")
+        for index in sort(keys(w.places)) do
+          local k = parse_int(index)
+          if k + 1 <= #nodes[i].kids then
+            local o = w.places[index]
+            push(sites, {path = f.path, line = nodes[i].line, kind = "write", table = table_named(t, nodes, source_lines, f.path, nodes[i].line, nodes[i].kids[k + 1], vars), module = o.module, mli = o.mli, text = "via " .. name .. ": " .. cut(source_of(source_lines, nodes[i]), 60), head = "via " .. name, key_type = "", table_type = shown_type(expr_type(t, nodes, nodes[i].kids[k + 1]) or "?"), value = value_of(nodes, source_lines, i), at = i, functor = o.functor, id = o.id})
+          end
+        end
+      end
+    end
+  end
+  return sites
+end
+
+-- The writers to a fixpoint: each function with a parameter whose
+-- Hashtbl some write reaches (a direct one, or a call passing it on to a
+-- writer): {by_key, count}, by_key as writer_sites takes it.
+function writers_of(files, typed, direct_writes)
+  local writers = {}
+  local n = 0
+  local grew = true
+  while grew do
+    grew = false
+    local written = {}
+    for s in direct_writes do
+      if s.mli == "hashtbl.mli" then written[s.table] = s end
+    end
+    for s in writer_sites(files, typed, writers) do
+      if not has_key(written, s.table) then written[s.table] = s end
+    end
+    for f in files do
+      local nodes = f.nodes
+      for b = 1, #nodes do
+        local held = (nodes[b].kind == "value_binding" and #nodes[b].kids >= 2) and binding_keys(f, nodes, b) or {}
+        if #held > 0 then
+          for p in params_of(f, nodes, b) do
+            local index = "" .. p.index
+            if has_key(written, p.table) and not (has_key(writers, held[1]) and has_key(writers[held[1]].places, index)) then
+              local s = written[p.table]
+              if not has_key(writers, held[1]) then
+                local w = {places = {}}
+                for key in held do writers[key] = w end
+                n = n + 1
+              end
+              writers[held[1]].places[index] = {module = s.module, mli = s.mli, functor = s.functor, id = s.id}
+              grew = true
+            end
+          end
+        end
+      end
+    end
+  end
+  return {by_key = writers, count = n}
 end
 
 -- Each read through a reader: a call of one, as a site.
@@ -641,6 +743,13 @@ const readers = readers_found.by_key
 const all_sites = {}
 for s in direct.sites do push(all_sites, s) end
 for s in reader_sites(parsed.files, typed, readers) do push(all_sites, s) end
+const direct_writes = {}
+for s in direct.sites do
+  if s.kind == "write" and not s.passed then push(direct_writes, s) end
+end
+const writers_found = writers_of(parsed.files, typed, direct_writes)
+const writers = writers_found.by_key
+for s in writer_sites(parsed.files, typed, writers) do push(all_sites, s) end
 for s in guard_sites(parsed.files, all_sites, helpers) do push(all_sites, s) end
 
 -- The sites in order, each table's together, the tables by first site.
@@ -710,7 +819,7 @@ end
 if TABLE ~= "" and not has_key(by_table, TABLE) then fail("map_table_flow: no table is named " .. TABLE .. " in these files; a run without table= prints every name") end
 const out = rendered(TABLE)
 const counts = out.counts
-const summary = "map_table_flow (OCaml): " .. #paths .. " files; " .. plural(#table_order, "table", "tables") .. ", " .. plural(#module_order, "functor module", "functor modules") .. ", " .. plural(readers_found.count, "reader", "readers") .. "; " .. plural(counts.write, "write", "writes") .. ", " .. plural(counts.read, "read", "reads") .. ", " .. counts.partial .. " partial, " .. plural(counts.guard_arm, "guard arm", "guard arms") .. (direct.skipped > 0 and ("; " .. plural(direct.skipped, "Labels operation", "Labels operations") .. " not read") or "") .. (TABLE ~= "" and ("; shown: " .. TABLE) or "")
+const summary = "map_table_flow (OCaml): " .. #paths .. " files; " .. plural(#table_order, "table", "tables") .. ", " .. plural(#module_order, "functor module", "functor modules") .. ", " .. plural(readers_found.count, "reader", "readers") .. ", " .. plural(writers_found.count, "writer", "writers") .. "; " .. plural(counts.write, "write", "writes") .. ", " .. plural(counts.read, "read", "reads") .. ", " .. counts.partial .. " partial, " .. plural(counts.guard_arm, "guard arm", "guard arms") .. (direct.skipped > 0 and ("; " .. plural(direct.skipped, "Labels operation", "Labels operations") .. " not read") or "") .. (TABLE ~= "" and ("; shown: " .. TABLE) or "")
 print_findings(summary, out.shown)
 fail_if_ocaml_refused("map_table_flow", parsed.refused)
 
@@ -735,6 +844,7 @@ if SELF_TEST then
   local held = want_mark_errors(paths, out.found_at, CHECKS)
   local text_of = out.text_of
   text_of["readers"] = "" .. readers_found.count
+  text_of["writers"] = "" .. writers_found.count
   text_of["summary"] = summary
   for key in keys(PLANT_TEXTS) do
     if get(text_of, key, "") ~= PLANT_TEXTS[key] then push(held.wrong, key .. ": text [" .. get(text_of, key, "") .. "], want [" .. PLANT_TEXTS[key] .. "]") end
