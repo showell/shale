@@ -263,6 +263,12 @@ whole language is [`SHALE.md`](SHALE.md).
   bytes left out …` (`c/host/keep.c`'s `keep_cut`): a child `shale`'s stop
   says where at its start and why at its end, and a cut at the end alone
   hid the why. Shale itself never cuts a stop, nor `attempt`'s `error`.
+  **A line past 64 KiB keeps only its start:** `run` reads at most 64 KiB
+  of one line (`KEEP_LINE_MAX`), so such a line is kept as its first
+  `width` bytes and the mark, and its end is never read. A message a
+  program writes at the end of a runaway line (a trap's text after output
+  with no newline) is not in what is kept; judge such a run by its exit
+  status.
   **`width` is 4096 bytes unset**, so only a runaway line (minified code,
   a blob) is cut: it bounds the keep's memory (a kept line takes at most
   about twice it, so `tail = 1000` fits the arena), while the output
