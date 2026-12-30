@@ -38,7 +38,10 @@
 --
 -- A value with a space goes on stdin with `--args-stdin`, one NAME=VALUE a
 -- line. In `body=`, the two characters `\n` break a line; a body has no
--- blank lines.
+-- blank lines. After an add or an owe, each open item whose title shares
+-- three or more words with the new one (words of five letters or more, by
+-- their first five) is named, `queue: alike, read it before going on: q7
+-- ...`: a likely copy, whose home the new fact may already have.
 --
 -- **The file** is a project's queue, `queue=<name>`: `build:queue/<name>.txt`
 -- (`file=` names any other, as the self-test's). A launch names one of
@@ -250,16 +253,47 @@ function print_after_write(q, t)
   end
 end
 
+-- A title's words of five letters or more, each by its first five,
+-- lower-cased, so "prints" and "printed" are one.
+function title_words(title)
+  local words = {}
+  for w in split(re_replace(lower(title), "[^a-z0-9_]+", " "), " ") do
+    if #w >= 5 then words[sub(w, 1, 5)] = true end
+  end
+  return words
+end
+
+-- The open items whose titles share three or more such words with the
+-- one just added: a likely copy, printed so the adder reads it before
+-- going on (a fact has one home; 12-30, an item was added that an open
+-- one already held, its decision included).
+function print_alike(q, id)
+  local mine = title_words(find_item(q, id).title)
+  for it in q.items do
+    if it.id ~= id then
+      local shared = 0
+      for w in keys(title_words(it.title)) do
+        if has_key(mine, w) then shared = shared + 1 end
+      end
+      if shared >= 3 then print("queue: alike, read it before going on: " .. it.id .. " " .. it.title) end
+    end
+  end
+  return nil
+end
+
 -- One changing command, under the lock: what it says.
 function change(file, cmd, A, t, held)
   local before = read_or(file, "")
   local q = load_queue(file)
   local msg = ""
+  local added = ""
   if cmd == "add" then
     local id = add_item(q, A, t)
+    added = id
     msg = "add " .. id .. ": " .. find_item(q, id).title
   elseif cmd == "owe" then
     local id = owe_item(q, A, t)
+    added = id
     msg = "owe " .. id .. ": " .. find_item(q, id).title
   elseif cmd == "update" then
     msg = "update " .. update_item(file, q, A, t)
@@ -281,6 +315,7 @@ function change(file, cmd, A, t, held)
   print("queue: " .. msg)
   print_after_write(q, t)
   warn_if_full(q)
+  if added ~= "" then print_alike(q, added) end
   return msg
 end
 

@@ -298,6 +298,16 @@ function test_commands(T, t)
   child_refused("owe with a title=", {"do=owe", "file=" .. bf, "title=x"}, {"do=owe takes what=", "not title="})
   child_ok("done the cheaper item", {"do=done", "file=" .. bf, "id=q4"})
   print("queue self_test: owe: one launch adds an owed ack, first in next while engaged; an empty what= and a title= are refused")
+  -- Alike: an add whose title shares three words (by their first five
+  -- letters) with an open item's names it; an unrelated add names none.
+  local first = {"do=add", "file=" .. bf, "title=The VM streams each printed piece, so a killed run keeps its output", "kind=housekeeping", "value=2", "attention=1", "tokens=1", "box=0", "deadline_hours=none"}
+  child_ok("add the first of two alike", first)
+  local again = child_ok("add one alike", {"do=add", "file=" .. bf, "title=A program that prints a lot loses its output; stream it", "kind=housekeeping", "value=2", "attention=1", "tokens=1", "box=0", "deadline_hours=none"})
+  check("an alike add names the open item it is like", contains(again, "queue: alike, read it before going on: q5 The VM streams"))
+  local other = child_ok("add one unlike", {"do=add", "file=" .. bf, "title=Rename the gate's budget line", "kind=housekeeping", "value=1", "attention=0", "tokens=0", "box=0", "deadline_hours=none"})
+  check("an unrelated add names none", not contains(other, "alike"))
+  for id in {"q5", "q6", "q7"} do child_ok("done " .. id, {"do=done", "file=" .. bf, "id=" .. id}) end
+  print("queue self_test: alike: an add sharing three title words with an open item names it; an unrelated add names none")
   -- The lock: a gone holder and an old one are taken over; a live one waits, then stops.
   local lf = path_under(T, "lock.txt")
   local gone = must(run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096}))
