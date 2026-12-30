@@ -296,6 +296,9 @@ let apply (f : int -> int) = f 1
 let applied = apply opt
 let either l = match List.hd l with 0 | exception Failure _ -> 1 | v -> v
 let unboxed (Pair (a, b) : t) = a + b
+module Inner : sig type t val get : t -> int end = struct type t = { n : int } let get { n } = n end
+module A = struct module B = struct type u = U let u = U end end
+let outside (x : Inner.t) = Inner.get x
 ]==]
 
 -- The reader's plants, built in `dir` (made here): a type and a value's
@@ -345,9 +348,15 @@ function typed_self_test(dir, program)
       want_typed(seen, wrong, "an arm of a value and an exception", pattern_type(t, nodes, i), "int")
     elseif n.kind == "Ppat_constraint" and n.line == 12 then
       want_typed(seen, wrong, "(Pair (a, b) : t) read through", pattern_type(t, nodes, i), "Plant.t")
+    elseif n.kind == "Ppat_record" and n.line == 13 then
+      want_typed(seen, wrong, "a type inside a sealed module, inside it", pattern_type(t, nodes, i), "Plant.Inner.t")
+    elseif n.kind == "Ppat_var" and name == "u" and n.line == 14 then
+      want_typed(seen, wrong, "a type two modules down, inside them", pattern_type(t, nodes, i), "Plant.A.B.u")
+    elseif n.kind == "Ppat_var" and name == "x" and n.line == 15 then
+      want_typed(seen, wrong, "a sealed module's type, outside it", pattern_type(t, nodes, i), "Plant.Inner.t")
     end
   end
-  for k in {"(held : int option) read through", "Some v's head, a builtin's", "Pair's head, the unit's own", "Int64.t list expanded", "a constructor's argument tuple", "|>, applied away", "(held :> int option) read through", "opt as written, not eta-expanded", "an arm of a value and an exception", "(Pair (a, b) : t) read through"} do
+  for k in {"(held : int option) read through", "Some v's head, a builtin's", "Pair's head, the unit's own", "Int64.t list expanded", "a constructor's argument tuple", "|>, applied away", "(held :> int option) read through", "opt as written, not eta-expanded", "an arm of a value and an exception", "(Pair (a, b) : t) read through", "a type inside a sealed module, inside it", "a type two modules down, inside them", "a sealed module's type, outside it"} do
     if not has_key(seen, k) then push(wrong, "the plant has no node for " .. k) end
   end
   -- A .cmi changed since: user.ml's .cmt from this build, read against
@@ -385,6 +394,6 @@ function typed_self_test(dir, program)
   if gone.ok or not contains(gone.error, "build it first") then push(wrong, "no build should stop: " .. json_write(gone)) end
   for w in wrong do print("FAIL typed: " .. w) end
   if #wrong > 0 then fail("typed_self_test: " .. #wrong .. " wrong") end
-  print("typed_self_test: PASS (types and a declaration by span, through a constraint and a coercion; heads, a builtin's and the unit's own; Int64.t list expanded; nil at an argument tuple and |>; a name as written; an arm of a value and an exception; a stale source and interface, a changed .cmi, two files of one unit, an old ocaml-ast and no build each stop)")
+  print("typed_self_test: PASS (types and a declaration by span, through a constraint and a coercion; heads, a builtin's and the unit's own; Int64.t list expanded; nil at an argument tuple and |>; a name as written; an arm of a value and an exception; a module's types by their full paths, inside it and out; a stale source and interface, a changed .cmi, two files of one unit, an old ocaml-ast and no build each stop)")
   return nil
 end

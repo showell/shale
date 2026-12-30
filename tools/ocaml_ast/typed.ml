@@ -25,10 +25,12 @@
    prints it, on one line, its abbreviations expanded (`Int64.t list` is
    `int64 list`) and its paths canonical: a unit's own top-level types and
    modules prefixed with its name (`Lower.local` in lower.ml as anywhere),
-   so one type prints one way; a locally abstract type may print with the
+   and so are the types and modules of its modules, inside them as
+   outside (`X86.Allocation.t` inside `module Allocation`'s struct), so
+   one type prints one way; a locally abstract type may print with the
    compiler's stamp (`k/69`), which an unrelated edit can change. A type
-   inside a functor's body or a local module keeps the name the typer
-   gives it there, and one whose .cmi isn't on a file's load path (a
+   inside a functor's body or a local module (`let module`) keeps the name
+   the typer gives it there, and one whose .cmi isn't on a file's load path (a
    dependency's dependency) can't be expanded from that file, so it may
    print another way there. A pattern's head is its type's head
    constructor's canonical path (`option`, `Lower.local`), or `-` for a
@@ -67,14 +69,40 @@ let declared (loc : Location.t) =
 (* A unit's own top-level types and modules, which its paths name bare
    (`local` in lower.ml): prefixed with the unit's name, a path reads as
    any other file reads it (`Lower.local`), so one type prints one way. *)
-type unit_names = { modname : string; tops : Ident.t list }
+type unit_names = { modname : string; tops : Ident.t list; nested : (Ident.t * Path.t) list }
 
 let rec canonical u (p : Path.t) : Path.t =
   match p with
   | Pident id when List.exists (Ident.same id) u.tops -> Pdot (Pident (Ident.create_persistent u.modname), Ident.name id)
   | Pdot (q, s) -> Pdot (canonical u q, s)
   | Papply (f, x) -> Papply (canonical u f, canonical u x)
-  | Pident _ -> p
+  | Pident id -> ( match List.find_opt (fun (i, _) -> Ident.same i id) u.nested with Some (_, full) -> full | None -> p)
+
+(* The types and modules declared in a unit's modules, at any depth of
+   structures (through a signature sealing one), each with its full path
+   from the unit (`X86.Allocation.t` for the `t` inside `module
+   Allocation : sig ... end = struct type t = ... end`), so a type reads
+   one way inside its module as outside it. A functor's body and a local
+   module (`let module`) are not walked. *)
+let rec nested_names prefix (str : structure) =
+  List.concat_map
+    (fun item ->
+      match item.str_desc with
+      | Tstr_type (_, decls) -> List.map (fun (d : type_declaration) -> (d.typ_id, Path.Pdot (prefix, Ident.name d.typ_id))) decls
+      | Tstr_module mb -> module_names prefix mb
+      | Tstr_recmodule mbs -> List.concat_map (module_names prefix) mbs
+      | _ -> [])
+    str.str_items
+
+and module_names prefix (mb : module_binding) =
+  match mb.mb_id with
+  | None -> []
+  | Some id -> (
+      let here = Path.Pdot (prefix, Ident.name id) in
+      (id, here) :: (match structure_of mb.mb_expr with Some s -> nested_names here s | None -> []))
+
+and structure_of (me : module_expr) =
+  match me.mod_desc with Tmod_structure s -> Some s | Tmod_constraint (me, _, _, _) -> structure_of me | _ -> None
 
 let type_path u env p = canonical u (Env.normalize_type_path None env p)
 
@@ -208,7 +236,7 @@ let facts cmt source build =
           (function Types.Sig_type (id, _, _, _) | Types.Sig_module (id, _, _, _, _) -> Some id | _ -> None)
           str.str_type
       in
-      let u = { modname = infos.cmt_modname; tops } in
+      let u = { modname = infos.cmt_modname; tops; nested = nested_names (Pident (Ident.create_persistent infos.cmt_modname)) str } in
       Printf.bprintf out "u\t%s\n" (Escape.escaped u.modname);
       let it = iterator u out in
       (try it.structure it str with Refused_env why -> raise (Refused (cmt ^ ": an environment it was typed in can't be rebuilt from its load path (" ^ why ^ "): build it again")));

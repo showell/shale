@@ -75,10 +75,9 @@
 -- dropped (`'a poly.slots` is one table), a name
 -- by its path and where the build says it is declared (`seen
 -- (compiler_layers/x86/x86.ml:974)`, so each parameter is a table of its
--- own), and anything else by its text and the run's path and line. A
--- record type declared in a module inside a file can print with the
--- compiler's stamp (`t/22.integers`), which an unrelated edit can change
--- (typed.shale's header). A field's table follows the field; a value built and then stored in a
+-- own), and anything else by its text and the run's path and line (a
+-- record type declared in a module inside a file by its full path,
+-- `X86.Allocation.t.integers`). A field's table follows the field; a value built and then stored in a
 -- field (`Slots.add k v found` folded into `fixed`), and a table handed
 -- to a function that writes it (x86's `touched`), is a table of its own:
 -- writes are not traced through functions as reads are.
