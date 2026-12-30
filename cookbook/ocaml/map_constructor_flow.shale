@@ -138,7 +138,6 @@ function module_of(path)
   return upper(sub(stem, 1, 1)) .. sub(stem, 2)
 end
 
-
 -- The nodes of the subtree at `i`: `i` and the indexes after it, up to
 -- this one, exclusive.
 function subtree_end(nodes, i)
