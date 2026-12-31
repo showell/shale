@@ -67,7 +67,7 @@ let via s = slot_key s (* want: id_index *)
 let made = Slot.make 1
 let wider s = Int64.of_int (Slot.index s) (* want: id_index *)
 let added s n = Slot.index s + n (* want: id_index *)
-let with_added s = added s 1
+let with_added s = added s 1 (* want: id_index *)
 let pair (n, s) = n + Slot.index s (* want: id_index *)
 let use_pair p = pair p
 let pair_rev ((s : Slot.t), n) = n
@@ -109,3 +109,15 @@ end
 let inner2 i = Outer2.Inner.index i (* want: id_index *)
 let offset_by n s = n + Slot.index s (* want: id_index *)
 let offset s = offset_by 1 s
+
+module Spot : sig
+  type t
+
+  val displacement : t -> int -> int
+end = struct
+  type t = int
+
+  let displacement k bytes = k * bytes
+end
+
+let spot_bytes s = Spot.displacement s 8 (* want: id_index *)

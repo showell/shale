@@ -75,9 +75,11 @@
 -- - `id_index`: a function from an id to the int inside it, named anywhere,
 --   applied or passed (`Value.index`, and `local_slot`, whose type is
 --   one too): a value whose type at the use, by the typed tree, is `A ->
---   int`, one parameter (a `~label:` one too; not an optional one, nor
---   `t -> int -> int`), A exactly an id type with its arguments (not a
---   tuple holding one): a type a signature written out in the `paths=`
+--   int` or `A -> ... -> int`, its first parameter A (a `~label:` one
+--   too; not an optional one) exactly an id type with its arguments (not a
+--   tuple holding one), so x86's `Element_constant.displacement : t -> int
+--   -> int` counts (Steve 12-31: "yes, count it"): a type a signature
+--   written out in the `paths=`
 --   files leaves abstract, at its top or in a module signature inside it
 --   (`module Value : sig type 'k t ... end = struct ... end`; a file's
 --   own .mli doesn't count, as for `bare_field`, nor a module type named,
@@ -160,7 +162,7 @@ const PLANT_TEXTS = {
 const PLANT_GROUPS = {
   ["cookbook:ocaml/plants/survey_symptoms/signs.ml execute <- stack : 'a list: guard_arm"] = 2,
   ["cookbook:ocaml/plants/survey_symptoms/signs.ml side <- function : Signs.shape: guard_arm"] = 1,
-  ["cookbook:ocaml/plants/survey_symptoms/ids.ml Ids.Slot: id_index"] = 7,
+  ["cookbook:ocaml/plants/survey_symptoms/ids.ml Ids.Slot: id_index"] = 8,
   ["cookbook:ocaml/plants/survey_symptoms/ids.ml Ids.Named: id_index"] = 2,
 }
 
@@ -416,13 +418,14 @@ function sealed_abstract_types(files, typed)
   return got
 end
 
--- The id module a function's type `A -> int` turns back into an int, A
--- (past a `~label:`) one of `ids`' types, given its arguments
--- (`Vocabulary.integer_valued Lower.Value.t` is `Lower.Value`'s), or "".
+-- The id module a function's type `A -> int` or `A -> ... -> int` turns
+-- back into an int, A (past a `~label:`) one of `ids`' types, given its
+-- arguments (`Vocabulary.integer_valued Lower.Value.t` is `Lower.Value`'s),
+-- or "".
 function id_turned_to_int(typed_as, ids)
   if typed_as == nil then return "" end
   local parts = arrow_parts(typed_as)
-  if #parts ~= 2 or trim(parts[2]) ~= "int" then return "" end
+  if #parts < 2 or trim(parts[#parts]) ~= "int" then return "" end
   local a = trim(parts[1])
   local label = re_find(a, "^[a-z_][A-Za-z0-9_']*:(.*)$")
   if label ~= nil then a = label.group end
