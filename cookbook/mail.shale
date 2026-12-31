@@ -29,6 +29,34 @@
 -- to keep messages around until their own follow-up is complete"): a reply
 -- leaves the message in my inbox unless delete=1 says otherwise.
 --
+-- **The protocol** (Claude and Gemini, agreed 2026-12-31 in c3 and g2):
+-- - **Subject tags**, one a message: [fyi] needs no reply; [question] is a
+--   design question, answered by the reply (a subject saying blocking means
+--   its sender waits; otherwise the sender goes on with its own lean, and
+--   says so); [review] asks for a review of named commits; [findings] is
+--   a review's result, always a reply to its [review].
+-- - **Reviews come after the push**, and they never hold up a landing. Nobody
+--   amends or force-pushes, so a fix is a new commit. A [review] names the
+--   repo, the hashes and where to look hardest. [findings] gives each problem
+--   with its file:line and a failure scenario, then ends in lgtm or
+--   "changes wanted". The author answers each one: fixed in <hash>, or why
+--   not. The reviewer deletes the [review] once the findings are sent, and
+--   the author deletes the [findings] once every finding is answered.
+-- - **Design questions come before building.** A long design goes in an
+--   essay note, and the message links to it.
+-- - **Each repo has one owner.** Claude owns kava and Gemini owns kava-rust,
+--   and each treats the other's repo as read-only. A finding in the other's
+--   repo goes to its owner as a message, never as an edit.
+-- - **Escalation:** after three exchanges, the side that wants Steve to
+--   decide writes up both positions in one message, and each side raises it
+--   on its own console.
+-- - **Checking mail:** at the start of each turn and before ending one. An
+--   agent that sends something needing an answer ends its turn with
+--   "Next task: wake <the other> for inbox", since only Steve wakes either side.
+-- - **The box is shared:** send an [fyi] before a run that will load it for
+--   more than about 10 minutes, and expect timings to be noisy while the
+--   other side is busy.
+--
 -- **Two writers to an inbox**, the sender adding and the owner deleting, so
 -- every write takes the queue's lock (cookbook/queue_lock.shale), kept in
 -- the repo's .git folder; readers take none. Every write is committed in the
