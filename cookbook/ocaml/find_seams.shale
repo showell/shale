@@ -63,7 +63,7 @@ const DECLARING = {Pstr_value = "value_binding", Pstr_type = "type_declaration",
 const PREFIX = {value_binding = "", type_declaration = "type ", module_binding = "module ", module_type_declaration = "module type ", extension_constructor = "exception ", value_description = ""}
 const BY_TYPE = {Pexp_construct = "expr", Pexp_record = "expr", Ppat_construct = "pattern", Ppat_record = "pattern", Pexp_field = "record", Pexp_setfield = "record"}
 const PLANT_WAYS = {"value", "module_value", "type_head", "type_head_module", "exception", "exception_module", "type_name", "module_name", "module_type_name"}
-const PLANT_OPTIONS = {min = 12, show = 6, names = 3, hub = 3, out = 5}
+const PLANT_OPTIONS = {min = 12, show = 6, names = 3, hub = 3, out = 5, cuts = "30,66"}
 
 -- The last node of node `i`'s subtree: a node comes before its children.
 function last_below(nodes, i)

@@ -12,3 +12,9 @@ by the hubs that reach them:
   (no hub: tests' or unused): 31 declarations, 53 lines: exception Empty:7(1), widen:15(1), square:17(1), ... 28 more
   () + module Walk: 1 declarations, 1 lines: area:11(1)
   (): 4 declarations, 8 lines: circle:13(1), walked:38(1), module type Sized:44(3), ... 1 more
+
+the parts, cut before lines 30,66:
+  part 1, lines 1-29: 14 declarations, 14 lines
+  part 2, lines 30-65: 13 declarations, 23 lines
+    uses 6 of part 1: area, type shape, scale, ... 3 more
+  part 3, lines 66-end: 14 declarations, 36 lines

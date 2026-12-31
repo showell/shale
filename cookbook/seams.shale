@@ -28,6 +28,9 @@
 -- `min=N`: a gap is listed only with N lines or more on each side (120).
 -- `show=N`: how many gaps the cut profile lists (10).
 -- `names=N`: how many declarations each group lists (12).
+-- `cuts=L,M`: also the parts the file falls into, cut before those lines:
+-- each part's declarations and lines, and the names it uses from each other
+-- part, which a split there makes the parts share (none: no parts).
 
 function lines_of(d)
   return d.last - d.first + 1
@@ -36,6 +39,11 @@ end
 function seam_option(opts, name, default)
   if has_key(opts, name) then return opts[name] end
   return parse_int(arg(name, default))
+end
+
+function seam_text(opts, name)
+  if has_key(opts, name) then return opts[name] end
+  return arg(name, "")
 end
 
 function seam_report(title, decls, opts)
@@ -206,6 +214,48 @@ function seam_report(title, decls, opts)
   for s in sigs do
     local g = by_sig[s]
     push(out, "  " .. s .. ": " .. #g.names .. " declarations, " .. g.lines .. " lines: " .. join(take(g.names, names_shown), ", ") .. (#g.names > names_shown and (", ... " .. (#g.names - names_shown) .. " more") or ""))
+  end
+
+  -- The parts a cut before each of `cuts` lines makes, with what each
+  -- uses from the others: what a split there would have them share.
+  local cuts = seam_text(opts, "cuts")
+  if cuts ~= "" then
+    local starts = {1}
+    for c in split(cuts, ",") do push(starts, parse_int(trim(c))) end
+    local part = {}
+    for d in prod do
+      local p = 1
+      for s = 1, #starts do
+        if d.first >= starts[s] then p = s end
+      end
+      part[d.name] = p
+    end
+    push(out, "")
+    push(out, "the parts, cut before lines " .. cuts .. ":")
+    for p = 1, #starts do
+      local count_in = 0
+      local lines_in = 0
+      local needs = {}
+      local seen = {}
+      for d in prod do
+        if part[d.name] == p then
+          count_in = count_in + 1
+          lines_in = lines_in + lines_of(d)
+          for u in d.uses do
+            if has_key(part, u) and part[u] ~= p and not has_key(seen, u) then
+              seen[u] = true
+              push_at(needs, tostring(part[u]), u)
+            end
+          end
+        end
+      end
+      local ends = p < #starts and tostring(starts[p + 1] - 1) or "end"
+      push(out, "  part " .. p .. ", lines " .. starts[p] .. "-" .. ends .. ": " .. count_in .. " declarations, " .. lines_in .. " lines")
+      for q = 1, #starts do
+        local got = get(needs, tostring(q), {})
+        if #got > 0 then push(out, "    uses " .. #got .. " of part " .. q .. ": " .. join(take(got, names_shown), ", ") .. (#got > names_shown and (", ... " .. (#got - names_shown) .. " more") or "")) end
+      end
+    end
   end
   return out
 end
