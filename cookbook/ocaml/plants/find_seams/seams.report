@@ -1,0 +1,14 @@
+seams.ml: 42 declarations; 41 production, 0 tests; 36 left once 5 hubs are set aside, 11 edges among them
+hubs: type shape (in 3, out 0), type size (in 4, out 0), scale (in 5, out 0), module Walk (in 3, out 1), () (in 0, out 5)
+
+the gaps fewest edges cross (each side at least 12 lines):
+  after first:52, before borrowed:54: 0 cross (21 lines above, 41 below)
+  after gw:60, before h:62: 0 cross (24 lines above, 38 below)
+  after module Util:70, before module Big:72: 0 cross (31 lines above, 31 below)
+  after fail_bad:86, before type kind:88: 0 cross (44 lines above, 18 below)
+  after walked:38, before module Ints:40: 1 cross (12 lines above, 50 below): first->exception Empty
+
+by the hubs that reach them:
+  (no hub: tests' or unused): 31 declarations, 53 lines: exception Empty:7(1), widen:15(1), square:17(1), ... 28 more
+  () + module Walk: 1 declarations, 1 lines: area:11(1)
+  (): 4 declarations, 8 lines: circle:13(1), walked:38(1), module type Sized:44(3), ... 1 more

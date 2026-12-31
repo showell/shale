@@ -258,6 +258,10 @@ A door launched at the top level is the one that reads its secret: a nested
   `scratch/<name>`; a source it can't read stops the run), and `delete_scratch`, the only way a recipe deletes one, checking
   just before the delete. `remove_lane.shale` deletes by it.
   `use("cookbook:scratch_mentions.shale")`
+- `seams.shale` (library): `print_seams` (and `seam_report`, its lines), the
+  report the find_seams recipes share: a file's declarations read as a graph, its hubs, the cut profile in
+  file order and each declaration grouped by the hubs that reach it.
+  `use("cookbook:seams.shale")`
 - `run.shale`: runs a command line and prints how each program ended, its
   time and the lines that matter. `shale cookbook:run.shale --args-stdin` (cmd, grep)
 - `run_zig_build.shale`: runs `zig build STEP` and prints its verdict: the
@@ -435,6 +439,8 @@ since that tier builds no Roc.
   field, its uses found by OCaml's scoping over the parser's positions, and
   refuses what the tree can't resolve; a dry run unless `write=1`.
   `shale cookbook:ocaml/rename_identifier.shale paths=src/check.ml kind=constructor from=Check.Draw_line to=Line_step`
+- `ocaml/find_seams.shale`: finds where a file divides, its uses read from
+  the typed tree. `shale cookbook:ocaml/find_seams.shale paths=src/check.ml`
 - `ocaml/parsed.shale` (library): the files `ocaml_tree` parses, the ones it
   refused, a node's source text and the plants' self-test.
   `use("cookbook:ocaml/parsed.shale")`

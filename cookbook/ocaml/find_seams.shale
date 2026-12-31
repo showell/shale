@@ -1,0 +1,273 @@
+-- This recipe finds where an OCaml file divides: its top-level declarations,
+-- with what each uses, read as a graph by seams.shale, whose header says
+-- what the report holds and what `hub=`, `out=`, `min=`, `show=` and
+-- `names=` mean. `paths=` names the files, comma-separated paths and
+-- globs (a glob with `*` on stdin, with `--args-stdin`): a report each.
+-- The uses come from the typed tree (typed.shale), so the build must be
+-- fresh: `dune build` first.
+--
+--   cd <repo> && shale cookbook:ocaml/find_seams.shale paths=src/x.ml
+--   shale cookbook:ocaml/find_seams.shale self_test=1
+--
+-- A declaration is a top-level item's: each binding of a `let` (named by
+-- its variable, else its pattern's text, `()`), each type of a `type`
+-- (`type t`), a module (`module M`), a module type (`module type S`), an
+-- exception (`exception E`) and an `external`. A value named again is
+-- the later one's with `@<line>`. An `open`, an `include` and any other
+-- item are only counted, by their text. No item is a test.
+--
+-- What a declaration uses, from the typed tree where it says, and from the
+-- spelling where it can't (a type or module type named in an annotation, a
+-- signature or another type, a module named in a module expression):
+-- - a value the typer declares inside the declaration itself is its own (a
+--   local, a recursion, a module's own parts, a functor parameter's with
+--   its signature written in place); else one named through a module of
+--   the file, as the typer resolves its path (`Ints.empty` of `module Ints
+--   = Map.Make (Int)`, `Fixed.size` though a signature declares it): that
+--   module; else one declared on a line of this file: the declaration
+--   holding that line (the one of its name, when two share the line);
+-- - a constructor, a record or a field: its type's declaration, by the
+--   type's head (`Seams.shape`: `type shape`; `Seams.Walk.shape`:
+--   `module Walk`); an exception's constructor by its spelling
+--   (`Errors.Bad`: `module Errors`);
+-- - by spelling, `t` the file's `type t`, `M.t` and `M` its `module M`,
+--   `S` its `module type S`, each declared before the use or in the same
+--   item (`type a = ... and b = ...`), unless a type or module of that name
+--   is declared earlier inside the declaration itself.
+-- Not read: a name a top-level `open` of the file's own module brings in;
+-- a locally abstract type (`(type t)`), a functor parameter and a `let
+-- module` by spelling (ocaml-ast gives them no name); a first-class
+-- module's module type (`(module X : S)`); polymorphic variants.
+--
+-- `build=` the dune build folder whose .cmt files hold the files' types
+-- (`_build/default` by default) and `ocaml_ast=` the ocaml-ast to read
+-- them with, as typed.shale takes them. `self_test=1` reads
+-- cookbook/ocaml/plants/find_seams/, built by dune in a folder of the run's
+-- (typed.shale's `build_plants`): each declaration's first line ends
+-- `(* want: decl <name>, uses <name>, ... *)` (`counted <text>` for an
+-- item only counted), exactly what it declares and uses, and every way of
+-- reading a use fires; and seams.ml's report, at PLANT_OPTIONS, is
+-- seams.report, line for line.
+-- budget: steps=400000000 arena_bytes=2000000000 output_bytes=4000000
+
+const SELF_TEST = arg("self_test", "") == "1"
+const PLANTS = "cookbook:ocaml/plants/find_seams"
+const PATHS = SELF_TEST and (PLANTS .. "/*.ml") or arg("paths", "")
+const ROOT = SELF_TEST and PLANTS or "."
+const OCAML_AST_RUN = arg("ocaml_ast", "")
+use("cookbook:seams.shale")
+use("cookbook:ocaml/parsed.shale")
+use("cookbook:ocaml/typed.shale")
+
+const DECLARING = {Pstr_value = "value_binding", Pstr_type = "type_declaration", Pstr_module = "module_binding", Pstr_recmodule = "module_binding", Pstr_modtype = "module_type_declaration", Pstr_exception = "extension_constructor", Pstr_primitive = "value_description"}
+const PREFIX = {value_binding = "", type_declaration = "type ", module_binding = "module ", module_type_declaration = "module type ", extension_constructor = "exception ", value_description = ""}
+const BY_TYPE = {Pexp_construct = "expr", Pexp_record = "expr", Ppat_construct = "pattern", Ppat_record = "pattern", Pexp_field = "record", Pexp_setfield = "record"}
+const PLANT_WAYS = {"value", "module_value", "type_head", "type_head_module", "exception", "exception_module", "type_name", "module_name", "module_type_name"}
+const PLANT_OPTIONS = {min = 12, show = 6, names = 3, hub = 3, out = 5}
+
+-- The last node of node `i`'s subtree: a node comes before its children.
+function last_below(nodes, i)
+  local j = i
+  while #nodes[j].kids > 0 do
+    local kids = nodes[j].kids
+    j = kids[#kids]
+  end
+  return j
+end
+
+-- The first line each name is declared on inside nodes `from`..`to`, by
+-- the declaring kind (`type_declaration`, `module_binding`).
+function inner_names(nodes, from, to, kind)
+  local got = {}
+  for j = from, to do
+    if nodes[j].kind == kind then
+      local name = get(nodes[j], "name", "")
+      if not has_key(got, name) then got[name] = nodes[j].line end
+    end
+  end
+  return got
+end
+
+-- The file's top-level declarations in order, each {name, base, first,
+-- last, role, item, from, to, types, modules}: `item` its top-level item,
+-- `from` and `to` its nodes, `types` and `modules` the names declared
+-- inside it.
+function declarations_of(nodes, source_lines)
+  local got = {}
+  local seen = {}
+  for i in nodes[1].kids do
+    local n = nodes[i]
+    local part = get(DECLARING, n.kind, "")
+    local parts = {}
+    if part ~= "" then
+      for k in n.kids do
+        if nodes[k].kind == part then push(parts, k) end
+      end
+    end
+    if #parts == 0 then
+      push(got, {name = cut(source_of(source_lines, n), 40), first = n.line, last = n.end_line, role = "counted"})
+    end
+    for k in parts do
+      local at = #parts == 1 and i or k
+      local base = part == "value_binding" and binding_name(nodes, source_lines, k) or (PREFIX[part] .. get(nodes[k], "name", "_"))
+      local name = has_key(seen, base) and (base .. "@" .. nodes[at].line) or base
+      seen[base] = true
+      local to = last_below(nodes, at)
+      push(got, {name = name, base = base, first = nodes[at].line, last = nodes[at].end_line, role = "code", item = i, from = at, to = to, types = inner_names(nodes, k + 1, to, "type_declaration"), modules = inner_names(nodes, k + 1, to, "module_binding")})
+    end
+  end
+  return got
+end
+
+-- A type's head path, the last word of how the typer prints it
+-- (`(int, string) Hashtbl.t`: `Hashtbl.t`).
+function head_of(type_text)
+  if type_text == nil then return "" end
+  local words = split(trim(type_text), " ")
+  return words[#words]
+end
+
+-- The declaration `name` spells at line `line` of declaration `k`: one
+-- declared before it or in the same item; 0 for none.
+function named(ctx, k, name, line)
+  local other = get(ctx.by_name, name, 0)
+  if other == 0 then return 0 end
+  if ctx.decls[other].first <= line or ctx.decls[other].item == ctx.decls[k].item then return other end
+  return 0
+end
+
+-- Whether a name declared inside declaration `d`, in `inner`, before
+-- line `line`, hides the file's.
+function hidden(inner, name, line)
+  return has_key(inner, name) and inner[name] <= line
+end
+
+-- The declaration holding line `line`, the one whose name is `last` when
+-- several hold it; 0 for none.
+function holder(ctx, line, last)
+  local at = get(ctx.owner, tostring(line), {})
+  if #at == 0 then return 0 end
+  for k in at do
+    if ctx.decls[k].base == last then return k end
+  end
+  return at[#at]
+end
+
+-- Declaration `k` uses declaration `other` (0: none), read the way `way`.
+function note_use(ctx, k, other, way)
+  if other == 0 or other == k then return nil end
+  local d = ctx.decls[k]
+  local name = ctx.decls[other].name
+  if not has_key(d.seen, name) then
+    d.seen[name] = true
+    push(d.uses, name)
+  end
+  d.ways[way] = true
+  return nil
+end
+
+-- A spelled module path's use: its first part, the file's module, unless
+-- declaration `k` declares its own before `line`.
+function note_module(ctx, k, first, line, way)
+  if hidden(ctx.decls[k].modules, first, line) then return nil end
+  return note_use(ctx, k, named(ctx, k, "module " .. first, line), way)
+end
+
+-- What each declaration uses, by the header's rules, into its `uses`.
+function uses_of(decls, nodes, t, file)
+  local ctx = {decls = decls, by_name = {}, owner = {}}
+  for k = 1, #decls do
+    local d = decls[k]
+    if d.role == "code" then
+      ctx.by_name[d.name] = k
+      for l = d.first, d.last do push_at(ctx.owner, tostring(l), k) end
+    end
+  end
+  local unit_prefix = t.unit .. "."
+  for k = 1, #decls do
+    local d = decls[k]
+    d.uses = {}
+    d.ways = {}
+    d.seen = {}
+    if d.role == "code" then
+      for j = d.from, d.to do
+        local n = nodes[j]
+        if n.kind == "Pexp_ident" then
+          local v = value_declared(t, nodes, j)
+          if v ~= nil then
+            local parts = split(v.path, ".")
+            local declarer = v.file == file and holder(ctx, v.line, parts[#parts]) or 0
+            local through = #parts > 1 and named(ctx, k, "module " .. parts[1], n.line) or 0
+            if declarer ~= k and through ~= 0 then note_use(ctx, k, through, "module_value") end
+            if declarer ~= k and through == 0 then note_use(ctx, k, declarer, "value") end
+          end
+        elseif has_key(BY_TYPE, n.kind) then
+          local how = BY_TYPE[n.kind]
+          local head = ""
+          if how == "expr" then head = head_of(expr_type(t, nodes, j)) end
+          if how == "pattern" then head = pattern_head(t, nodes, j) or "" end
+          if how == "record" then head = head_of(expr_type(t, nodes, n.kids[1])) end
+          if head == "exn" then
+            local parts = split(get(n, "name", ""), ".")
+            if #parts == 1 then note_use(ctx, k, named(ctx, k, "exception " .. parts[1], n.line), "exception") else note_module(ctx, k, parts[1], n.line, "exception_module") end
+          elseif starts_with(head, unit_prefix) then
+            local parts = split(sub(head, #unit_prefix + 1), ".")
+            if #parts == 1 then note_use(ctx, k, named(ctx, k, "type " .. parts[1], n.line), "type_head") else note_use(ctx, k, named(ctx, k, "module " .. parts[1], n.line), "type_head_module") end
+          end
+        elseif n.kind == "Ptyp_constr" or n.kind == "Pmod_ident" or n.kind == "Pmty_ident" then
+          local parts = split(get(n, "name", ""), ".")
+          if n.kind == "Pmty_ident" and #parts == 1 then
+            note_use(ctx, k, named(ctx, k, "module type " .. parts[1], n.line), "module_type_name")
+          elseif n.kind == "Ptyp_constr" and #parts == 1 then
+            if not hidden(d.types, parts[1], n.line) then note_use(ctx, k, named(ctx, k, "type " .. parts[1], n.line), "type_name") end
+          else
+            note_module(ctx, k, parts[1], n.line, "module_name")
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+if PATHS == "" then fail("find_seams: paths= names the files, comma-separated paths and globs") end
+const paths = ocaml_paths("find_seams", PATHS)
+const parsed = parse_ocaml_files(paths)
+fail_if_ocaml_refused("find_seams", parsed.refused)
+const typed = SELF_TEST and ocaml_types(paths, {root = PLANTS, build = build_plants(PLANTS), program = OCAML_AST_RUN}) or ocaml_types(paths, {build = arg("build", ""), program = OCAML_AST_RUN})
+const found_at = {}
+const fired = {}
+local plant_report = {}
+for f in parsed.files do
+  local source_lines = split(read(f.path), "\n")
+  local decls = declarations_of(f.nodes, source_lines)
+  uses_of(decls, f.nodes, typed[f.path], below_root(ROOT, f.path))
+  for d in decls do
+    local key = f.path .. ":" .. d.first
+    if d.role == "code" then
+      push_at(found_at, key, "decl " .. d.name)
+      for u in d.uses do push_at(found_at, key, "uses " .. u) end
+      for way in keys(d.ways) do fired[way] = true end
+    else
+      push_at(found_at, key, "counted " .. d.name)
+    end
+  end
+  if not SELF_TEST then print_seams(f.path, decls, {}) end
+  if SELF_TEST and basename(f.path) == "seams.ml" then plant_report = seam_report(basename(f.path), decls, PLANT_OPTIONS) end
+end
+
+if SELF_TEST then
+  local held = want_mark_errors(paths, found_at, {"decl", "uses", "counted"})
+  for way in PLANT_WAYS do
+    if not has_key(fired, way) then push(held.wrong, "no plant use is read as " .. way) end
+  end
+  local want_report = lines(read(PLANTS .. "/seams.report"))
+  for l = 1, max(#want_report, #plant_report) do
+    local got = l <= #plant_report and plant_report[l] or "(none)"
+    local want = l <= #want_report and want_report[l] or "(none)"
+    if got ~= want then push(held.wrong, "seams.report line " .. l .. ": got [" .. got .. "], want [" .. want .. "]") end
+  end
+  for w in held.wrong do print("FAIL " .. w) end
+  if #held.wrong > 0 then fail("find_seams self_test: " .. #held.wrong .. " wrong") end
+  print("find_seams (OCaml) self_test: PASS (" .. #paths .. " plants, " .. held.marks .. " marked lines: each declares and uses exactly its marks, no other line any, every way of reading a use fires; seams.ml's report is seams.report's " .. #want_report .. " lines)")
+end

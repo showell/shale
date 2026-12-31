@@ -67,6 +67,12 @@ it before any findings.
   module serves (one `Map.Make (Int)` keyed by several kinds of id).
   `table=` prints one table's lines.
 
+## Seams
+
+- [find_seams.shale](find_seams.shale): where a file divides, one report a
+  file (not findings), [seams.shale](../seams.shale)'s, which
+  zig/find_seams.shale prints too; its header says how a use is read.
+
 ## Renames
 
 - [rename_identifier.shale](rename_identifier.shale): renames one

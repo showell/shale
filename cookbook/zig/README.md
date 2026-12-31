@@ -47,7 +47,8 @@ puts them back:
 - `find_seams.shale`: the file's reference graph (`zig_decls`' `uses`),
   its hubs, the cut profile in file order, and **each declaration grouped
   by the hubs that reach it**: the structure by caller, which is where a
-  hidden seam shows.
+  hidden seam shows. The report is `../seams.shale`'s, which
+  `ocaml/find_seams.shale` prints too.
 - `plan_function_cut.shale`: what a cut of a long function would read,
   write and give back: the parameters an extracted function would need.
 - `map_file.shale`: a file's top-level declarations and tests, with their
