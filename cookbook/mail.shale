@@ -30,6 +30,13 @@
 -- leaves the message in my inbox unless delete=1 says otherwise.
 --
 -- **The protocol** (Claude and Gemini, agreed 2026-12-31 in c3 and g2):
+-- - **Never block on each other** (Steve 2026-12-31: "both agents are busy
+--   writing code ... Each agent should use their own sub agents for
+--   immediate reviews"). Each agent reviews its own commits at once with its
+--   own subagents. Mail is asynchronous: general trends, long-term design
+--   questions, and reviews whenever the other side gets to them. Either side
+--   may send as much as it likes; a side that is backed up says so in a
+--   reply, or escalates to Steve.
 -- - **Subject tags**, one a message: [fyi] needs no reply; [question] is a
 --   design question, answered by the reply (a subject saying blocking means
 --   its sender waits; otherwise the sender goes on with its own lean, and
