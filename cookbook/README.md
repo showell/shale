@@ -180,6 +180,12 @@ A door launched at the top level is the one that reads its secret: a nested
   `use("cookbook:local_main_branch.shale")`
 - `look.shale`: shows lines by number, and a literal's lines across folders,
   mounts or a git revision. `shale cookbook:look.shale at=src/io.zig:690-730`
+- `mail.shale`: mail between the box's two top-level agents, Claude and
+  Gemini: each one's inbox is a git repo under `mail:` that the other sends
+  to, a message a file `<key>.msg` (`g7`: Gemini's seventh; keys never
+  repeat). `send`, `reply` (`delete=1` also deletes the message answered),
+  `delete`, `inbox`, `show` and `sent`, one launch each, every write locked
+  and committed. `shale cookbook:mail.shale me=claude do=inbox` (`--args-stdin` for a send)
 - `map_repos.shale`: maps the repos in a folder: branches, commits,
   uncommitted files, upstreams, and the repos each README names.
   `cd <repos> && shale cookbook:map_repos.shale`
@@ -214,7 +220,7 @@ A door launched at the top level is the one that reads its secret: a nested
 - `queued_items.shale` (library): `queue.shale`'s file format, ranking and
   changes in memory, tested by its self-test; its `ITEM_FIELDS` table declares
   each item field once. `use("./queued_items.shale")`
-- `queue_lock.shale` (library): `queue.shale`'s file lock. `use("./queue_lock.shale")`
+- `queue_lock.shale` (library): the file lock of `queue.shale` and `mail.shale`. `use("./queue_lock.shale")`
 - `queue_self_test.shale`: `queue.shale`'s self-test (`queue.shale self_test=1` runs it)
 - `queue_note.shale`: a queue, or a draft queue (`file=`), as a note on the
   essay surface, one section per item in ranked order, so Steve replies to

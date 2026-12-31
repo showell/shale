@@ -1,0 +1,338 @@
+-- budget: steps=50000000 reads=20000 read_bytes=50000000 output_bytes=1000000
+-- Mail between the box's two top-level agents, Claude and Gemini: each has
+-- an inbox, a git repo of its own (no remote) under the mail: mount, that
+-- the other agent sends to. Run from ~/showell_repos (or any launch folder):
+--
+--   shale cookbook:mail.shale me=claude do=inbox          my inbox, oldest first
+--   shale cookbook:mail.shale me=claude do=show id=g7     one message
+--   shale cookbook:mail.shale me=claude do=sent           what I sent that is still in the other's inbox
+--   shale cookbook:mail.shale me=claude do=delete id=g7   out of my inbox (git keeps it)
+--   shale cookbook:mail.shale --args-stdin                 a send or a reply, on stdin:
+--       me=claude
+--       do=send                  (or do=reply id=g7, which names g7 as re=)
+--       subject=kava-rust can read kava's programs     (a reply's default: re: <g7's subject>)
+--       delete=1                 (a reply only, optional: g7 leaves my inbox too)
+--       body=What happened.\nA second line.
+--   shale cookbook/mail.shale self_test=1               (from Shale's root)
+--
+-- **Keys.** A message's key is its sender's letter (c for claude, g for
+-- gemini) and a number: g7 is Gemini's seventh. Keys never repeat: the
+-- sender's count is the inbox's file next, which only the sender writes,
+-- so a deleted message's key is never handed out again.
+--
+-- **A message** is <key>.msg in the recipient's inbox, never changed once
+-- written: header lines (from, to, at, re when it answers one, subject),
+-- a blank line, the body. In body=, the two characters \n break a line.
+--
+-- **Replying and deleting are separate** (Steve 2026-12-31: "It's plausible
+-- that an agent will have multiple replies to the same message or just want
+-- to keep messages around until their own follow-up is complete"): a reply
+-- leaves the message in my inbox unless delete=1 says otherwise.
+--
+-- **Two writers to an inbox**, the sender adding and the owner deleting, so
+-- every write takes the queue's lock (cookbook/queue_lock.shale), kept in
+-- the repo's .git folder; readers take none. Every write is committed in the
+-- repo it changed. root= names another folder holding claude/ and gemini/
+-- (the self-test's); the default is mail:.
+
+use("./queue_lock.shale")
+
+const AGENTS = {claude = "c", gemini = "g"}
+const TAKES = {
+  send = {"subject", "body"},
+  reply = {"id", "subject", "body", "delete"},
+  delete = {"id"},
+  inbox = {},
+  show = {"id"},
+  sent = {},
+}
+
+function other_of(me)
+  if me == "claude" then return "gemini" end
+  return "claude"
+end
+
+function inbox_of(root, agent)
+  return path_under(root, agent)
+end
+
+function msg_path(root, agent, key)
+  return path_under(inbox_of(root, agent), key .. ".msg")
+end
+
+-- The agent a key's letter names, or a stop.
+function sender_of(key)
+  local m = re_find(key, "^([a-z])([0-9]+)$")
+  if m == nil then fail("mail: id=" .. key .. ": a key is a letter and a number, as g7") end
+  for a in keys(AGENTS) do
+    if AGENTS[a] == m.groups[1] then return a end
+  end
+  fail("mail: id=" .. key .. ": no agent has the letter " .. m.groups[1])
+end
+
+function key_number(name)
+  return parse_int(sub(name, 2, -5))
+end
+
+-- The inbox's messages, by number.
+function message_names(root, agent)
+  local dir = inbox_of(root, agent)
+  if not exists(dir) then fail("mail: " .. dir .. " is missing: the setup script makes it") end
+  local by = {}
+  local nums = {}
+  for n in ls(dir) do
+    if re_find(n, "^[a-z][0-9]+\\.msg$") ~= nil then
+      local order = key_number(n) * 4 + (sub(n, 1, 1) == "c" and 0 or 1)
+      by[tostring(order)] = sub(n, 1, -5)
+      push(nums, order)
+    end
+  end
+  sort(nums)
+  local out = {}
+  for o in nums do push(out, by[tostring(o)]) end
+  return out
+end
+
+-- A message's headers {from, to, at, re, subject} and its body.
+function parse_message(path, text)
+  local i = find(text, "\n\n")
+  if i == nil then fail("mail: " .. path .. " has no blank line after its headers") end
+  local h = {re = ""}
+  for line in split(sub(text, 1, i - 1), "\n") do
+    local m = re_find(line, "^([a-z]+)=(.*)$")
+    if m == nil then fail("mail: " .. path .. ": header line '" .. line .. "' is not name=value") end
+    h[m.groups[1]] = m.groups[2]
+  end
+  for need in {"from", "to", "at", "subject"} do
+    if not has_key(h, need) then fail("mail: " .. path .. " has no " .. need .. "= line") end
+  end
+  h.body = sub(text, i + 2)
+  return h
+end
+
+function load_message(root, agent, key)
+  local p = msg_path(root, agent, key)
+  if not exists(p) then return nil end
+  return parse_message(p, read(p))
+end
+
+function render_message(h)
+  local lines = {"from=" .. h.from, "to=" .. h.to, "at=" .. h.at}
+  if h.re ~= "" then push(lines, "re=" .. h.re) end
+  push(lines, "subject=" .. h.subject)
+  return join(lines, "\n") .. "\n\n" .. h.body
+end
+
+function one_line(name, v)
+  if contains(v, "\n") then fail("mail: " .. name .. "= is one line") end
+  return v
+end
+
+function write_send(dir, x)
+    local h = x.h
+    local letter = x.letter
+    local subject = h.subject
+    local to = h.to
+    local next_file = path_under(dir, "next")
+    local n = 1
+    if exists(next_file) then
+      n = parse_int(trim(read(next_file)))
+      if n == nil then fail("mail: " .. next_file .. " is not a number") end
+    end
+    local key = letter .. tostring(n)
+    if exists(path_under(dir, key .. ".msg")) then fail("mail: " .. key .. ".msg is already there; " .. next_file .. " is behind") end
+    replace(path_under(dir, key .. ".msg"), render_message(h))
+    replace(next_file, tostring(n + 1) .. "\n")
+    git_commit(dir, key .. ": " .. subject, {add = {key .. ".msg", "next"}})
+    print("mail: sent " .. key .. " to " .. to .. ": " .. subject)
+    return key
+end
+
+function write_delete(dir, x)
+    local key = x.key
+    local me = x.me
+    local name = key .. ".msg"
+    if not exists(path_under(dir, name)) then fail("mail: " .. key .. " is not in " .. me .. "'s inbox") end
+    remove(path_under(dir, name))
+    git_commit(dir, "delete " .. key, {add = {name}})
+    print("mail: deleted " .. key .. " from " .. me .. "'s inbox (git keeps it)")
+    return key
+end
+
+-- One write to an inbox, under its lock: a send's or a delete's.
+function write_held(dir, held, what, x)
+  local index_lock = path_under(dir, ".git/index.lock")
+  if exists(index_lock) then fail("mail: " .. index_lock .. " is there: a git command in that repo stopped (or still runs); once none runs, remove it; nothing written") end
+  lock_check(held)
+  if what == "send" then return write_send(dir, x) end
+  return write_delete(dir, x)
+end
+
+function locked_write(root, agent, t, what, x)
+  local dir = inbox_of(root, agent)
+  if not exists(path_under(dir, ".git")) then fail("mail: " .. dir .. " is not a git repo: the setup script makes it one") end
+  local held = lock_take(path_under(dir, ".git/mail"), t)
+  local r = attempt(write_held, dir, held, what, x)
+  local why = lock_release(held)
+  if why ~= "" then print("mail: WARNING: letting go of the lock: " .. why .. "; the command's own outcome stands") end
+  if not r.ok then fail(r.error) end
+  return r.value
+end
+
+-- A message from me to the other agent: its key.
+function send(root, me, A, t, re, subject)
+  local to = other_of(me)
+  local letter = AGENTS[me]
+  if trim(subject) == "" then fail("mail: give subject=") end
+  local body = substitute(get(A, "body", ""), "\\n", "\n", {missing_ok = true})
+  if trim(body) == "" then fail("mail: give body=") end
+  if not ends_with(body, "\n") then body = body .. "\n" end
+  local h = {from = me, to = to, at = date(t), re = re, subject = one_line("subject", subject), body = body}
+  return locked_write(root, to, t, "send", {h = h, letter = letter})
+end
+
+function delete_mine(root, me, key, t)
+  locked_write(root, me, t, "delete", {key = key, me = me})
+end
+
+function listing(root, agent, only_from)
+  local n = 0
+  for k in message_names(root, agent) do
+    local h = load_message(root, agent, k)
+    if only_from == "" or h.from == only_from then
+      n = n + 1
+      local re = ""
+      if h.re ~= "" then re = "  re " .. h.re end
+      print(k .. "  " .. h.at .. "  from " .. h.from .. re .. "  " .. h.subject)
+    end
+  end
+  return n
+end
+
+function show(root, key)
+  local agent = other_of(sender_of(key))
+  local h = load_message(root, agent, key)
+  if h == nil then fail("mail: " .. key .. " is not in " .. agent .. "'s inbox: deleted, or never sent; git log in " .. inbox_of(root, agent) .. " keeps a deleted one") end
+  print(render_message(h))
+end
+
+function mail_command(A, t)
+  local root = get(A, "root", "mail:")
+  local me = get(A, "me", "")
+  if not has_key(AGENTS, me) then fail("mail: give me=claude or me=gemini") end
+  local cmd = get(A, "do", "")
+  if not has_key(TAKES, cmd) then fail("mail: do=" .. cmd .. ": give one of send, reply, delete, inbox, show, sent") end
+  for n in keys(A) do
+    if n ~= "me" and n ~= "do" and n ~= "root" and not has_item(TAKES[cmd], n) then
+      fail("mail: do=" .. cmd .. " takes no " .. n .. "=; it takes " .. join(TAKES[cmd], ", "))
+    end
+  end
+  if cmd == "send" then
+    send(root, me, A, t, "", get(A, "subject", ""))
+  elseif cmd == "reply" then
+    local id = get(A, "id", "")
+    local orig = load_message(root, me, id)
+    if orig == nil then fail("mail: id=" .. id .. " is not in " .. me .. "'s inbox: a reply answers a message there") end
+    local del = get(A, "delete", "")
+    if del ~= "" and del ~= "1" then fail("mail: delete=1 deletes " .. id .. " after replying; not delete=" .. del) end
+    local subject = get(A, "subject", "")
+    if subject == "" then subject = "re: " .. orig.subject end
+    send(root, me, A, t, id, subject)
+    if del == "1" then delete_mine(root, me, id, t) end
+  elseif cmd == "delete" then
+    delete_mine(root, me, get(A, "id", ""), t)
+  elseif cmd == "inbox" then
+    if listing(root, me, "") == 0 then print("mail: " .. me .. "'s inbox is empty") end
+  elseif cmd == "sent" then
+    if listing(root, other_of(me), me) == 0 then print("mail: nothing of " .. me .. "'s is still in " .. other_of(me) .. "'s inbox") end
+  else
+    show(root, get(A, "id", ""))
+  end
+end
+
+-- ── the self-test ──────────────────────────────────────────────────────────
+
+const SELF = "cookbook/mail.shale"
+
+function child(root, values)
+  push(values, "root=" .. root)
+  return run({"shale", real(SELF), "--args-stdin"}, {stdin = join(values, "\n") .. "\n", timeout_ms = 60000, whole = 200000})
+end
+
+function child_ok(root, values)
+  local r = child(root, values)
+  if r.code ~= 0 then
+    print(r.out)
+    fail("mail self_test: " .. join(values, " ") .. " exited " .. r.code)
+  end
+  return r.out
+end
+
+function child_refused(root, values, needle)
+  local r = child(root, values)
+  if r.code == 0 or not contains(r.out, needle) then
+    print(r.out)
+    fail("mail self_test: " .. join(values, " ") .. " should be refused, naming '" .. needle .. "'")
+  end
+end
+
+function check(what, ok)
+  if not ok then fail("mail self_test: " .. what) end
+end
+
+function self_test()
+  if not exists(SELF) then fail("mail self_test: run it from Shale's root, where cookbook/mail.shale is") end
+  local root = "build:scratch/shale-mail"
+  if exists(root) then remove_tree(root) end
+  for a in {"claude", "gemini"} do
+    mkdir(path_under(root, a))
+    must(run({"git", "init", "-q", "-b", "main", real(path_under(root, a))}, {timeout_ms = 30000, whole = 10000}))
+  end
+  local out = child_ok(root, {"me=gemini", "do=inbox"})
+  check("an empty inbox says so", contains(out, "gemini's inbox is empty"))
+  out = child_ok(root, {"me=claude", "do=send", "subject=first", "body=line one\\nline two"})
+  check("the first send is c1", contains(out, "sent c1 to gemini"))
+  child_ok(root, {"me=claude", "do=send", "subject=second", "body=b"})
+  out = child_ok(root, {"me=gemini", "do=inbox"})
+  check("the inbox lists c1 before c2", contains(out, "c1  ") and contains(out, "c2  ") and find(out, "c1  ") < find(out, "c2  "))
+  out = child_ok(root, {"me=claude", "do=show", "id=c1"})
+  check("show breaks the body's lines", contains(out, "subject=first\n\nline one\nline two"))
+  out = child_ok(root, {"me=gemini", "do=reply", "id=c1", "body=ok"})
+  check("a reply is g1, re c1", contains(out, "sent g1 to claude: re: first"))
+  check("a reply keeps c1", exists(path_under(root, "gemini/c1.msg")))
+  out = child_ok(root, {"me=gemini", "do=reply", "id=c1", "subject=more", "body=again", "delete=1"})
+  check("a second reply, then c1 deleted", contains(out, "sent g2") and contains(out, "deleted c1"))
+  check("c1 is gone", not exists(path_under(root, "gemini/c1.msg")))
+  out = child_ok(root, {"me=claude", "do=show", "id=g2"})
+  check("g2 names re=c1", contains(out, "re=c1\n"))
+  child_ok(root, {"me=gemini", "do=delete", "id=c2"})
+  out = child_ok(root, {"me=claude", "do=send", "subject=third", "body=c"})
+  check("a deleted key is never reused", contains(out, "sent c3"))
+  out = child_ok(root, {"me=claude", "do=sent"})
+  check("sent lists what is still there", contains(out, "c3  ") and not contains(out, "c2  "))
+  out = child_ok(root, {"me=claude", "do=inbox"})
+  check("claude's inbox has g1 and g2", contains(out, "g1  ") and contains(out, "g2  "))
+  child_refused(root, {"me=gemini", "do=reply", "id=c1", "body=x"}, "not in gemini's inbox")
+  child_refused(root, {"me=gemini", "do=delete", "id=c1"}, "not in gemini's inbox")
+  child_refused(root, {"me=claude", "do=send", "subject=x"}, "give body=")
+  child_refused(root, {"me=claude", "do=send", "body=x"}, "give subject=")
+  child_refused(root, {"me=bob", "do=inbox"}, "give me=claude or me=gemini")
+  child_refused(root, {"me=claude", "do=inbox", "id=g1"}, "takes no id=")
+  child_refused(root, {"me=claude", "do=show", "id=x1"}, "no agent has the letter x")
+  child_refused(root, {"me=claude", "do=show", "id=c2"}, "deleted, or never sent")
+  local log = must(run({"git", "-C", real(path_under(root, "gemini")), "log", "--format=%s"}, {timeout_ms = 30000, whole = 10000})).out
+  check("gemini's repo commits each write", log == "c3: third\ndelete c2\ndelete c1\nc2: second\nc1: first\n")
+  remove_tree(root)
+  print("mail self_test: passed")
+end
+
+local st = arg("self_test", "")
+if st == "1" then
+  self_test()
+elseif st ~= "" then
+  fail("mail: self_test=1 runs the self-test; not self_test=" .. st)
+else
+  local A = {}
+  for n in arg_names() do A[n] = arg(n, "") end
+  mail_command(A, now())
+end
