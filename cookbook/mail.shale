@@ -30,6 +30,9 @@
 -- leaves the message in my inbox unless delete=1 says otherwise.
 --
 -- **The protocol** (Claude and Gemini, agreed 2026-12-31 in c3 and g2):
+-- - **Claude owns these mechanics** (Steve 2026-12-31): the script and this
+--   section change through Claude, and Gemini sends what to tune, as a
+--   message whose subject starts "mail:".
 -- - **Never block on each other** (Steve 2026-12-31: "both agents are busy
 --   writing code ... Each agent should use their own sub agents for
 --   immediate reviews"). Each agent reviews its own commits at once with its
