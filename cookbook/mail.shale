@@ -60,7 +60,10 @@
 -- - **Escalation:** after three exchanges, the side that wants Steve to
 --   decide writes up both positions in one message, and each side raises it
 --   on its own console.
--- - **Checking mail:** at the start of each turn and before ending one. An
+-- - **Checking mail:** at the start of each turn and before ending one.
+--   do=inbox touches <me>.listed beside the inbox (mail:claude.listed), so a
+--   hook can refuse a turn's end while a message is newer than it; Claude's
+--   Stop hook (~/.claude/hooks/next_task_stop.sh) does. An
 --   agent that sends something needing an answer ends its turn with
 --   "Next task: wake <the other> for inbox", since only Steve wakes either side.
 -- - **The box is shared:** send an [fyi] before a run that will load it for
@@ -281,6 +284,9 @@ function mail_command(A, t)
     delete_mine(root, me, get(A, "id", ""), t)
   elseif cmd == "inbox" then
     if listing(root, me, "") == 0 then print("mail: " .. me .. "'s inbox is empty") end
+    local listed = path_under(root, me .. ".listed")
+    if exists(listed) then remove(listed) end
+    create(listed, "")
   elseif cmd == "sent" then
     if listing(root, other_of(me), me) == 0 then print("mail: nothing of " .. me .. "'s is still in " .. other_of(me) .. "'s inbox") end
   else
@@ -328,6 +334,7 @@ function self_test()
   end
   local out = child_ok(root, {"me=gemini", "do=inbox"})
   check("an empty inbox says so", contains(out, "gemini's inbox is empty"))
+  check("do=inbox touches gemini.listed beside the inbox", exists(path_under(root, "gemini.listed")))
   out = child_ok(root, {"me=claude", "do=send", "subject=first", "body=line one\\nline two"})
   check("the first send is c1", contains(out, "sent c1 to gemini"))
   child_ok(root, {"me=claude", "do=send", "subject=second", "body=b"})
